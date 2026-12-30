@@ -20,6 +20,11 @@ export function ConnectorSetup() {
   const connectors = useQuery({ queryKey: ["v1-connectors"], queryFn: listConnectorsV1 });
 
   const primary = connectors.data?.find((c) => c.kind === "microsoft-entra-intune") ?? connectors.data?.[0];
+  // A manual sync reads no source: syncConnector in lib/signalgrid-core/src/engine.ts
+  // only replays records the core holds. In fixture mode they are the seed's, all
+  // synthetic (header of lib/signalgrid-core/src/seed.ts). On a live connector it
+  // would only record a fresh success, so it is offered for fixture mode alone.
+  const canSync = primary?.mode === "fixture";
   const syncs = useQuery({
     queryKey: ["v1-syncs", primary?.id],
     queryFn: () => listSyncRunsV1(primary!.id),
@@ -56,7 +61,7 @@ export function ConnectorSetup() {
           <Gate
             ok={liveTier}
             label="Deployment tier is beta or prod"
-            detail={a ? `SIGNALGRID_TIER=${a.tier}${liveTier ? "" : " — this tier never makes live vendor calls"}` : "…"}
+            detail={a ? `SIGNALGRID_TIER=${a.tier}${liveTier ? "" : " — this tier never makes live vendor calls"}` : ctx.isError ? "not read: the server did not answer" : "…"}
           />
           <Gate
             ok={liveSignals}
@@ -66,7 +71,7 @@ export function ConnectorSetup() {
                 ? liveSignals
                   ? "SIGNALGRID_LIVE_INTEGRATIONS=true with a read-only token configured"
                   : "SIGNALGRID_LIVE_INTEGRATIONS + GRAPH_ACCESS_TOKEN (read-only scopes) — set both on the server"
-                : "…"
+                : ctx.isError ? "not read: the server did not answer" : "…"
             }
           />
           <div className="pt-2 border-t border-border">
@@ -166,13 +171,17 @@ export function ConnectorSetup() {
           <div className="flex items-center gap-3">
             <button
               onClick={() => runSync.mutate()}
-              disabled={!primary || runSync.isPending}
+              disabled={!canSync || runSync.isPending}
               className="px-3 py-2 text-xs font-mono rounded border border-border bg-card hover:border-primary/50 transition-colors disabled:opacity-40"
             >
               {runSync.isPending ? "SYNCING…" : "RUN FIXTURE SYNC"}
             </button>
             <span className="text-xs text-muted-foreground">
-              runs with the demo owner key (connector:sync — the operator role deliberately lacks it); the core refuses non-fixture connectors, so no source system can be touched
+              {canSync
+                ? "runs with the demo owner key (connector:sync — the operator role deliberately lacks it); it reads synthetic fixture records, not a source system"
+                : primary
+                ? `Not available in ${primary.mode || "unknown"} mode: a manual sync does not read the source.`
+                : null}
             </span>
           </div>
           {runSync.error && (
@@ -190,7 +199,7 @@ export function ConnectorSetup() {
             <div className="text-xs text-muted-foreground">Sync history could not be read.</div>
           )}
           {primary && (syncs.data ?? []).length === 0 && !syncs.isLoading && !syncs.isError && (
-            <div className="text-xs text-muted-foreground">No sync runs recorded yet — run one above.</div>
+            <div className="text-xs text-muted-foreground">{canSync ? "No sync runs recorded yet — run one above." : "No sync runs recorded yet."}</div>
           )}
         </CardContent>
       </Card>

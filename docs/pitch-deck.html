@@ -5,20 +5,21 @@
 <title>SignalGrid — Pitch Deck</title>
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <style>
+  /* BRAND_STYLE.md tokens. panel,card2=card; faint=muted text; restrict=deny */
   :root{
-    --bg:#14171A; --panel:#191E22; --card:#1E2429; --card2:#232A30;
-    --ink:#F2F0EA; --soft:#AEB4AF; --faint:#7f8781; --line:#2A3137;
-    --accent:#74ABA5; --allow:#6FA88C; --stepup:#C29A66; --restrict:#C99B6B; --deny:#C07474;
+    --bg:#15181B; --panel:#1D2226; --card:#1D2226; --card2:#1D2226;
+    --ink:#F3F1EC; --soft:#D8D4CC; --faint:#D8D4CC; --line:#2A3136;
+    --accent:#6FA7A1; --allow:#639779; --stepup:#B08B57; --restrict:#C67070; --deny:#C67070;
     --mono:ui-monospace,"IBM Plex Mono",Menlo,Consolas,monospace;
     --sans:-apple-system,BlinkMacSystemFont,"Segoe UI",system-ui,sans-serif;
   }
   @media (prefers-color-scheme:light){:root{
-    --bg:#F1EEE7; --panel:#FAF8F3; --card:#FFF; --card2:#F5F2EA;
-    --ink:#1B1F21; --soft:#4C534E; --faint:#767c77; --line:#E4DFD3;
-    --accent:#38726D; --allow:#4E7B5E; --stepup:#96703B; --restrict:#8a6a3b; --deny:#8C4B4B;
+    --bg:#F3F1EC; --panel:#FFFFFF; --card:#FFFFFF; --card2:#FFFFFF;
+    --ink:#15181B; --soft:#55606B; --faint:#55606B; --line:#DDD8D0;
+    --accent:#3A6E6A; --allow:#3F6B52; --stepup:#7A5B2E; --restrict:#8A3F3F; --deny:#8A3F3F;
   }}
-  :root[data-theme="dark"]{--bg:#14171A;--panel:#191E22;--card:#1E2429;--card2:#232A30;--ink:#F2F0EA;--soft:#AEB4AF;--faint:#7f8781;--line:#2A3137;--accent:#74ABA5;--allow:#6FA88C;--stepup:#C29A66;--restrict:#C99B6B;--deny:#C07474;}
-  :root[data-theme="light"]{--bg:#F1EEE7;--panel:#FAF8F3;--card:#FFF;--card2:#F5F2EA;--ink:#1B1F21;--soft:#4C534E;--faint:#767c77;--line:#E4DFD3;--accent:#38726D;--allow:#4E7B5E;--stepup:#96703B;--restrict:#8a6a3b;--deny:#8C4B4B;}
+  :root[data-theme="dark"]{--bg:#15181B;--panel:#1D2226;--card:#1D2226;--card2:#1D2226;--ink:#F3F1EC;--soft:#D8D4CC;--faint:#D8D4CC;--line:#2A3136;--accent:#6FA7A1;--allow:#639779;--stepup:#B08B57;--restrict:#C67070;--deny:#C67070;}
+  :root[data-theme="light"]{--bg:#F3F1EC;--panel:#FFFFFF;--card:#FFFFFF;--card2:#FFFFFF;--ink:#15181B;--soft:#55606B;--faint:#55606B;--line:#DDD8D0;--accent:#3A6E6A;--allow:#3F6B52;--stepup:#7A5B2E;--restrict:#8A3F3F;--deny:#8A3F3F;}
   *{box-sizing:border-box}
   html{scroll-behavior:smooth}
   @media (prefers-reduced-motion:reduce){html{scroll-behavior:auto}}
@@ -73,7 +74,7 @@
   .step p{font-size:.86rem;margin:0}
   .ask{background:linear-gradient(160deg,color-mix(in srgb,var(--accent) 14%,var(--card)),var(--card));border:1px solid color-mix(in srgb,var(--accent) 35%,var(--line));border-radius:14px;padding:clamp(1.2rem,3vw,2rem)}
   .foot{font-family:var(--mono);font-size:.72rem;color:var(--faint);margin-top:1.4rem}
-  .navhint{position:fixed;bottom:1rem;left:50%;transform:translateX(-50%);font-family:var(--mono);font-size:.62rem;letter-spacing:.1em;text-transform:uppercase;color:var(--faint);background:color-mix(in srgb,var(--bg) 80%,transparent);border:1px solid var(--line);border-radius:99px;padding:.3rem .7rem;pointer-events:none;opacity:.85}
+  .navhint{position:fixed;bottom:1rem;left:50%;transform:translateX(-50%);font-family:var(--mono);font-size:.62rem;letter-spacing:.1em;text-transform:uppercase;color:var(--faint);background:color-mix(in srgb,var(--bg) 80%,transparent);border:1px solid var(--line);border-radius:99px;padding:.3rem .7rem;pointer-events:none}
   @media print{.navhint{display:none}section{min-height:auto;page-break-after:always;border:none}}
 </style>
 </head>

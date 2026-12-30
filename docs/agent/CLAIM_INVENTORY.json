@@ -7319,7 +7319,7 @@
   },
   {
    "file": "artifacts/signalgrid-app/src/components/layout/AppLayout.tsx",
-   "line": "134",
+   "line": "145",
    "claim": "Section label \"Launch console · /v1\" over exactly six nav entries: Overview, Decisions, Audit, Connector setup, Policies, Assurance (:46-51)",
    "kind": "count",
    "classification": "launch",
@@ -7328,7 +7328,7 @@
   },
   {
    "file": "artifacts/signalgrid-app/src/components/layout/AppLayout.tsx",
-   "line": "136",
+   "line": "147",
    "claim": "Section label \"Fixture previews · not launch\" over Signals, Integrations, \"Fleet & tenants\", \"App workflows\" (:55-58)",
    "kind": "surface",
    "classification": "demo-only",
@@ -7337,7 +7337,7 @@
   },
   {
    "file": "artifacts/signalgrid-app/src/components/layout/AppLayout.tsx",
-   "line": "138",
+   "line": "149",
    "claim": "Section label \"Build the grid · demo\" over Grid overview, Grid intelligence, Device recorder, App resilience, Signal sourcing, Grid config, System health (:62-68)",
    "kind": "surface",
    "classification": "demo-only",
@@ -7640,7 +7640,7 @@
   },
   {
    "file": "artifacts/signalgrid-app/src/pages/decisions/DecisionList.tsx",
-   "line": ":103",
+   "line": "118",
    "claim": "Empty state \"No decisions yet — evaluate one from the dashboard's live panel.\"",
    "kind": "status",
    "classification": "launch",
@@ -7991,7 +7991,7 @@
   },
   {
    "file": "artifacts/signalgrid-app/src/pages/signals/SignalList.tsx",
-   "line": ":43, 44, 45, 46, 47",
+   "line": "65-67",
    "claim": "\"Synthetic fixture data. This catalog view includes candidate signal categories (session, network, operational) that the decision core does not evaluate today — the core normalizes identity, device posture, DockBridge custody, and CIS baseline.\"",
    "kind": "capability",
    "classification": "deferred",
@@ -8211,7 +8211,7 @@
   },
   {
    "file": "artifacts/signalgrid-app/src/pages/Fleet.tsx",
-   "line": "254",
+   "line": "276",
    "claim": "\"The control plane distributes policy and aggregates health; decisions are made by the local decision plane at each site. Data is deterministic public-safe fixtures.\"",
    "kind": "capability",
    "classification": "demo-only",
@@ -8266,7 +8266,7 @@
   },
   {
    "file": "artifacts/signalgrid-app/src/pages/AppWorkflows.tsx",
-   "line": "172-173",
+   "line": "184-185",
    "claim": "\"Generic app categories only — no real product, no PHI, no live vendor calls. Decisions come from the real core; high-risk actions are approval-gated and simulated. Data is deterministic public-safe fixtures.\"",
    "kind": "status",
    "classification": "demo-only",
@@ -8708,7 +8708,8 @@
    "kind": "capability",
    "classification": "demo-only",
    "action": "rewrite",
-   "evidence": "The surface is demo_only and fixture-fed (scripts/launch-profile.mjs:487-489); it consumes the fixture monitoring routes, not the product /v1 surface (artifacts/api-server/src/routes/monitoring.ts:10-21 — \"read-only, deterministic **fixtures** … No database and no live vendor calls\"). MITIGATION ABSENT: no \"demo\", \"fixture\" or \"review build\" qualifier appears in any of the five metadata strings."
+   "evidence": "The surface is demo_only and fixture-fed (scripts/launch-profile.mjs:487-489); it consumes the fixture monitoring routes, not the product /v1 surface (artifacts/api-server/src/routes/monitoring.ts:10-21 — \"read-only, deterministic **fixtures** … No database and no live vendor calls\"). MITIGATION ABSENT: no \"demo\", \"fixture\" or \"review build\" qualifier appears in any of the five metadata strings.",
+   "resolution": "RESOLVED 2026-12-27 (GitLab #1078): the three description tags now carry the ratified one-line description (DR-070) and end \"Demo with sample data.\"; the retired label is gone from this file."
   },
   {
    "file": "artifacts/signalgrid-desktop/src/components/DesktopLayout.tsx",
@@ -9259,7 +9260,8 @@
    "kind": "capability",
    "classification": "unsubstantiated",
    "evidence": "Asserts this mobile surface delivers runtime trust decisions. scripts/launch-profile.mjs:491, 492 marks the surface demo_only and fixture-fed; the decision data it renders is hardcoded in artifacts/api-server/src/routes/monitoring.ts:40-50, 68-84. No demo qualifier in the meta block (index.html:10-17).",
-   "action": "rewrite"
+   "action": "rewrite",
+   "resolution": "RESOLVED 2026-12-28 (ticket #1304): the three tags now carry the DR-070 sentence and \"Demo with sample data.\"; no runtime trust decision is claimed and the demo is named."
   },
   {
    "file": "artifacts/signalgrid-mobile-pwa/index.html",
@@ -9295,7 +9297,8 @@
    "kind": "framework",
    "classification": "unsubstantiated",
    "evidence": "No Zero Trust framework conformance is claimed or evidenced anywhere in the launch profile; scripts/launch-profile.mjs:491, 492 classes this surface demo_only and fixture-fed, and the \"monitoring\" it shows is hardcoded (artifacts/api-server/src/routes/monitoring.ts:68-84, integrations.ts:6+). Mitigation ABSENT.",
-   "action": "rewrite"
+   "action": "rewrite",
+   "resolution": "RESOLVED 2026-12-27 (GitLab #1078): the description now reads \"SignalGrid operator view for shared devices. Demo with sample data.\", with no framework or monitoring claim."
   },
   {
    "file": "artifacts/signalgrid-mobile-pwa/public/manifest.json",
@@ -9463,7 +9466,7 @@
   },
   {
    "file": "artifacts/signalgrid-mobile-pwa/src/pages/Overview.tsx",
-   "line": "41, 44-48",
+   "line": "63",
    "claim": "Chart titled \"Decision Volume (24h)\" with stacked allow / step-up / restrict / deny series — asserts 24 hours of real decision telemetry.",
    "kind": "count",
    "classification": "unsubstantiated",
@@ -9472,7 +9475,7 @@
   },
   {
    "file": "artifacts/signalgrid-mobile-pwa/src/pages/Overview.tsx",
-   "line": "90",
+   "line": "116",
    "claim": "\"Integration Health\" strip rendering vendor name, product name, a green/amber/red status dot and a latency figure per integration — asserts live vendor connection health.",
    "kind": "status",
    "classification": "unsubstantiated",

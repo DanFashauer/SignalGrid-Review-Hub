@@ -57,7 +57,7 @@ export default function Integrations() {
           <div className="p-4 space-y-4">
             {[1,2,3,4].map(i => <div key={i} className="h-24 bg-card border rounded-xl animate-pulse" />)}
           </div>
-        ) : isError ? (
+        ) : isError || !data ? (
           <div className="p-6 text-sm text-status-restrict">
             Integration catalog unreachable — the state of every source is unknown, not healthy.
           </div>
@@ -102,7 +102,7 @@ export default function Integrations() {
                             </div>
                             <div className="flex flex-col">
                               <span className="text-[10px] uppercase tracking-wider text-muted-foreground">Avg Latency</span>
-                              <span className="text-sm font-mono">{formatLatency(int.latencyMs)}</span>
+                              <span className="text-sm font-mono">{formatLatency(int.status === "not-configured" ? undefined : int.latencyMs)}</span>
                             </div>
                           </div>
                         </button>
@@ -168,7 +168,7 @@ export default function Integrations() {
                 </div>
                 <div className="flex justify-between items-start gap-4">
                   <span className="text-xs text-muted-foreground">Avg Latency</span>
-                  <span className="text-sm font-mono">{formatLatency(detailData.latencyMs)}</span>
+                  <span className="text-sm font-mono">{formatLatency(detailData.status === "not-configured" ? undefined : detailData.latencyMs)}</span>
                 </div>
                 <div className="flex justify-between items-start gap-4">
                   <span className="text-xs text-muted-foreground">Last Sync</span>
@@ -177,7 +177,7 @@ export default function Integrations() {
               </div>
             </div>
           </div>
-        ) : detailError ? (
+        ) : detailError || selectedId ? (
           <div className="p-6 text-sm text-status-restrict">Integration details could not be loaded.</div>
         ) : null}
       </BottomSheet>

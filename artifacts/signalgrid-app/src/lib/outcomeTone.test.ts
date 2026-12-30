@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { outcomeTone } from "./outcomeTone.ts";
 
 test("the four /v1 outcomes keep their own labels", () => {
@@ -53,4 +54,11 @@ test("a write to a returned tone never changes a later lookup of a known or unkn
   for (const outcome of ["allow", "step_up", "restrict", "deny"] as const) {
     assert.deepEqual(outcomeTone(outcome), expected[outcome], `${outcome} after every write`);
   }
+});
+
+test("the outcome badge draws an unrecognised verdict in the deny tone, never a neutral one", () => {
+  const source = readFileSync(new URL("../components/StatusBadge.tsx", import.meta.url), "utf8");
+  const badge = source.slice(source.indexOf("function OutcomeBadge"), source.indexOf("function SignalStatusBadge"));
+  const fallback = badge.slice(badge.indexOf("default:"));
+  assert.match(fallback, /^default:\s*return <Badge [^>]*className="bg-status-deny [^"]*">Unknown: \{outcome\}<\/Badge>;/);
 });

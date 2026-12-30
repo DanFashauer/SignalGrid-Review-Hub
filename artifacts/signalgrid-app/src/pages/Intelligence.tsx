@@ -44,6 +44,7 @@ export function Intelligence() {
   const cov = covQ.data;
   const cfg = cfgQ.data;
   const prov = provQ.data;
+  const sensitive = prov?.plan.matched ? prov.recording.steps.filter((s) => s.sensitive).length : 0;
   const appRes = resQ.data;
 
   const grid = flows.data?.grid;
@@ -85,7 +86,7 @@ export function Intelligence() {
             {!cov && <div className="text-sm text-muted-foreground">{covQ.isError ? "Coverage unavailable — the control plane did not answer." : "Loading…"}</div>}
           </div>
           <p className="text-[0.68rem] text-muted-foreground font-mono">
-            Add a signal and the Grid sees more; add a workflow and it does more. Provisioning is simulated{prov ? ` (${prov.plan.requiresApproval} step${prov.plan.requiresApproval === 1 ? "" : "s"} would await approval)` : ""}; enforcement stays off until an owner enables it. Read live from <span className="text-muted-foreground">/cp/v1</span> — nothing is enforced.
+            Add a signal and the Grid sees more; add a workflow and it does more. Provisioning is simulated{prov ? ` (${sensitive} step${sensitive === 1 ? "" : "s"} would await approval)` : ""}; enforcement stays off until an owner enables it. Read live from <span className="text-muted-foreground">/cp/v1</span> — nothing is enforced.
           </p>
         </CardContent>
       </Card>
@@ -96,7 +97,7 @@ export function Intelligence() {
         {/* "all clear" is EARNED, not defaulted: with flows.data absent (error or
             loading) the emerald branch is unreachable — a failed flow-health query
             must never read as a healthy grid. */}
-        <Metric label="Flows healthy" value={grid ? `${grid.flowsHealthy}/${grid.flowsTotal}` : "-"} sub={!flows.data ? (flows.isError ? "unavailable" : "…") : attention.length ? `${attention.length} need attention` : "all clear"} accent={!flows.data ? undefined : attention.length ? "text-amber-400" : "text-emerald-400"} />
+        <Metric label="Flows healthy" value={grid ? `${grid.flowsHealthy}/${grid.flowsTotal}` : "-"} sub={flows.isError ? (flows.data ? "last read · refresh failed" : "unavailable") : !flows.data ? "…" : attention.length ? `${attention.length} need attention` : "all clear"} accent={flows.isError || !flows.data ? undefined : attention.length ? "text-amber-400" : "text-emerald-400"} />
         {/* "-" until the read settles with data: `recList` defaults to [] so a failed
             fetch used to render "Recommendations 0" beside neighbours showing "-". */}
         <Metric label="Recommendations" value={recs.data ? String(recList.length) : "-"} sub={recs.data ? "ranked by confidence" : recs.isError ? "unavailable" : ""} />

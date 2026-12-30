@@ -22,7 +22,9 @@ import {
   SidebarMenuItem,
   SidebarMenuButton,
   SidebarProvider,
-  SidebarFooter
+  SidebarFooter,
+  SidebarTrigger,
+  useSidebar
 } from "@/components/ui/sidebar";
 import { useQueryClient } from "@tanstack/react-query";
 import { useHealthCheck } from "@workspace/api-client-react";
@@ -97,6 +99,7 @@ const GRID_NAV: NavEntry[] = [
 
 function NavSection({ entries, location }: { entries: NavEntry[]; location: string }) {
   const current = currentHref(location);
+  const { setOpenMobile } = useSidebar();
   return (
     <SidebarMenu className="px-2 gap-1">
       {entries.map((e) => {
@@ -105,7 +108,7 @@ function NavSection({ entries, location }: { entries: NavEntry[]; location: stri
         return (
           <SidebarMenuItem key={e.href}>
             <SidebarMenuButton asChild isActive={active}>
-              <Link href={e.href} aria-current={active ? "page" : undefined}>
+              <Link href={e.href} aria-current={active ? "page" : undefined} onClick={() => setOpenMobile(false)}>
                 <Icon className="w-4 h-4 mr-2" />
                 <span>{e.label}</span>
               </Link>
@@ -156,6 +159,7 @@ export function AppLayout({ children }: { children: React.ReactNode }) {
           </SidebarFooter>
         </Sidebar>
         <main className="flex-1 overflow-y-auto bg-background">
+          <SidebarTrigger className="m-2 md:hidden" />
           {refreshFailed && (
             <p role="alert" className="border-b border-amber-400/30 bg-amber-400/5 px-8 py-2 font-mono text-xs text-amber-400">
               A refresh failed. Some values on this page are from the last successful read and may be out of date.

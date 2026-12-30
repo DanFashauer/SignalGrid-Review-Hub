@@ -4,6 +4,7 @@ import { useGetDashboardMetrics, useListLatestSignals } from "@workspace/api-cli
 import { LiveRegion } from "@/components/LiveRegion";
 import { formatClockTime } from "@/lib/clock-time";
 import { formatCount } from "@/lib/count";
+import { formatPercentage } from "@/lib/percentage";
 import {
   LayoutDashboard, Activity, Shield, Puzzle, Settings, Bell,
   ChevronRight, Wifi, Database, Clock, AlertTriangle, CheckCircle2,
@@ -24,7 +25,7 @@ export default function DesktopLayout({ children }: { children: React.ReactNode 
   const [time, setTime] = useState(new Date());
   const [notifOpen, setNotifOpen] = useState(false);
   const { data: metrics, isError: metricsError } = useGetDashboardMetrics({ window: "1h" });
-  const { data: signals, isError: feedUnreachable, isLoading: feedLoading } = useListLatestSignals({ limit: 5 });
+  const { data: signals, isError: feedUnreachable, isLoading: feedLoading, isPaused: feedPaused } = useListLatestSignals({ limit: 5 });
 
   useEffect(() => {
     const t = setInterval(() => setTime(new Date()), 1000);
@@ -39,7 +40,7 @@ export default function DesktopLayout({ children }: { children: React.ReactNode 
   // a quiet one; it is rendered as its own state below and the bell carries a
   // marker for it.
   const anomalous = signals?.signals.filter(s => s.status === "anomalous" || s.status === "critical") ?? [];
-  const alertsKnown = !feedUnreachable && !feedLoading && signals !== undefined;
+  const alertsKnown = !feedUnreachable && !feedLoading && !feedPaused && signals !== undefined;
 
   return (
     <div className="flex flex-col h-screen overflow-hidden bg-background">
@@ -49,7 +50,7 @@ export default function DesktopLayout({ children }: { children: React.ReactNode 
         message={[
           alertsKnown ? `${anomalous.length} active ${anomalous.length === 1 ? "alert" : "alerts"}${anomalous[0] ? `; first listed: ${anomalous[0].status} ${anomalous[0].signalType} on ${anomalous[0].deviceId}, received ${formatClockTime(anomalous[0].receivedAt)}` : ""}.` : "",
           // The status bar's catalog, latency and decision figures poll too.
-          metrics && !metricsError ? `Last hour: ${metrics.activeIntegrations}/${metrics.totalIntegrations} integrations active, ${formatCount(metrics.totalDecisions)} decisions, ${formatRate(metrics.allowRate)}% allow, ${formatLatency(metrics.avgLatencyMs)}ms average latency.` : "",
+          metrics && !metricsError ? `Last hour: ${metrics.activeIntegrations}/${metrics.totalIntegrations} integrations active, ${formatCount(metrics.totalDecisions)} decisions, ${formatPercentage(metrics.allowRate)} allow, ${formatLatency(metrics.avgLatencyMs)}ms average latency.` : "",
         ].filter(Boolean).join(" ")}
         alert={[
           feedUnreachable ? "Signal feed unreachable — alert state unknown." : "",
@@ -100,7 +101,7 @@ export default function DesktopLayout({ children }: { children: React.ReactNode 
             <Bell className="w-3.5 h-3.5 text-muted-foreground" />
             {!alertsKnown ? (
               <span
-                title={feedUnreachable ? "Signal feed unreachable — alert state unknown" : "Signal feed loading"}
+                title={feedUnreachable ? "Signal feed unreachable — alert state unknown" : feedPaused ? "Signal feed not read — alert state unknown" : "Signal feed loading"}
                 className="absolute -top-0.5 -right-0.5 w-3 h-3 bg-amber-500 rounded-full text-[9px] font-bold text-black flex items-center justify-center"
               >
                 ?
@@ -182,6 +183,12 @@ export default function DesktopLayout({ children }: { children: React.ReactNode 
                   <span className="text-sm text-amber-300">Signal feed unreachable</span>
                   <span className="text-xs font-mono text-muted-foreground">Alert state UNKNOWN — this is not an all-clear.</span>
                 </div>
+              ) : feedPaused ? (
+                <div className="flex flex-col items-center justify-center h-32 gap-2 text-center px-4">
+                  <AlertTriangle className="w-8 h-8 text-amber-400" />
+                  <span className="text-sm text-amber-300">Signal feed not read. This computer may be offline.</span>
+                  <span className="text-xs font-mono text-muted-foreground">Alert state UNKNOWN — this is not an all-clear.</span>
+                </div>
               ) : feedLoading || signals === undefined ? (
                 <div className="flex flex-col items-center justify-center h-32 text-muted-foreground gap-2">
                   <span className="text-sm">Loading signal feed…</span>
@@ -222,7 +229,7 @@ export default function DesktopLayout({ children }: { children: React.ReactNode 
         </div>
         {metrics && (
           <span className="text-xs font-mono text-muted-foreground/60">
-            {formatCount(metrics.totalDecisions)} decisions · {formatRate(metrics.allowRate)}% allow
+            {formatCount(metrics.totalDecisions)} decisions · {formatPercentage(metrics.allowRate)} allow
           </span>
         )}
       </div>
@@ -232,14 +239,11 @@ export default function DesktopLayout({ children }: { children: React.ReactNode 
 
 // LESSONS L71 (#490): every page renders inside this shell, so a metrics
 // response missing a figure must render the absent-value dash, not throw or
-// print "NaN". Counts go through formatCount; the rate and latency below are
-// shown only when they are finite numbers.
+// print "NaN". Counts go through formatCount and rates through formatPercentage;
+// the latency below is shown only when it is a finite number.
 const ABSENT = "\u2013";
 function finite(n: unknown): n is number {
   return typeof n === "number" && Number.isFinite(n);
-}
-function formatRate(rate: unknown): string {
-  return finite(rate) ? (rate * 100).toFixed(1) : ABSENT;
 }
 function formatLatency(ms: unknown): string {
   return finite(ms) ? String(Math.round(ms)) : ABSENT;

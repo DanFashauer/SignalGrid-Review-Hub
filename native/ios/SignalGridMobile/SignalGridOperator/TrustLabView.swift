@@ -60,11 +60,21 @@ struct TrustLabView: View {
             }
             .pickerStyle(.menu)
             .tint(Color.sgAccent)
+            .disabled(model.isEvaluating)
+            .onChange(of: selectedScenarioID) { _, _ in
+                model.lastEvaluation = nil
+                model.lastAppEvaluation = nil
+            }
 
             SGCard {
                 VStack(alignment: .leading, spacing: 10) {
                     HStack {
+                        Text("Expected")
+                            .font(.caption)
+                            .foregroundStyle(Color.sgMuted)
+                            .accessibilityHidden(true)
                         OutcomeBadge(outcome: scenario.expectedOutcome)
+                            .accessibilityLabel("Expected outcome \(scenario.expectedOutcome.title)")
                         Spacer()
                         Text(scenario.id.uppercased())
                             .font(.caption2.monospaced())
@@ -164,6 +174,10 @@ struct TrustLabView: View {
                 }
                 .pickerStyle(.menu)
                 .tint(Color.sgAccent)
+                .disabled(model.isEvaluating)
+                .onChange(of: selectedIntegrationID) { _, _ in
+                    model.lastAppEvaluation = nil
+                }
 
                 Button {
                     Task { await model.evaluateApp(integration: integration, scenario: scenario) }
@@ -227,6 +241,7 @@ struct TrustLabView: View {
                     }
                     KeyValueRow(key: "Session", value: session.id)
                     KeyValueRow(key: "Expires", value: ISODate.short(session.expiresAt))
+                    if !model.isLive { Text("Demo: status and expiry are fixed sample values.").font(.caption).foregroundStyle(Color.sgMuted) }
                     HStack {
                         Button("Refresh 15 min") { Task { await model.refreshSession() } }
                             .buttonStyle(.bordered)
@@ -243,7 +258,7 @@ struct TrustLabView: View {
                         Label("Start session", systemImage: "play.circle")
                     }
                     .buttonStyle(.bordered)
-                    .tint(Color.sgAccent)
+                    .tint(Color.sgAccent).disabled(model.isEvaluating)
                 }
             }
         }

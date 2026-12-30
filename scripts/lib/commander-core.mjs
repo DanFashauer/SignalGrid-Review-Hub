@@ -15,7 +15,7 @@
 //     (the #227 pattern: brain -> cloud:build -> brain:offload -> declined).
 //   - A lane with too few landed outcomes is "unproven", never "trusted" (outcome-ledger's Wilson bound).
 import { ledger, wilsonLower } from "./outcome-ledger.mjs";
-import { evidenceVerdict } from "../check-cloud-evidence-head.mjs";
+import { evidenceTextVerdict } from "../check-cloud-evidence-head.mjs";
 
 // Every live lane label on the board. An issue carrying only a label missing here would count as
 // untriaged and be proposed again (Second review on !249).
@@ -143,6 +143,15 @@ export function unquotedCriteria(issueDescription, mrDescription) {
   const criteria = acceptanceCriteria(issueDescription);
   const quoted = typeof mrDescription === "string" ? unquote(mrDescription) : null;
   return criteria.filter((c) => quoted === null || !quoted.includes(collapse(c)));
+}
+
+/** The "Declared paths" section of a ticket (heading or bold label, to the next one); "" when there is none. */
+function declaredSection(text) {
+  const lines = typeof text === "string" ? text.split("\n") : [];
+  const at = lines.findIndex((l) => /^\s*(?:#{1,6}\s*|\*\*\s*)declared paths\b/i.test(l));
+  if (at < 0) return "";
+  const end = lines.findIndex((l, i) => i > at && SECTION_END.test(l));
+  return lines.slice(at, end < 0 ? undefined : end).join("\n");
 }
 
 /** True when the work plausibly needs the Mac itself: native code, Mac scripts, macOS signals, Xcode/simulator. */
@@ -288,6 +297,22 @@ export function findWork(snap, classify) {
     for (const mr of ranked.slice(1)) {
       work.push({ source: "duplicate-mr", ref: `!${mr.iid}`, title: mr.title, lane: "second", reason: `also builds #${n}, as !${keep.iid} (updated later); keep one, close or hand off the other`, priority: 2 });
     }
+  }
+
+  // 3g. Before anyone builds it (#735): a ticket that declares a new doc or script test without the path its
+  //     preflight gate needs can only end in a stuck draft. Only the "Declared paths" section counts, and only
+  //     files marked "(new)": findWork cannot see the tree, so an unmarked new file is missed.
+  for (const is of snap.openIssues ?? []) {
+    if (!(is.labels ?? []).some((l) => l === "brain:ready" || l === "brain:next" || l === "brain:offload" || l === "codex:offload")) continue;
+    const section = declaredSection(is.description);
+    const declared = declaredPaths(section);
+    const indexed = declared.includes("docs/INDEX.md") || declared.includes("README.md");
+    const gaps = [];
+    for (const [, path] of section.matchAll(/`(?:\.\/)?([^`\s]+)`[ \t]*\(new\b/gi)) {
+      if (!indexed && /^docs\/.+\.md$/.test(path)) gaps.push(`new ${path} needs docs/INDEX.md (or README.md) declared`);
+      if (/^scripts\/[^/]+\.test\.mjs$/.test(path)) gaps.push(`new ${path} belongs under scripts/lib/`);
+    }
+    if (gaps.length) work.push({ source: "paths-incomplete", ref: `#${is.iid}`, title: is.title, lane: "second", reason: gaps.join("; "), priority: 2 });
   }
 
   // 4. Open issues with no lane label at all: nobody will ever pick them up.
@@ -477,7 +502,7 @@ export function selfHeal(openMrs, notesByIid, max = SELF_HEAL_MAX) {
     if (mr.sha && tries.some((m) => m[2] === mr.sha)) { out.push({ ...base, action: "wait", reason: `attempt ${tries.length}/${max} already made on this head; waiting for its pipeline` }); continue; }
     // Rerun only on positive proof: a string description whose evidence names exactly mr.sha, and no rerun on it yet.
     // A missing description or sha takes the existing path; unknown never buys a rerun.
-    if (mr.sha && typeof mr.description === "string" && evidenceVerdict({ description: mr.description, commitSha: mr.sha }).ok
+    if (mr.sha && typeof mr.description === "string" && evidenceTextVerdict({ description: mr.description, head: mr.sha }).ok
       && !notes.some((b) => typeof b === "string" && b.match(RERUN_MARK)?.[1] === mr.sha)) {
       out.push({ ...base, action: "rerun", reason: "evidence now names this head; start a fresh pipeline, no re-gate, no attempt spent" }); continue;
     }

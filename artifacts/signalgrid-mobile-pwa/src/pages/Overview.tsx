@@ -17,8 +17,8 @@ export default function Overview() {
   }, []);
 
   const { data: metrics, isLoading: metricsLoading, isError: metricsUnreachable } = useGetDashboardMetrics();
-  const { data: series } = useGetDecisionSeries({ window: "24h", granularity: "hour" });
-  const { data: integrationsData } = useListIntegrations();
+  const { data: series, isError: seriesUnreachable } = useGetDecisionSeries({ window: "24h", granularity: "hour" });
+  const { data: integrationsData, isError: integrationsUnreachable } = useListIntegrations();
 
   return (
     <div className="h-full w-full flex flex-col scroll-area p-4 space-y-6 pt-safe">
@@ -26,6 +26,11 @@ export default function Overview() {
         <h1 className="text-2xl font-bold tracking-tight">SignalGrid</h1>
         <p className="text-sm font-mono text-muted-foreground">{time}</p>
         <FixtureLabel className="mt-1" />
+        {!navigator.onLine && (
+          <p role="status" className="text-xs font-mono text-status-restrict">
+            Offline — data is not being refreshed. Anything shown is from an earlier read; anything missing is unknown.
+          </p>
+        )}
       </header>
 
       {metricsLoading ? (
@@ -48,6 +53,14 @@ export default function Overview() {
             <MetricCard title="Avg Latency" value={formatLatency(metrics?.avgLatencyMs)} />
           </div>
         </>
+      )}
+
+      {seriesUnreachable && (
+        <p className="text-xs font-mono text-status-restrict">
+          {series
+            ? "Decision volume could not be refreshed — the chart shown below is from the last successful read."
+            : "Decision volume unreachable — the 24h chart is absent, not zero."}
+        </p>
       )}
 
       {series && (
@@ -90,6 +103,14 @@ export default function Overview() {
         </div>
       )}
 
+      {integrationsUnreachable && (
+        <p className="text-xs font-mono text-status-restrict">
+          {integrationsData
+            ? "Integrations could not be refreshed — the health shown below is from the last successful read."
+            : "Integrations unreachable — their health is unknown."}
+        </p>
+      )}
+
       {integrationsData && (
         <div className="space-y-2">
           <h2 className="text-sm font-medium text-muted-foreground">Integration Health (fixture)</h2>
@@ -116,7 +137,7 @@ export default function Overview() {
 
 function MetricCard({ title, value }: { title: string, value: string }) {
   return (
-    <div className="bg-card border rounded-xl p-4 flex flex-col active:scale-95 transition-transform">
+    <div className="bg-card border rounded-xl p-4 flex flex-col">
       <span className="text-xs font-medium text-muted-foreground">{title}</span>
       <span className="text-xl font-mono font-semibold mt-1">{value}</span>
     </div>

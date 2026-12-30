@@ -1,4 +1,4 @@
-import { deriveFreshness, parseSightingInstant } from "@workspace/integrations/utils/freshness";
+import { deriveFreshness, parseSightingInstant, DEVICE_POSTURE_STALE_AFTER_MS } from "@workspace/integrations/utils/freshness";
 import type { ReachabilityVerdict } from "@workspace/integrations/carrier";
 import type { LocationVerdict } from "@workspace/integrations/location-services";
 import type { VulnVerdict } from "@workspace/integrations/vuln-scan";
@@ -545,15 +545,6 @@ export function fromDetection(d: Detection): ComposableSignal {
     d.severity === "critical" ? "escalate" : d.severity === "high" ? "restrict" : d.severity === "medium" ? "alert" : "monitor";
   return { kind: "detection", posture: d.code, action, reason: d.reason };
 }
-
-/**
- * How stale an MDM posture record may be before the grant it supports is no longer
- * current. Seven days: an Intune-managed device syncs far more often than that under
- * any default policy, so a week without a sync is a device that has dropped out of
- * management's view rather than one that merely missed a check-in. The
- * microsoft-graph sandbox proof has modelled the same seven days since it was written.
- */
-const DEVICE_POSTURE_STALE_AFTER_MS = 7 * 24 * 60 * 60 * 1000;
 
 /**
  * Each Graph field's declared domain, as an exhaustive `Record<Union, true>` (the

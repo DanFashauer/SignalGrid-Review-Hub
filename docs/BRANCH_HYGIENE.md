@@ -57,15 +57,14 @@ REMOTE=origin APPLY=true node scripts/prune-merged-branches.mjs   # opt-in delet
 
 `REMOTE` is a remote name (resolved in the directory you run from) or a URL/path; it
 defaults to `origin`. `BASE` is the branch "merged" is judged against and defaults to
-`SignalGrid_Alpha`. It is **not** the remote's HEAD: the GitLab project's default branch
-is `main`, and a branch contained only in `main` is not merged. If `BASE` is not a branch
+`SignalGrid_Alpha`. It does not follow the remote's HEAD. If `BASE` is not a branch
 on the remote the run stops with exit 1.
 
 The dry run prints the full plan and a restore command per branch (and appends it to
 `PRUNE_SUMMARY_FILE` when set). Deletion is
 `git push --force-with-lease=refs/heads/<branch>:<tip> <remote> :refs/heads/<branch>`, a
 compare-and-swap on the exact tip that was judged. The older Actions workflow
-(`.github/workflows/branch-prune.yml`) targets the retired GitHub environment and no longer
+(`.github/workflows/branch-prune.yml`) is switched off on GitHub and no longer
 matches this script's environment. `scripts/cleanup-merged-branches.sh` is the quick
 containment-only variant, also git-only.
 

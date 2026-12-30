@@ -5,3 +5,9 @@ import SwiftUI
         .environment(AppModel())
         .preferredColorScheme(.dark)
 }
+
+#Preview("SignalGrid Operator, light") {
+    RootView()
+        .environment(AppModel())
+        .preferredColorScheme(.light)
+}

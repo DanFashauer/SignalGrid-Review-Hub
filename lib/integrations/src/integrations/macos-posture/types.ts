@@ -114,6 +114,8 @@ export interface NormalizedMacosPosture {
   /** null exactly when observedAt is null. */
   observedAtSource: MacosObservedAtSource | null;
   observedAtState: MacosObservedAtState;
+  /** The fetch time the report's age is measured against (ISO-8601 with a zone). Absent: age is not checked. */
+  fetchedAt?: string;
   source: string;
 }
 
@@ -150,7 +152,8 @@ type MacosPostureMetaField =
   // When the device was read, not what was read — provenance, not an Apple posture fact.
   | "observedAt"
   | "observedAtSource"
-  | "observedAtState";
+  | "observedAtState"
+  | "fetchedAt";
 
 // Compile-time bridges giving the hand-maintained field list real teeth against the
 // interface: (1) every listed field is a genuine key of NormalizedMacosPosture, and

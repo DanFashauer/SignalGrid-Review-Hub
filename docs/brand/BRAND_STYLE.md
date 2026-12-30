@@ -76,12 +76,30 @@ on `#F3F1EC` (up from 3.42:1 for the dark teal `#4F8C87` it replaced); the dark 
 - Sans: Inter. Mono: IBM Plex Mono (`--app-font-sans`, `--app-font-mono`).
 - Radius: 0.375 rem base (`--radius`).
 
+## Using the logo
+
+Every rule here is drawn on [`logo-usage.html`](logo-usage.html).
+
+- **Which file.** On a dark ground use `wordmark.svg#dark`; on a light ground use `wordmark.svg#light`. In a square or
+  small place use [`icon.svg`](icon.svg). Never use [`wordmark.svg`](wordmark.svg) on its own: without `#dark` or `#light` it shows both
+  versions, one above the other.
+- **Clear space.** Keep 14.75 units free on every side of the drawing, at the 64-unit height (about 23% of the height).
+  The file already has this space on all four sides, so do not crop it.
+- **Smallest size.** 128 px wide on screen. Below that use `icon.svg`, which thickens its lines at 32 px and under.
+- **Centring.** Centre the drawing, not the file. The file has about 52 units free on the right and 14.75 on the left.
+- **Do not** recolour, stretch or rotate the logo, add effects, set the name in another font, or put a version on the
+  wrong ground: on `#F3F1EC` the dark version's name disappears and its nodes reach only 2.41:1.
+- **Known limits.** The name is live text in Inter, so a device without Inter shows it in a system font. There is no
+  one-colour version.
+
 ## Assets
 
 - Commit assets with what made them (the SVG/HTML source, or the script and prompt for a generated image).
 - Square icon: [`icon.svg`](icon.svg) is the favicon, app-icon and avatar source (the grid-node mark on Warm Charcoal 950).
+- Wordmark: [`wordmark.svg`](wordmark.svg) holds the dark-ground and the light-ground version; the rules are in [Using the logo](#using-the-logo).
 - Print one-pager: [`one-pager-print.html`](one-pager-print.html) is the light-ground template for a one-page
   A4 or Letter handout (light tokens only, placeholder slots, a cited-sources footer; its contrast pairs are listed at the top).
 - Email signature: [`email-signature.html`](email-signature.html) is the light-ground signature block to paste into Gmail (table layout, inline styles, no images, the DR-070 line only, a plain-text variant; its contrast pairs are listed at the top).
 - Decision states: [`decision-states.svg`](decision-states.svg) is the reference sheet for the four verdicts (Allow, Step-Up, Restrict, Deny) on the dark and the light card, each with its word label and its own mark (check, up-arrow, half-filled ring, cross), so restrict and deny differ in shape as well as in label (its contrast pairs are listed at the top).
+- Pitch deck: [`pitch-deck.html`](../pitch-deck.html) is token-built (scope banner excepted). On page/card: light text 15.79/17.82, muted 5.69/6.42, teal 5.14/5.80; dark text 15.79/14.21, muted 12.06/10.85, teal 6.55/5.90. On page, allow/step-up/deny: light 5.41/5.53/6.50, dark 5.29/5.67/5.05.
 - No logos, marks or likenesses of other companies beyond factual integration references.

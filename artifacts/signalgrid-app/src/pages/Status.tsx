@@ -3,6 +3,7 @@ import { useQuery } from "@tanstack/react-query";
 import { Card, CardHeader, CardTitle, CardContent } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { getContextV1, getMetricsV1, listDecisionsV1 } from "@/lib/v1";
+import { formatLatency } from "@/lib/format";
 import { LiveRegion } from "@/components/LiveRegion";
 
 /**
@@ -75,9 +76,10 @@ export function Status() {
               <CardTitle className="text-sm font-mono uppercase tracking-wider text-muted-foreground">Engine · /v1/metrics + ledger</CardTitle>
             </CardHeader>
             <CardContent className="space-y-3 font-mono text-sm">
-              <Row label="DECISIONS MINTED" value={metrics.data ? String(metrics.data.totalDecisions) : "…"} />
-              <Row label="WITH EVIDENCE SNAPSHOT" value={metrics.data ? String(metrics.data.decisionsWithEvidence) : "…"} />
-              <Row label="P95 LATENCY" value={metrics.data ? `${Math.round(metrics.data.p95LatencyMs)}ms` : "…"} />
+              {metrics.isError && !metrics.data && <p className="text-xs text-muted-foreground">Decision metrics could not be read.</p>}
+              <Row label="DECISIONS MINTED" value={metrics.data ? String(metrics.data.totalDecisions) : metrics.isError ? "unknown" : "…"} />
+              <Row label="WITH EVIDENCE SNAPSHOT" value={metrics.data ? String(metrics.data.decisionsWithEvidence) : metrics.isError ? "unknown" : "…"} />
+              <Row label="P95 LATENCY" value={metrics.data ? formatLatency(metrics.data.p95LatencyMs) : metrics.isError ? "unknown" : "…"} />
               <Row label="CORE NORMALIZATION" value={coreNorm !== undefined ? `v${coreNorm} (stamped on the ledger's own records)` : decisions.isError ? "unknown (the ledger could not be read)" : decisions.data ? "unstamped" : "…"} />
             </CardContent>
           </Card>

@@ -33,6 +33,7 @@ on:
       - 'native/shared/**'
       - '.github/workflows/ios-ci.yml'
       - 'scripts/check-ios-port-sources.mjs'
+      - 'scripts/apple-ci-scope.mjs'
   pull_request:
     branches: [SignalGrid_Alpha]
     paths:
@@ -40,6 +41,7 @@ on:
       - 'native/shared/**'
       - '.github/workflows/ios-ci.yml'
       - 'scripts/check-ios-port-sources.mjs'
+      - 'scripts/apple-ci-scope.mjs'
   workflow_dispatch:
 
 concurrency:
@@ -47,8 +49,35 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # Which apps can this pull request affect? The two Xcode projects compile no common
+  # file, so a change inside one app's folder leaves the other app's simulator runs out;
+  # they show as "skipped". Anything unproven runs everything, a push to mainline always
+  # does, and so do the jobs below when this one fails (`!= 'false'`, `!cancelled()`).
+  scope:
+    name: Apple scope
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      shell: ${{ steps.scope.outputs.shell }}
+      mobile: ${{ steps.scope.outputs.mobile }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+        with:
+          # The merge commit and its two parents.
+          fetch-depth: 2
+
+      - name: Scope self-test
+        run: node scripts/apple-ci-scope.mjs --self-test
+
+      - name: Read the scope
+        id: scope
+        run: node scripts/apple-ci-scope.mjs
+
   build-and-test:
     name: EnterpriseShell (${{ matrix.family }} simulator)
+    needs: scope
+    if: ${{ !cancelled() && needs.scope.outputs.shell != 'false' }}
     runs-on: macos-latest
     timeout-minutes: 45
     strategy:
@@ -162,6 +191,8 @@ jobs:
 
   signalgrid-mobile:
     name: SignalGridMobile (Operator + Wardlink)
+    needs: scope
+    if: ${{ !cancelled() && needs.scope.outputs.mobile != 'false' }}
     runs-on: macos-latest
     timeout-minutes: 45
     steps:
@@ -200,25 +231,42 @@ jobs:
           path: ${{ runner.temp }}/launch-smoke/*.png
           if-no-files-found: warn
 
+  # Runs on Linux on purpose (#1210): the linter and the grep below need no Mac, and
+  # GitHub's Macs are the scarcest runners this repository uses. The job took 20 s of
+  # a Mac and waited up to 40 min for one. Check name unchanged.
   lint-and-security:
     name: Lint & Security
-    runs-on: macos-latest
+    runs-on: ubuntu-latest
     timeout-minutes: 15
+    env:
+      # SwiftLint 0.65.1, the official image, which carries SourceKit. Pinned by digest.
+      SWIFTLINT: ghcr.io/realm/swiftlint:0.65.1@sha256:f47e083201e47a136cda5ae847595bfe00226c444ca226fa74fa5dc648a9b057
     steps:
       - name: Checkout
         uses: actions/checkout@v7
 
-      - name: Select Xcode
-        uses: maxim-lobanov/setup-xcode@ed7a3b1fda3918c0306d1b724322adc0b8cc0a90 # v1
-        with:
-          xcode-version: latest-stable
-
-      - name: Install SwiftLint
-        run: brew install swiftlint
+      # A linter that cannot load SourceKit can skip the custom rules and still exit 0.
+      # So it first has to turn red on three planted errors, with this repository's own config.
+      - name: SwiftLint catches planted errors
+        run: |
+          set -euo pipefail
+          d=$(mktemp -d); cp native/ios/.swiftlint.yml "$d/"
+          {
+            echo 'let password = "planted"'
+            echo 'let address = "http://planted.example"'
+            printf 'let long = "%s"\n' "$(printf 'x%.0s' $(seq 1 220))"
+          } > "$d/Planted.swift"
+          rc=0
+          docker run --rm -v "$d:/w:ro" -w /w "$SWIFTLINT" lint --no-cache --quiet --config .swiftlint.yml --reporter json > "$d.json" || rc=$?
+          [ "$rc" -ne 0 ] || { echo "::error::SwiftLint passed a file with three planted errors"; exit 1; }
+          for rule in hardcoded_credentials insecure_url line_length; do
+            jq -e --arg r "$rule" 'any(.[]; .rule_id == $r and .severity == "Error")' "$d.json" > /dev/null \
+              || { echo "::error::SwiftLint did not report the planted $rule"; exit 1; }
+          done
+          echo "all three planted errors were reported"
 
       - name: Run SwiftLint
-        run: swiftlint --config .swiftlint.yml
-        working-directory: native/ios
+        run: docker run --rm -v "$PWD:/w:ro" -w /w/native/ios "$SWIFTLINT" lint --no-cache --config .swiftlint.yml
 
       - name: Security Analysis (fails on findings)
         run: |

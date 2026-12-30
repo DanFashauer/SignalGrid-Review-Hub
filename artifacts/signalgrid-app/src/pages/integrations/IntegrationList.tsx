@@ -81,6 +81,10 @@ export function IntegrationList() {
     );
   }
 
+  if (!integrationsData) {
+    return <div className="p-8 text-sm text-muted-foreground font-mono">Integrations not read. This browser may be offline.</div>;
+  }
+
   return (
     <div className="p-8 max-w-7xl mx-auto space-y-8">
       {/* Header */}
@@ -126,6 +130,7 @@ export function IntegrationList() {
             <button
               key={cat}
               onClick={() => setActiveCategory(cat)}
+              aria-pressed={activeCategory === cat}
               className={`px-3 py-1.5 rounded text-xs font-mono uppercase tracking-wider border transition-colors ${
                 activeCategory === cat
                   ? "bg-primary text-primary-foreground border-primary"
@@ -149,7 +154,7 @@ export function IntegrationList() {
                 OWNER: {CATEGORY_OWNER_TEAM[category]}
               </span>
             )}
-            <span className="ml-auto text-xs font-mono text-muted-foreground">{items.length} sources</span>
+            <span className="ml-auto text-xs font-mono text-muted-foreground">{items.length} {items.length === 1 ? "source" : "sources"}</span>
           </div>
 
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">

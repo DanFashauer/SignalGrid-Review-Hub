@@ -1,12 +1,14 @@
-import React from "react";
+import React, { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Card } from "@/components/ui/card";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Badge } from "@/components/ui/badge";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { AssuranceBadge } from "@/components/AssuranceBadge";
 import { formatDate } from "@/lib/format";
 import { getAuditV1 } from "@/lib/v1";
 import { chainAlert, chainBreak, chainGap } from "@/lib/auditChain";
+import { ALL_EVENT_TYPES, auditEventTypes, filterAuditEvents } from "@/lib/auditFilter";
 import { LiveRegion } from "@/components/LiveRegion";
 
 /**
@@ -16,6 +18,12 @@ import { LiveRegion } from "@/components/LiveRegion";
  */
 export function Audit() {
   const { data, isLoading, error } = useQuery({ queryKey: ["v1-audit"], queryFn: getAuditV1, refetchInterval: 30_000 });
+  // Narrows the table only: the banner and the spoken message read `data`, the whole ledger.
+  const [type, setType] = useState(ALL_EVENT_TYPES);
+  const shown = filterAuditEvents(data?.events, type);
+  const types = auditEventTypes(data?.events);
+  // A refresh can drop the chosen type; without its item the choice would read blank.
+  if (type !== ALL_EVENT_TYPES && !types.includes(type)) types.push(type);
 
   return (
     <div className="p-8 max-w-7xl mx-auto space-y-6">
@@ -73,6 +81,19 @@ export function Audit() {
         </div>
       )}
 
+      <div className="flex items-center gap-3">
+        <label htmlFor="audit-event-type" className="whitespace-nowrap text-sm font-medium">Event type</label>
+        <Select value={type} onValueChange={setType}>
+          <SelectTrigger id="audit-event-type" className="w-[320px] max-w-full font-mono">
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value={ALL_EVENT_TYPES}>All event types</SelectItem>
+            {types.map((t) => <SelectItem key={t} value={t}>{t}</SelectItem>)}
+          </SelectContent>
+        </Select>
+      </div>
+
       <Card className="border-border overflow-hidden">
         <Table>
           <TableHeader className="bg-card">
@@ -96,9 +117,20 @@ export function Audit() {
                   {String(error instanceof Error ? error.message : error)}
                 </TableCell>
               </TableRow>
+            ) : !data ? (
+              <TableRow>
+                <TableCell colSpan={6} className="h-32 text-center text-muted-foreground font-mono">Audit ledger not read; chain unverified. This browser may be offline.</TableCell>
+              </TableRow>
+            ) : data?.events.length === 0 ? (
+              <TableRow>
+                <TableCell colSpan={6} className="h-32 text-center text-muted-foreground font-mono">No audit events recorded for this tenant yet.</TableCell>
+              </TableRow>
+            ) : data && shown.length === 0 ? (
+              <TableRow>
+                <TableCell colSpan={6} className="h-32 text-center text-muted-foreground font-mono">No events of this type.</TableCell>
+              </TableRow>
             ) : (
-              (data?.events ?? [])
-                .slice()
+              shown
                 // Durable rows arrive in ledger order and have no tenant sequence.
                 .reverse()
                 .sort((a, b) => a.seq !== null && b.seq !== null ? b.seq - a.seq : 0)

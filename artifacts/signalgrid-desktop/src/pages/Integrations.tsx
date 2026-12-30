@@ -48,7 +48,7 @@ export default function IntegrationsPage() {
         <div className="flex gap-4 text-xs font-mono">
           {/* "0 CONNECTED" in green for a catalog that never loaded is a measured
               zero wearing a reassuring face; the counts render only from data. */}
-          {data ? (
+          {data && !isError ? (
             <>
               <span className="text-green-400">{connected} CONNECTED</span>
               {degraded > 0 && <span className="text-yellow-400">{degraded} DEGRADED</span>}
@@ -84,6 +84,8 @@ export default function IntegrationsPage() {
             <div className="px-3 py-6 text-xs font-mono text-status-restrict">
               INTEGRATION CATALOG UNREACHABLE — the state of every source below is unknown, not healthy.
             </div>
+          ) : !data ? (
+            <div className="px-3 py-6 text-xs font-mono text-muted-foreground">Integration catalog not read. This computer may be offline.</div>
           ) : filtered.length === 0 ? (
             data && <div className="px-3 py-6 text-xs font-mono text-muted-foreground">
               {search ? "No integrations match your search." : "No integrations listed."}

@@ -108,6 +108,8 @@ export async function walk({ phone, relay, serverPort, times, say }) {
       await sleep(50);
     }
   };
+  /** Why a step did not come: the app's last lines, so that one failed run is enough to find the cause. */
+  const heard = () => phone.lines().slice(-12).map((l) => `\n        app: ${l.trim().slice(0, 300)}`).join("") || "\n        app: nothing";
   const acted = (from = 0) => lines().slice(from).filter((l) => l.outcome === "allow" || l.scope === "applied");
   /** The number stands in the decision record and in the audit log, with this outcome. */
   const onServer = async (id, outcome) => {
@@ -119,7 +121,7 @@ export async function walk({ phone, relay, serverPort, times, say }) {
     return events.some((e) => e.type === "decision.evaluated" && JSON.stringify(e).includes(`"${id}"`)) ? null : "the audit log has no entry with this number";
   };
   const compare = async (what, line, outcome) => {
-    if (!check(line?.outcome === outcome, `${what}: the app received "${outcome}"${line ? "" : " — no line from the app"}`)) return;
+    if (!check(line?.outcome === outcome, `${what}: the app received "${outcome}"${line?.outcome === outcome ? "" : ` — ${line ? `it said "${line.outcome}"` : "no line from the app"}${heard()}`}`)) return;
     const wrong = await onServer(line.id, outcome);
     check(!wrong, `${what}: ${line.id} is in the app, the decision record and the audit log${wrong ? ` — ${wrong}` : ""}`);
     numbers.push({ what, outcome, decision: line.id });
@@ -155,7 +157,8 @@ export async function walk({ phone, relay, serverPort, times, say }) {
     await relay.set("pass");
     await phone.launch(flags(DEVICES.allow, ["-DemoAssist", "YES", "-DemoTapAfter", String(times.tapAfter)]));
     const first = await wait((l) => l.scope === "host_app", times.appear);
-    if (!check(first?.outcome === "allow", `server ${mode} during a session: the session opened first`)) continue;
+    const opened = first?.outcome === "allow";
+    if (!check(opened, `server ${mode} during a session: the session opened first${opened ? "" : ` — ${first ? `it answered "${first.outcome}"` : "no line from the host app"}${heard()}`}`)) continue;
     const from = lines().length;
     await relay.set(mode);
     const refusal = await wait((l) => l.scope === "host_app" && l !== first && l.reasons.includes(UNANSWERED), times.tapAfter * 1000 + times.answer);

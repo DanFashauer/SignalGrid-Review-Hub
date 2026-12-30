@@ -118,6 +118,18 @@ Standing: no new paid services. Anything already decided (OWNER-ITEMS.md, memory
   the landing job binds it to the head; the reviewer still re-runs the gates.
 - One lockfile pull request queued at a time. The landing job merges reviewed pull requests in tested batches; never hand-merge.
 
+### Where a review verdict goes
+This holds for every session, Claude or Codex, local or cloud.
+- A **pass** goes on the ticket only: the verdict, the full 40-hex head and what was run. Never write a pass in free
+  words on the pull request.
+- An **objection** goes on the ticket and on the pull request. Its first line on the pull request is
+  `Codex review: head <full sha> | verdict changes requested` or
+  `Cloud review: head <full sha> | verdict changes requested`.
+- Of all sessions, only the scheduled cloud reviewers (§ 2c) write a pass on the pull request, in the fixed first line
+  of their own text.
+- Nobody edits or deletes a posted verdict, and nobody approves the same head again after a refusal. A refusal is
+  answered with real work and a fresh review.
+
 ## 4c. Sources of truth (2026-12-14)
 Every recurring mix-up on 2026-12-14 came from reading a status that a session wrote about itself, or a copy that had drifted. Read state only from these sources:
 | Question | Source (written by the system, not by a session about itself) |

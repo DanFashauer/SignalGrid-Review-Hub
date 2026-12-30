@@ -30,6 +30,8 @@ const MAX_STR = 256;
 const FORBIDDEN_KEYS = new Set(["__proto__", "constructor", "prototype"]);
 // Linear, length-bounded id/string pattern (no nested quantifiers → no ReDoS).
 const SAFE_ID = /^[\w.:@/-]{1,256}$/;
+// Date.parse alone also accepts loose text such as "7", so the shape is checked first.
+const ISO_TIMESTAMP = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})?$/;
 
 export function validateEvent(input: unknown): ValidateResult {
   const errors: string[] = [];
@@ -165,7 +167,7 @@ function isoField(raw: Record<string, unknown>, key: string, errors: string[], r
     if (required) errors.push(`${key} is required`);
     return undefined;
   }
-  if (typeof v !== "string" || Number.isNaN(Date.parse(v))) {
+  if (typeof v !== "string" || !ISO_TIMESTAMP.test(v) || Number.isNaN(Date.parse(v))) {
     errors.push(`${key} must be an ISO-8601 timestamp`);
     return undefined;
   }

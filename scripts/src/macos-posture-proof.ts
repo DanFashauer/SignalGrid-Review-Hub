@@ -263,6 +263,28 @@ check("evaluator is deterministic", JSON.stringify(evaluateMacosPosture(d)) === 
     evaluateMacosPosture(broken).recommendedAction === "step_up");
 }
 
+// ── staleness-evaluate: an OLD report is not current evidence (#372) ─────────
+// Seven days, pinned here as a literal on purpose: moving the shared window has to fail this proof.
+{
+  const bound = 7 * 24 * 60 * 60 * 1000;
+  const at = (observedMs: number) => evaluateMacosPosture({
+    ...normalizeReport("mac-age", { ...HARDENED, observed_at: new Date(observedMs).toISOString() } as MacosPostureReportRaw, "signalgrid-mcp", FETCHED_AT),
+    fetchedAt: FETCHED_AT,
+  });
+  const now = Date.parse(FETCHED_AT);
+  const inside = at(now - bound);
+  check("staleness-evaluate: a report exactly at the bound is unchanged (hardened / none)",
+    inside.posture === "hardened" && inside.recommendedAction === "none" && inside.controlsUnknown.length === 0);
+  for (const [label, ms] of [["1 ms past the bound", now - bound - 1], ["from 1970", 0]] as const) {
+    const v = at(ms);
+    check(`staleness-evaluate: a report ${label} → unverified/step_up, never none`,
+      v.posture === "unverified" && v.recommendedAction === "step_up" && v.controlsUnknown.join() === "observed_at");
+  }
+  const garbled = evaluateMacosPosture({ ...normalizeReport("mac-age-ref", HARDENED, "signalgrid-mcp", FETCHED_AT), fetchedAt: "" });
+  check("staleness-evaluate: an unreadable fetch time raises (step_up), never a pass",
+    garbled.recommendedAction === "step_up" && garbled.controlsUnknown.includes("observed_at"));
+}
+
 // ── GRANT SAFETY, QUANTIFIED — the whole input space, not chosen fixtures ─────
 //
 // Owner-sequenced shift 1: a grant must be UNREACHABLE by any unknown, missing,

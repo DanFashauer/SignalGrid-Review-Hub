@@ -89,6 +89,10 @@ export default function DecisionsPage() {
             <div className="px-3 py-6 text-xs font-mono text-status-restrict">
               DECISION LOG UNREACHABLE — nothing below is known. Retry, or check the control plane.
             </div>
+          ) : data?.decisions.length === 0 ? (
+            <div className="px-3 py-6 text-xs font-mono text-muted-foreground">
+              {filter === "all" ? "No decisions recorded yet." : "No decisions match this outcome filter."}
+            </div>
           ) : data?.decisions.map(d => (
             <div key={d.id} className="grid grid-cols-[120px_1fr_1fr_160px_80px_120px] px-3 py-2 hover:bg-muted/20 transition-colors text-xs font-mono decision-row">
               <span className={`font-semibold ${outcomeTone(d.outcome)}`}>{d.outcome.toUpperCase()}</span>

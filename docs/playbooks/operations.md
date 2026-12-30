@@ -7,8 +7,9 @@ Roles: program-manager, records-archivist, agent-ops-economics, mac-lane-steward
 
 - Keep the queue moving: every open issue has a lane, the brain has 2–3 staged tasks, stale streams are
   finished or handed to another lane.
-- Every 4 hours the heartbeat (`second-tools/heartbeat.py`) proposes new work as `proposal` issues with a
-  `dept:` label; operations turns recent merges and failures into playbook lessons the same way.
+- Every 4 hours two scheduled cloud jobs, the R&D Scout and the Strategist (see
+  [`docs/agent/BROKER.md`](../agent/BROKER.md)), propose new work as proposal issues with a department label.
+  Lessons from recent merges and failures go into [`docs/agent/LESSONS.md`](../agent/LESSONS.md).
 - Model order for every lane: the brain's local Bonsai first, then OmniRoute, then cloud models.
 
 ## Merge gate

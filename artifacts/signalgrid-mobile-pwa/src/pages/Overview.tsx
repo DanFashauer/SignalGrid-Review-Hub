@@ -119,7 +119,9 @@ export default function Overview() {
               <div key={int.id} className="shrink-0 w-40 bg-card border rounded-xl p-3 flex flex-col space-y-2">
                 <div className="flex justify-between items-start">
                   <StatusDot status={int.status} />
-                  <span className="text-xs font-mono text-muted-foreground">{formatLatency(int.latencyMs)}</span>
+                  <span className="text-xs font-mono text-muted-foreground">
+                    {formatLatency(int.status === "not-configured" ? undefined : int.latencyMs)}
+                  </span>
                 </div>
                 <div>
                   <div className="text-sm font-medium truncate">{int.vendor}</div>
@@ -137,7 +139,7 @@ export default function Overview() {
 
 function MetricCard({ title, value }: { title: string, value: string }) {
   return (
-    <div className="bg-card border rounded-xl p-4 flex flex-col active:scale-95 transition-transform">
+    <div className="bg-card border rounded-xl p-4 flex flex-col">
       <span className="text-xs font-medium text-muted-foreground">{title}</span>
       <span className="text-xl font-mono font-semibold mt-1">{value}</span>
     </div>

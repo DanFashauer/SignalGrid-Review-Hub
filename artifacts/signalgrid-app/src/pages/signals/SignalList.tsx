@@ -113,9 +113,11 @@ export function SignalList() {
             </TableRow>
           </TableHeader>
           <TableBody>
-            {isLoading ? (
+            {!signalsData && !isError ? (
               <TableRow>
-                <TableCell colSpan={6} className="h-32 text-center text-muted-foreground font-mono">Loading signals...</TableCell>
+                <TableCell colSpan={6} className="h-32 text-center text-muted-foreground font-mono">
+                  {isLoading ? "Loading signals..." : "Signals not loaded — waiting for a network connection."}
+                </TableCell>
               </TableRow>
             ) : isError && !signalsData ? (
               <TableRow>

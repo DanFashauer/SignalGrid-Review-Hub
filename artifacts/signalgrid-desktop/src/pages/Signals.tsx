@@ -80,6 +80,8 @@ export default function SignalsPage() {
             Array.from({ length: 10 }).map((_, i) => (
               <div key={i} className="h-9 bg-muted/10 animate-pulse mx-3 my-1 rounded" />
             ))
+          ) : !data && !isError ? (
+            <div className="px-3 py-6 text-xs font-mono text-muted-foreground">Signals not read. This computer may be offline.</div>
           ) : data?.signals.length === 0 ? (
             <div className="px-3 py-6 text-xs font-mono text-muted-foreground">
               {typeFilter ? "No signals of this type." : "No signals received."}

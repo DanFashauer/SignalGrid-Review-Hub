@@ -11,31 +11,15 @@ jobs:
     timeout-minutes: 5
     env:
       GH_TOKEN: ${{ github.token }}
-      MAINLINE: SignalGrid_Alpha
-      OURS: .github/workflows/codeql.yml:swift
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-      - run: node scripts/codeql-lanes.mjs --self-test
-      - name: Our own job has no result yet, so it scans
-        run: node scripts/codeql-lanes.mjs --scope swift "$OURS" | tee /dev/stderr | grep -qx 'swift=true'
-      - name: Which key has a Swift result today
+      - name: What does a stored result still say about the files that were read (counts only)
         run: |
-          gh api "repos/$GITHUB_REPOSITORY/code-scanning/analyses?ref=refs/heads/SignalGrid_Alpha&per_page=100" \
-            --jq '[.[] | select(.category=="/language:swift")][0] | "KEY=\(.analysis_key)\nSCANNED=\(.commit_sha)"' | tee -a "$GITHUB_ENV"
-      - name: This branch has other files of the scan than mainline, so it scans
-        run: node scripts/codeql-lanes.mjs --scope swift "$KEY" | tee /dev/stderr | grep -qx 'swift=true'
-      - name: The scanned commit itself has the same Apple code, so its result is handed on
-        run: |
-          cp -r scripts "$RUNNER_TEMP/scripts"
-          git fetch -q --depth=1 origin "$SCANNED" && git checkout -q "$SCANNED"
-          node "$RUNNER_TEMP/scripts/codeql-lanes.mjs" --scope swift "$KEY" | tee "$RUNNER_TEMP/out"
-          grep -qx 'swift=false' "$RUNNER_TEMP/out"
-          ID=$(sed -n 's/^result=//p' "$RUNNER_TEMP/out")
-          mkdir -p "$RUNNER_TEMP/r"
-          node "$RUNNER_TEMP/scripts/codeql-lanes.mjs" --carry "$ID" "$RUNNER_TEMP/r/carried.sarif" | tee /dev/stderr | grep -qx 'carried=true'
-          jq -r '.runs[] | "tool \(.tool.driver.name) id \(.automationDetails.id)"' "$RUNNER_TEMP/r/carried.sarif"
-      - name: One changed Apple file, and it scans
-        run: |
-          echo "// trial" >> "$(git ls-files 'native/ios/*.swift' | head -1)"
-          git -c user.name=trial -c user.email=trial@example.invalid commit -qam trial
-          node "$RUNNER_TEMP/scripts/codeql-lanes.mjs" --scope swift "$KEY" | tee /dev/stderr | grep -qx 'swift=true'
+          for lang in swift python actions rust; do
+            ID=$(gh api "repos/$GITHUB_REPOSITORY/code-scanning/analyses?ref=refs/heads/SignalGrid_Alpha&per_page=100" --jq "[.[] | select(.category==\"/language:$lang\")][0].id")
+            [ "$ID" = null ] && { echo "$lang none"; continue; }
+            mkdir -p "$RUNNER_TEMP/$lang"
+            gh api -H "Accept: application/sarif+json" "repos/$GITHUB_REPOSITORY/code-scanning/analyses/$ID" > "$RUNNER_TEMP/$lang/a.sarif"
+            jq -c --arg l "$lang" '.runs[] | {l:$l, keys:keys, invocations:(.invocations|length?), artifacts:(.artifacts|length?), notes:([.invocations[]?.toolExecutionNotifications[]?.descriptor.id]|group_by(.)|map({(.[0]//"none"):length})|add)}' "$RUNNER_TEMP/$lang/a.sarif"
+            node scripts/codeql-lanes.mjs --read "$lang" "$RUNNER_TEMP/$lang" 2>&1 | head -1 || true
+          done

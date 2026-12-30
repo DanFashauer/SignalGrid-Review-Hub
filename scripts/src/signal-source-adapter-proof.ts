@@ -153,6 +153,14 @@ check("conflict beside a stale reading stays conflicting, in either order",
 check("conflict passed in again with its own readings names each source once",
   conflicts(reduced(...reduced(granted, denied), granted), BOTH) && conflicts(reduced(denied, ...reduced(granted, denied)), BOTH)
   && conflicts(reduced(...reduced(granted, denied), grantedAgain), `${BOTH}, unifi-access-site-a:log-3`));
+const sourceLike = reading("BLOCKED", "2026-12-13T09:00:30Z", "log-2, other:log-9");
+const names = (result: ReturnType<typeof mapSourceEvent>[]) => JSON.stringify(result.map((signal) =>
+  signal.reason === "conflicting" ? [signal.sourceReference, signal.conflictingSources] : signal.reason));
+const twoSources = ["unifi-access-site-a:log-1", "unifi-access-site-a:log-2, other:log-9"];
+const once = reduced(granted, sourceLike);
+check("an event id that looks like a second source stays one source when the conflict is passed in again",
+  [once, reduced(...once), reduced(...once, sourceLike), reduced(granted, ...once)]
+    .every((result) => names(result) === JSON.stringify([[twoSources.join(", "), twoSources]])));
 
 console.log(`summary=${failures.length === 0 ? "pass" : "FAIL"} (${passed}/${passed + failures.length})`);
 if (failures.length > 0) process.exitCode = 1;

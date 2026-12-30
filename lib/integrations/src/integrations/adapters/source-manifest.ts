@@ -89,14 +89,16 @@ export function parseSourceManifest(input: unknown): SourceManifestParseResult {
   }
 }
 
-export type SourceMappingFailure = "stale" | "unmappable" | "missing_time" | "invalid" | "conflicting";
+export type SourceMappingFailure = "stale" | "unmappable" | "missing_time" | "invalid";
 export type MappedSourceSignal = {
   category: string;
   subject: string;
   /** A valid event-reported UTC instant, or null. Never receive/reference time. */
   observedAt: string | null;
   sourceReference: string;
-} & ({ value: string; reason?: never } | { value: "unknown"; reason: SourceMappingFailure });
+} & ({ value: string; reason?: never } | { value: "unknown"; reason: SourceMappingFailure }
+  /** Only currentSourceReadings gives this. The list holds each source once; sourceReference is its text form. */
+  | { value: "unknown"; reason: "conflicting"; conflictingSources: string[] });
 
 /** Strict UTC including calendar validity; Date.parse alone accepts February 30. */
 function instantMs(value: unknown): number | null {
@@ -190,12 +192,11 @@ export function currentSourceReadings(readings: readonly MappedSourceSignal[]): 
     if (new Set(usable.map((reading) => reading.value)).size > 1 || parties.length > usable.length) {
       const { category, subject, observedAt } = parties[0];
       // Name every side of the conflict, so the record shows which sources disagreed.
-      // A conflict passed in again already holds a joined list: split it before each "source-id:",
-      // so a source is named once. An event id with a plain comma stays whole; no name is ever dropped.
-      const named = parties.flatMap((reading) => reading.reason === "conflicting"
-        ? reading.sourceReference.split(/, (?=[a-zA-Z0-9][a-zA-Z0-9_-]*:)/) : [reading.sourceReference]);
-      const sourceReference = [...new Set(named)].sort().join(", ");
-      return { category, subject, observedAt, sourceReference, value: "unknown", reason: "conflicting" };
+      // A conflict passed in again brings its own list; the joined text is never split, because an event id may hold any text.
+      const conflictingSources = [...new Set(parties.flatMap((reading) =>
+        reading.reason === "conflicting" ? reading.conflictingSources : [reading.sourceReference]))].sort();
+      const sourceReference = conflictingSources.join(", ");
+      return { category, subject, observedAt, sourceReference, value: "unknown", reason: "conflicting", conflictingSources };
     }
     return usable[0] ?? sorted[0];
   });

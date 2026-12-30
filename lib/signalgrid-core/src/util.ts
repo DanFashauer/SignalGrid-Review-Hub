@@ -365,4 +365,4 @@ export function classifyFreshness(
 
 // The validated instant uses milliseconds; retain any finer precision for ties.
 export const subMillisecondDigits = (stamp: string): string =>
-  (/\.(\d+)/.exec(stamp)?.[1] ?? "").slice(3).replace(/0+$/, "");
+  /\.\d{3}(\d*[1-9])/.exec(stamp)?.[1] ?? "";

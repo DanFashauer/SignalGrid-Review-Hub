@@ -32,10 +32,10 @@ struct FixtureBadgeEvidence {
                        settings: BadgeEscalationSettings) -> FixtureBadgeEvidence {
         // Foundation normalizes impossible dates (February 30, 24:00). The
         // core instead rejects them, and accepts only explicit zoned instants.
-        let stampPattern = try! NSRegularExpression(pattern:
+        let stampPattern = try? NSRegularExpression(pattern:
             #"^(\d{4})-(\d{2})-(\d{2})[Tt ](\d{2}):(\d{2})(?::(\d{2})(\.\d+)?)?(?:([Zz])|([+-])(\d{2})(?::?(\d{2}))?)$"#)
         func observedDate(_ stamp: String) -> Date? {
-            guard let match = stampPattern.firstMatch(in: stamp, range: NSRange(stamp.startIndex..., in: stamp)) else { return nil }
+            guard let match = stampPattern?.firstMatch(in: stamp, range: NSRange(stamp.startIndex..., in: stamp)) else { return nil }
             func capture(_ index: Int) -> String? {
                 Range(match.range(at: index), in: stamp).map { String(stamp[$0]) }
             }

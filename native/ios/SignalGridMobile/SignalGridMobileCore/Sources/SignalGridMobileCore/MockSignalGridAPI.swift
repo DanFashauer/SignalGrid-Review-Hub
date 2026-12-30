@@ -387,7 +387,8 @@ public actor MockSignalGridAPI: SignalGridAPI {
             return Verdict(.restrict, "CUSTODY_OVERDUE", "custody-overdue", .high, "The shared device is overdue in the custody system.")
         }
         if badge?.escalation.rung == "reauth" {
-            return Verdict(.restrict, "BADGE_ISSUES_REAUTH", "badge-reauth", .high, "Repeated badge issues require full credential re-authentication. Restrict holds high-assurance actions; satisfying MFA alone cannot release them.")
+            return Verdict(.restrict, "BADGE_ISSUES_REAUTH", "badge-reauth", .high,
+                           "Repeated badge issues require full credential re-authentication. Restrict holds high-assurance actions; satisfying MFA alone cannot release them.")
         }
         if badge?.escalation.rung == "mfa" {
             return Verdict(.stepUp, "BADGE_RETRY_EXHAUSTED_MFA", "badge-mfa", .high, "Badge retries are exhausted; require MFA before the shared-device session.")

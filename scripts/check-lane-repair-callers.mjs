@@ -753,7 +753,9 @@ frozen('GC07','the proof runs the gate of the bound source, never the one in the
  f.git(['commit','-qam','a gate that differs from the bound source'],c.wt);c.tick(REWRITE);assert.ok(existsSync(marker));rmSync(marker);
  assert.match(c.tick(),/WORKED/);assert.ok(!existsSync(marker));assert.equal(c.status(),'');
 });
-const keptCounts=c=>{const git=c.gitDir();return readdirSync(git).filter(n=>n.startsWith('sg-gate-counts.')).map(n=>readFileSync(join(git,n,'found'),'utf8'));};
+const entries=dir=>readdirSync(dir);
+const keptFiles=c=>{const git=c.gitDir();return entries(git).filter(n=>n.startsWith('sg-gate-counts.')).map(n=>join(git,n,'found'));};
+const keptCounts=c=>keptFiles(c).map(p=>readFileSync(p,'utf8'));
 for(const [when,double,left] of [
  ['fails once',laterLink('sg_link_exact() { real_link "$@"; }; return 1'),DROPPED],
  ['fails every time',laterLink('return 1'),null],
@@ -790,11 +792,11 @@ for(const [arm,before,kept] of [['committed','',DROPPED],['moved',`mv() { ${writ
   frozen('GC14',kind+' that appears where the '+arm+' version belongs receives nothing, and the version is kept',f=>{
    const c=countsFixture(f),other=join(f.parent,'another-directory');mkdirSync(other);c.tick(`${REWRITE}\ngit checkout -q -- ${GATE_COUNTS[1]}`);
    c.stopped(c.tick('',before+laterLink(`[ -e "$2" ] || ${make(other)}; real_link "$@"`)));
-   assert.deepEqual(readdirSync(join(c.wt,DOCS_COUNT)),[]);assert.deepEqual(readdirSync(other),[]);assert.deepEqual(keptCounts(c),[kept]);
+   assert.deepEqual(entries(join(c.wt,DOCS_COUNT)),[]);assert.deepEqual(entries(other),[]);assert.deepEqual(keptCounts(c),[kept]);
   });
 frozen('GC15','a link that takes the place of the count file just before the move is kept as a link',f=>{
  const c=countsFixture(f),target=join(f.parent,'a-persons-file');writeFileSync(target,DROPPED);c.tick(`${REWRITE}\ngit checkout -q -- ${GATE_COUNTS[1]}`);
  c.stopped(c.tick('',`mv() { rm -f "$1"; command ln -s ${quote(target)} "$1"; command mv "$@"; }`));
- const git=c.gitDir(),kept=readdirSync(git).filter(n=>n.startsWith('sg-gate-counts.'));assert.equal(kept.length,1);
- assert.ok(lstatSync(join(git,kept[0],'found')).isSymbolicLink());assert.equal(readFileSync(target,'utf8'),DROPPED);
+ const kept=keptFiles(c);assert.equal(kept.length,1);
+ assert.ok(lstatSync(kept[0]).isSymbolicLink());assert.equal(readFileSync(target,'utf8'),DROPPED);
 });

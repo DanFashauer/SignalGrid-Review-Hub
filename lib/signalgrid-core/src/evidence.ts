@@ -74,7 +74,7 @@ export function buildEvidence(
   // `groupLatest` for both, measured.
   const badgeSettings = badgeSettingsFor(version);
   const now = nowIso === undefined ? Number.NaN : parseObservedInstant(nowIso);
-  // V4 cannot let a future positive badge displace an already known accusation.
+  // The ladder cannot let a future positive badge displace an already known accusation.
   // Treat it as unorderable for the reader; keep original signals in the snapshot.
   const readableSignals = badgeSettings ? signals.map((signal) =>
     signal.category === "badge_binding" && parseObservedInstant(signal.observedAt) > now

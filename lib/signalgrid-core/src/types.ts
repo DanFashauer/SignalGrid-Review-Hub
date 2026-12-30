@@ -594,7 +594,7 @@ export interface DecisionEvidence {
   shiftContext: ShiftContextState;
   /** Badge-binding state from the RFID/prox badge-reader case (default "unknown"). */
   badgeBinding: BadgeBindingState;
-  /** V4 only: deterministic counters and host action captured at evaluation time. */
+  /** Ladder policies (V6) only: deterministic counters and host action captured at evaluation time. */
   badgeEscalation?: BadgeEscalationEvidence;
   /** Management-plane health rollup from the device-management-health family
    *  (default "unknown" — silence is not a healthy management plane). */

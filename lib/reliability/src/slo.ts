@@ -44,7 +44,7 @@ function countBad(slo: Slo, records: readonly DecisionRecord[]): number {
     case "latency": {
       const target = slo.latencyTargetMs ?? Infinity;
       // Only decisions that produced a verdict can be judged on latency.
-      return records.filter((r) => r.produced && !(r.latencyMs <= target)).length;
+      return records.filter((r) => r.produced && !(typeof r.latencyMs === "number" && r.latencyMs <= target)).length;
     }
     case "fail_closed_integrity":
       return records.filter((r) => r.failedOpen).length;

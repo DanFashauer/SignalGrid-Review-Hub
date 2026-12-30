@@ -73,7 +73,6 @@ export function buildEvidence(
   // STRING, which two timestamp shapes broke in the fail-open direction — see
   // `groupLatest` for both, measured.
   const badgeSettings = badgeSettingsFor(version);
-  const now = nowIso === undefined ? Number.NaN : parseObservedInstant(nowIso);
   // The ladder cannot let a future positive badge displace an already known accusation.
   // Treat it as unorderable for the reader; keep original signals in the snapshot.
   const placedSignals = badgeSettings ? signals.map((signal) =>
@@ -1703,6 +1702,7 @@ export function buildBadgeEscalation(
   badgeBinding: DecisionEvidence["badgeBinding"],
 ): BadgeEscalationEvidence {
   const now = nowIso === undefined ? Number.NaN : parseObservedInstant(nowIso);
+  // freshness: local-by-design — the lower edge of the policy's badge window; signalgrid-core has zero dependencies and an unordered clock marks history uncertain
   const start = now - settings.badgeIssueWindow;
   const startDate = new Date(start);
   const readings = signals.filter((s) => s.tenantId === device.tenantId && s.subjectType === "device" &&
@@ -1759,6 +1759,7 @@ function isAfterClock(stamp: string, nowIso: string | undefined): boolean {
   if (nowIso === undefined) return false;
   const at = parseObservedInstant(stamp);
   const now = parseObservedInstant(nowIso);
+  // freshness: local-by-design — tolerance 0 down to the finest digits: any later badge read is not yet observed
   return at > now || (at === now && subMillisecondDigits(stamp) > subMillisecondDigits(nowIso));
 }
 

@@ -840,7 +840,7 @@ check(
   const workflow = seeded.store.findWorkflowByKey(tenantId, "clinical-session")!;
   const policy = seeded.store.getPolicy(tenantId, policyId)!;
   const v4 = seeded.store.getPolicyVersion(tenantId, policy.activeVersionId)!;
-  const historyVersions = [1, 2, 3].map((n) => seeded.store.getPolicyVersion(tenantId, `${policyId}_v${n}`)!);
+  const historyVersions = [1, 2, 3, 4, 5].map((n) => seeded.store.getPolicyVersion(tenantId, `${policyId}_v${n}`)!);
   const healthy = seeded.store.listSignalsForSubject(tenantId, "device", device.id)
     .filter((s) => s.category !== "badge_binding");
   const template = seeded.store.listSignalsForSubject(tenantId, "device", device.id)
@@ -887,6 +887,10 @@ check(
           canonicalJson(evaluatePolicy(version, replay)) === canonicalJson(evaluatePolicy(version, legacyBuild)));
     }
   }
+  const five = derive(failures(5), now, historyVersions[4]);
+  check("badge V6 counterexample: five failed reads are step_up BADGE_NOT_PRESENT under V5 and restrict under V6",
+    evaluatePolicy(historyVersions[4], five).outcome === "step_up" &&
+      evaluatePolicy(historyVersions[4], five).reasonCodes.includes("BADGE_NOT_PRESENT") && evaluate(failures(5)).outcome === "restrict");
   for (const value of ["absent", "unknown", "unreadable", "broken-reader"]) {
     const evidence = derive([badge(value, "2026-07-13T14:59:59.000Z")]);
     const result = evaluatePolicy(v4, evidence);
@@ -911,8 +915,13 @@ check(
     badge("present", "2026-07-13T14:59:58.1234Z", "same-ms-reset"),
   ]);
   check("badge V6 reset: a present read later within the same millisecond clears the ladder",
-    sameMs.badgeEscalation?.failedAttempts === 0 && evaluatePolicy(v4, sameMs).reasonCodes.includes("BADGE_ISSUES_REAUTH") === false,
-    `got ${sameMs.badgeEscalation?.failedAttempts} failures, ${evaluatePolicy(v4, sameMs).reasonCodes.join(",")}`);
+    sameMs.badgeEscalation?.failedAttempts === 0 && sameMs.badgeEscalation.rung === "none" &&
+      sameMs.badgeEscalation.requiredAction === "none" && evaluatePolicy(v4, sameMs).outcome === "allow",
+    `got ${sameMs.badgeEscalation?.failedAttempts} failures, ${sameMs.badgeBinding}, ${evaluatePolicy(v4, sameMs).outcome} ${evaluatePolicy(v4, sameMs).reasonCodes.join(",")}`);
+  const laterFailure = derive([badge("present", "2026-07-13T14:59:58.123Z", "sub-first"), badge("forced", "2026-07-13T14:59:58.1234Z", "sub-forced")]);
+  const earlierFailure = derive([badge("forced", "2026-07-13T14:59:58.1234Z", "sub-kept"), badge("present", "2026-07-13T14:59:58.123Z", "sub-older")]);
+  check("badge V6 reset: a failure later within the same millisecond stands, in either arrival order",
+    [laterFailure, earlierFailure].every((e) => e.badgeBinding === "forced" && evaluatePolicy(v4, e).outcome === "deny"));
   const conflict = derive([...oldFailures, present, badge("absent", presentAt, "same-instant-conflict")]);
   check("badge V6 reset: a same-instant failure makes a present read ambiguous and cannot reset assurance",
     (conflict.badgeEscalation?.failedAttempts ?? 0) >= 6 && evaluatePolicy(v4, conflict).outcome !== "allow");

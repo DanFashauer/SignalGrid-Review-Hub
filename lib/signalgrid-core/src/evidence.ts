@@ -76,9 +76,10 @@ export function buildEvidence(
   const now = nowIso === undefined ? Number.NaN : parseObservedInstant(nowIso);
   // The ladder cannot let a future positive badge displace an already known accusation.
   // Treat it as unorderable for the reader; keep original signals in the snapshot.
-  const readableSignals = badgeSettings ? signals.map((signal) =>
+  const placedSignals = badgeSettings ? signals.map((signal) =>
     signal.category === "badge_binding" && parseObservedInstant(signal.observedAt) > now
       ? { ...signal, observedAt: "unplaceable-future-badge" } : signal) : signals;
+  const readableSignals = badgeSettings ? dropSupersededBadgeReads(placedSignals) : placedSignals;
   const latestByCategory = groupLatest(readableSignals);
   const identityEnabledFromRow = identityRowState(identity);
   const evidence = readEvidence(latestByCategory, identityEnabledFromRow, device, workflow, nowIso);
@@ -1751,4 +1752,15 @@ export function buildBadgeEscalation(
   }, settings);
   history.requiredAction = history.rung === "retry" ? "tap_badge" : history.rung === "reauth" ? "credentials" : history.rung;
   return history;
+}
+
+/** Ladder policies only: within one millisecond the finer digits order two badge reads, so a
+ *  read with a strictly later FRESH sibling is superseded. Exact ties are all kept. */
+function dropSupersededBadgeReads(signals: NormalizedSignal[]): NormalizedSignal[] {
+  const newer = (a: NormalizedSignal, b: NormalizedSignal) =>
+    a.category === "badge_binding" && b.category === "badge_binding" && a.freshness === "fresh" &&
+    parseObservedInstant(a.observedAt) === parseObservedInstant(b.observedAt) &&
+    subMillisecondDigits(a.observedAt) > subMillisecondDigits(b.observedAt);
+  const fresh = signals.filter((s) => s.category === "badge_binding" && s.freshness === "fresh");
+  return signals.filter((s) => !fresh.some((other) => newer(other, s)));
 }

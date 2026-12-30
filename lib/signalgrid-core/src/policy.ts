@@ -1126,7 +1126,7 @@ export const SHARED_DEVICE_BADGE_SETTINGS: BadgeEscalationSettings = {
  * Badge escalation ladder (#265, DR-079): retry, then MFA, then credentials, on top of the
  * labor plane. Replaces V3's single badge rule; V1-V5 stay unchanged for replay.
  */
-const BADGE_LADDER_RULES_V6: PolicyRuleSpec[] = [
+export const BADGE_LADDER_RULES_V6: PolicyRuleSpec[] = [
   ...SHARED_DEVICE_RULES_V1,
   {
     id: "badge-retry",

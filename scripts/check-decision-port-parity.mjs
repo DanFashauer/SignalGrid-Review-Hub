@@ -576,7 +576,7 @@ const CORE_RULES_PATH = "lib/signalgrid-core/src/policy.ts";
 // The active V3 array inherits V1 and adds badge assurance. The separate strict V2
 // draft re-issues five rules under `*_STRICT` codes; those remain out of scope.
 // The declared set follows only the active array's explicit named spreads.
-const CORE_RULES_ARRAY = "SHARED_DEVICE_RULES_V3";
+const CORE_RULES_ARRAY = "BADGE_LADDER_RULES_V6";
 
 /** The body of `verdict(for:)` — everything up to the first dedented `}`. */
 function verdictBody(src) {
@@ -698,13 +698,13 @@ const mockRules = mockBody ? mockVerdicts(mockBody) : [];
 const mockCodeSet = new Set(mockRules.map((r) => r.code));
 
 // ── Floors: a gate that parsed nothing is green about nothing ────────────────
-// The mock declares ELEVEN distinct reason codes today (ten substring rules plus the
+// The mock declares THIRTEEN distinct reason codes today (twelve fixture rules plus the
 // trusted fall-through). The floor is the MEASURED number, not a slack one: at 8
 // it tolerated two rules being routed through a constant (`Codes.identityDisabled`)
 // rather than a string literal — invisible to this parse — and the gate would have
 // gone on reporting green over eight checked rules and two unchecked ones. BUMP IT
 // DELIBERATELY when a rule is added, the same discipline the proof counts use.
-const MIN_MOCK_CODES = 11;
+const MIN_MOCK_CODES = 13;
 // The core-code floor stays below the policy's size on purpose: it exists to
 // catch the parse breaking, not to pin the policy's size,
 // and a rule legitimately retired must not turn into a red gate.

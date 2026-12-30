@@ -190,7 +190,11 @@ export function currentSourceReadings(readings: readonly MappedSourceSignal[]): 
     if (new Set(usable.map((reading) => reading.value)).size > 1 || parties.length > usable.length) {
       const { category, subject, observedAt } = parties[0];
       // Name every side of the conflict, so the record shows which sources disagreed.
-      const sourceReference = [...new Set(parties.map((reading) => reading.sourceReference))].sort().join(", ");
+      // A conflict passed in again already holds a joined list: split it before each "source-id:",
+      // so a source is named once. An event id with a plain comma stays whole; no name is ever dropped.
+      const named = parties.flatMap((reading) => reading.reason === "conflicting"
+        ? reading.sourceReference.split(/, (?=[a-zA-Z0-9][a-zA-Z0-9_-]*:)/) : [reading.sourceReference]);
+      const sourceReference = [...new Set(named)].sort().join(", ");
       return { category, subject, observedAt, sourceReference, value: "unknown", reason: "conflicting" };
     }
     return usable[0] ?? sorted[0];

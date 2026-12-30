@@ -9,28 +9,33 @@ jobs:
   scope:
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    env:
+      GH_TOKEN: ${{ github.token }}
+      MAINLINE: SignalGrid_Alpha
+      OURS: .github/workflows/codeql.yml:swift
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - run: node scripts/codeql-lanes.mjs --self-test
-      - name: Labels only, no findings
-        env:
-          GH_TOKEN: ${{ github.token }}
+      - name: Our own job has no result yet, so it scans
+        run: node scripts/codeql-lanes.mjs --scope swift "$OURS" | tee /dev/stderr | grep -qx 'swift=true'
+      - name: Which key has a Swift result today
         run: |
           gh api "repos/$GITHUB_REPOSITORY/code-scanning/analyses?ref=refs/heads/SignalGrid_Alpha&per_page=100" \
-            --jq '.[] | "\(.created_at) \(.category) \(.analysis_key) \(.commit_sha[0:8]) error=\(.error|length)"' | tee "$RUNNER_TEMP/list" | sort -k2,3 -u
-      - name: Take the Swift result of mainline
-        env:
-          GH_TOKEN: ${{ github.token }}
-          MAINLINE: SignalGrid_Alpha
+            --jq '[.[] | select(.category=="/language:swift")][0] | "KEY=\(.analysis_key)\nSCANNED=\(.commit_sha)"' | tee -a "$GITHUB_ENV"
+      - name: This branch has other files of the scan than mainline, so it scans
+        run: node scripts/codeql-lanes.mjs --scope swift "$KEY" | tee /dev/stderr | grep -qx 'swift=true'
+      - name: The scanned commit itself has the same Apple code, so its result is handed on
         run: |
-          KEY=$(awk '$2=="/language:swift"{print $3; exit}' "$RUNNER_TEMP/list")
+          cp -r scripts "$RUNNER_TEMP/scripts"
+          git fetch -q --depth=1 origin "$SCANNED" && git checkout -q "$SCANNED"
+          node "$RUNNER_TEMP/scripts/codeql-lanes.mjs" --scope swift "$KEY" | tee "$RUNNER_TEMP/out"
+          grep -qx 'swift=false' "$RUNNER_TEMP/out"
+          ID=$(sed -n 's/^result=//p' "$RUNNER_TEMP/out")
           mkdir -p "$RUNNER_TEMP/r"
-          node scripts/codeql-lanes.mjs --carry swift "$KEY" "$RUNNER_TEMP/r/carried.sarif"
+          node "$RUNNER_TEMP/scripts/codeql-lanes.mjs" --carry "$ID" "$RUNNER_TEMP/r/carried.sarif" | tee /dev/stderr | grep -qx 'carried=true'
           jq -r '.runs[] | "tool \(.tool.driver.name) id \(.automationDetails.id)"' "$RUNNER_TEMP/r/carried.sarif"
-          wc -c < "$RUNNER_TEMP/r/carried.sarif"
-          node scripts/codeql-lanes.mjs --read swift "$RUNNER_TEMP/r" || true
-      - name: Our own key has no result yet
-        env:
-          GH_TOKEN: ${{ github.token }}
-          MAINLINE: SignalGrid_Alpha
-        run: node scripts/codeql-lanes.mjs --carry swift .github/workflows/codeql.yml:swift "$RUNNER_TEMP/none.sarif"
+      - name: One changed Apple file, and it scans
+        run: |
+          echo "// trial" >> "$(git ls-files 'native/ios/*.swift' | head -1)"
+          git -c user.name=trial -c user.email=trial@example.invalid commit -qam trial
+          node "$RUNNER_TEMP/scripts/codeql-lanes.mjs" --scope swift "$KEY" | tee /dev/stderr | grep -qx 'swift=true'

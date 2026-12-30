@@ -332,7 +332,7 @@ nothing reads fails too.
 | `-DemoAssist` | Auto-open the embedded Assist host-app demo: the invisible-gate flow allow → step-up → confirm → applied. |
 | `-DemoAssistAuto` | The Assist demo self-walks the full gate flow, so each state can be captured without taps. |
 | `-DemoAssistDecline` | The auto-walk declines the confirmation, capturing the fail-closed "nothing fires" state. |
-| `-DemoBackendURL <url>` | Control-plane base URL. **Loopback only** — `localhost`, `127.0.0.1`, `::1`; any other host resolves nil and the app stays on-device (fail closed). |
+| `-DemoBackendURL <url>` | Control-plane base URL. **Loopback only** — `localhost`, `127.0.0.1`, `::1`; any other host resolves nil, and the gate then refuses (outside `-DemoMode YES`). |
 | `-DemoBackendToken <tok>` | Bearer token for that control plane. |
 | `-DemoBackendIdentity <ref>` | Tenant-seeded identity ref to send, e.g. `nurse.compliant`, so a real verdict comes back rather than a fail-closed fallback. |
 | `-DemoBackendDevice <ref>` | Tenant-seeded device ref, e.g. `ipad-ward-01`. |

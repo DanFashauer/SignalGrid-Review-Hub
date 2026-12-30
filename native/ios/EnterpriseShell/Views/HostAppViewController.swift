@@ -30,7 +30,7 @@ final class HostAppViewController: UIViewController {
 
     /// The session-scoped verdict, computed once from the LIVE signal + location
     /// context (posture + deployment zone + demo injection) and routed through
-    /// `DecisionService` (on-device engine, or the control plane when configured).
+    /// `DecisionService` (the control plane; the on-device engine only in the simulator demo).
     /// The per-action difference (auto vs assist vs blocked) comes from the action's
     /// risk tier via `AppWorkflows`, not from per-step signals.
     private lazy var answers = AnswerGate(now: { [weak self] in self?.monotonicSeconds() ?? 0 },
@@ -374,7 +374,7 @@ final class HostAppViewController: UIViewController {
 
     /// One resolver for every build: `BackendService.resolveBaseURL()` already
     /// orders managed config → `-DemoBackendURL` (simulator, loopback only) →
-    /// `BACKEND_BASE_URL`, and nil means on-device. A device build used to be
+    /// `BACKEND_BASE_URL`, and nil is a refusal. A device build used to be
     /// pinned to nil here even when an MDM had configured a control plane.
     private var configuredBackendURL: URL? {
         BackendService.baseURL
@@ -1029,8 +1029,7 @@ final class HostAppViewController: UIViewController {
     }
 
     /// Which decision service actually produced the session verdict — reported by the
-    /// resolved `DecisionResult` (on-device engine, or control plane when a backend is
-    /// configured).
+    /// resolved `DecisionResult`. A refusal without a server says on-device: no server made it.
     private var decisionSource: DecisionSource {
         answers.decision?.source ?? .onDevice
     }

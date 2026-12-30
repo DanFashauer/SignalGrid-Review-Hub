@@ -113,7 +113,7 @@ enum DemoMode {
     /// production hosts, so an arbitrary URL here would turn the public demo into an
     /// authenticated live client — which the Review Hub must never be. The documented
     /// use (a locally running api-server) is loopback, and that is all this accepts;
-    /// any other host resolves nil and the app stays on-device (fail closed).
+    /// any other host resolves nil, and the gate refuses unless DemoMode is on.
     static var backendURL: URL? {
         guard let s = UserDefaults.standard.string(forKey: "DemoBackendURL"), let u = URL(string: s) else { return nil }
         let host = (u.host ?? "").lowercased()

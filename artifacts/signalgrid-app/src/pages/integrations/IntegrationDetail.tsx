@@ -69,6 +69,7 @@ export function IntegrationDetail() {
     );
   }
 
+  if (!integration && !isLoading) return <div className="p-8 max-w-5xl mx-auto text-sm text-muted-foreground font-mono">Integration not read. This browser may be offline.</div>;
   if (isLoading || !integration) {
     return (
       <div className="p-8 max-w-5xl mx-auto space-y-6">

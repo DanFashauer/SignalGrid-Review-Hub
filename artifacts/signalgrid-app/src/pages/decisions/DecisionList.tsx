@@ -61,7 +61,7 @@ export function DecisionList() {
             className="w-[260px] font-mono text-sm bg-card border-border"
           />
           <Select value={outcomeFilter} onValueChange={(v: any) => setOutcomeFilter(v)}>
-            <SelectTrigger className="w-[180px] font-mono">
+            <SelectTrigger aria-label="Filter by outcome" className="w-[180px] font-mono">
               <SelectValue placeholder="Filter by outcome" />
             </SelectTrigger>
             <SelectContent>
@@ -104,6 +104,12 @@ export function DecisionList() {
               <TableRow>
                 <TableCell colSpan={7} className="h-32 text-center text-muted-foreground font-mono text-sm">
                   {String(error instanceof Error ? error.message : error)}
+                </TableCell>
+              </TableRow>
+            ) : !decisions ? (
+              <TableRow>
+                <TableCell colSpan={7} className="h-32 text-center text-muted-foreground font-mono text-sm">
+                  Decision log not read. This browser may be offline.
                 </TableCell>
               </TableRow>
             ) : filtered.length === 0 ? (

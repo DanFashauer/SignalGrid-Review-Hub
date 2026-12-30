@@ -39,6 +39,8 @@ export function PolicyList() {
               <TableRow><TableCell colSpan={4} className="h-32 text-center text-muted-foreground">Loading...</TableCell></TableRow>
             ) : error ? (
               <TableRow><TableCell colSpan={4} className="h-32 text-center text-muted-foreground font-mono text-sm">{String(error instanceof Error ? error.message : error)}</TableCell></TableRow>
+            ) : !policies ? (
+              <TableRow><TableCell colSpan={4} className="h-32 text-center text-muted-foreground font-mono text-sm">Policies not read. This browser may be offline.</TableCell></TableRow>
             ) : policies?.length === 0 ? (
               <TableRow><TableCell colSpan={4} className="h-32 text-center text-muted-foreground font-mono">No policies found.</TableCell></TableRow>
             ) : (

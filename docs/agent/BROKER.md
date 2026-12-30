@@ -97,11 +97,15 @@ Model choice: OmniRoute picks the model for a call once `lanes.omniroute.enabled
 the broker picks the client (Claude or Codex session), skills and agents from that same file.
 
 ## 4. Owner gates (owner rule 2026-12-09, verbatim: "you should only ask for approval if it's changing anything in core of the product every thing else is approved or any security risks that cannot be avoided and or resolved.")
-**(A) Approval from Dan only for:**
-1. Core product changes: product behaviour, decision paths (lib/, api-server decision path), launch claims or
-   launch profile, owner-reserved paths, product naming and positioning (e.g. O2's one-liner).
-2. A security risk that cannot be avoided or mitigated. Private data or private code leaving the Mac counts here
-   (brain runtime: already answered "Mac-only", 2026-12-09).
+**(A) Approval from Dan only for** (DR-078, 2026-12-30, in place of the 2026-12-09 list):
+1. A real risk of breaking critical infrastructure.
+2. A serious security risk. Loosening or removing a check counts here, and so does private data or private code
+   leaving the Mac (brain runtime: already answered "Mac-only", 2026-12-09).
+3. Anything illegal.
+4. Unchanged: pricing, legal texts, the core decision code in the iPhone app, permanent deletion.
+
+Every other change is the brain's to decide, the owner-kept files of DR-076 included, on the conditions of DR-078:
+two independent reviews of the exact head, and every check green.
 **(B) Not approvals, but steps only he can physically do:** credentials and account changes, his own permission
 settings (D1), a classifier refusal (he gets a paste-ready line for the session that can act; never routed around),
 a physical device or disk.

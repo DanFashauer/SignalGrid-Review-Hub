@@ -43,11 +43,11 @@ Keep one source of truth. Do not create a parallel ChatGPT-, Codex-, Gemini-, or
 
 ### Owner attention: one place, and only when it must be the owner
 
-Resolve an item yourself, or route it to the lane that can (Second, Mac Local, the cloud lane, the brain queue), whenever it is within the agents' authority. Only four kinds of item reach the owner:
+**The brain decides (DR-078).** Resolve an item yourself, or route it to the lane that can (Second, Mac Local, the cloud lane, the brain queue). Do not ask the owner whether a change is good, and do not park work as waiting for him. Only four kinds of item reach the owner:
 
-1. an owner-reserved decision: the decision core, the launch profile, launch claims, the publication boundary, or anything labelled OWNER_RESERVED;
+1. a real danger: a change that could break critical infrastructure, a serious security risk (loosening or removing a check counts as one), or anything illegal; and, as before, pricing, legal texts, the core decision code in the iPhone app and permanent deletion;
 2. a step only the owner's accounts or machine can take: a login, an account or permission setting, or a physical action at the Mac;
-3. his own word on a change that a safety check or a repository rule keeps for him;
+3. his own word where a safety check refuses a step without it (a refusal stays a refusal);
 4. an action Claude or Codex usage policy does not allow an agent to take.
 
 Post each one as a note on #167 of the ticket board saying what the owner does, why only the owner can, the direct link and the exact steps. Second checks it and adds or removes the row in the `owner-actions` block at the top of #167, which the CEO/Founder dashboard reads. Never edit that block yourself (only Second does, per BROKER.md). Do not ask the owner in chat or in a pull request instead, and never list an item an agent could resolve.

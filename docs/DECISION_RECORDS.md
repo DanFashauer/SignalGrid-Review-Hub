@@ -4696,3 +4696,24 @@ Closes-retirement-audit: nightly-build-agent
 **Consequences.** Tooling fixes and new checks from the cloud workers, Codex and the brain land within the hour instead of waiting for the owner. The workers may take `scripts/` tasks that item 3 would pass. The owner's queue holds only product core, decision-path, CI and launch changes.
 
 **Reversal.** The owner reverses this by saying so. Second stops merging under DR-076 at once, this record is struck with the date, and `scripts/**` returns to owner-gated with no code change, because the classifier itself was never altered.
+
+## DR-078 — The brain decides changes to the owner-kept files; only real danger goes to the owner (owner-directed 2026-12-30; PROPOSED)
+
+**Status: PROPOSED 2026-12-30, drafted by the cloud lane on the owner's direction of that day.** It takes effect when the change that carries it lands. Until then DR-076 holds unchanged.
+
+**Context.** DR-076 let reviewed tooling changes land without the owner, and kept a list of files for him: the lane runners, the guard registries, the workflow files, the instruction files, the pinned publishing scripts, the landing tools and this file. On 2026-12-30 three finished and tested changes waited for nothing but his word: a test step, a wording fix and a repair of the Mac's hourly run. None of them carried a danger. Asked whether the brain should decide such changes, the owner answered that it should, and named what he meant by the reserved core.
+
+**The question.** Which changes still need the owner, and what must be true for the brain to decide the rest?
+
+**Decision.**
+1. **To the owner go only:** a real risk of breaking critical infrastructure, a serious security risk, and anything illegal. What only his own accounts can do (a sign-in, a payment) stays with him as a step, not as a decision.
+2. **Loosening or removing a check counts as a security risk.** That is: deleting a test, removing an entry from a step list or a guard registry, adding a skip or a quiet flag, lowering a threshold, or widening what may be published or claimed. Such a change goes to the owner, whichever file it is in.
+3. **Everything else in the owner-kept files of DR-076 items 1 and 2 is the brain's to decide,** when two independent reviews name the exact head and passed it, every finding is fixed or answered, and every check on that head is green. Neither reviewer is the author.
+4. **The approval names this record.** The review carries `Owner approval: DR-078`, or `Publisher approval: DR-078` for a pinned publishing script, with the two reviews.
+5. **When it is not clear whether item 2 applies, it applies.**
+
+**What this does not change.** DR-073 (no AI in any decision the product makes), DR-061 for decision paths, the fail-closed golden rule, the launch-claims gate and the publication boundary as gates, and who may merge or install. A refusal by a safety check stays a refusal. Pricing, legal texts, the core decision code in the iPhone app and permanent deletion were not part of the question and stay with the owner.
+
+**Consequences.** Finished repairs of the machinery no longer wait for one person. The risk is that the brain changes the checks that catch its own mistakes; items 2, 3 and 5 are the answer to it. The classifier still calls these files owner-gated, so they land one at a time and never in a batch.
+
+**Reversal.** The owner reverses this by saying so. The record is struck with the date, and DR-076 items 1 and 2 hold again as written.

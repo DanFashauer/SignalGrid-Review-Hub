@@ -26,6 +26,7 @@ import http from "node:http";
 import net from "node:net";
 import os from "node:os";
 import path from "node:path";
+import { isMainModule } from "../lib/is-main.mjs";
 
 const ROOT = path.resolve(import.meta.dirname, "../..");
 const BUNDLE = "com.enterprise.shell";
@@ -381,7 +382,7 @@ async function selfCheck() {
   return bad;
 }
 
-if (process.argv[1] && path.resolve(process.argv[1]) === import.meta.filename) {
+if (isMainModule(process.argv[1], import.meta.url)) {
   const argv = process.argv.slice(2);
   try {
     const failed = await (argv[0] === "--self-check" ? selfCheck() : real(argv));

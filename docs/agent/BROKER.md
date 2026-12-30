@@ -102,11 +102,8 @@ the broker picks the client (Claude or Codex session), skills and agents from th
 2. A serious security risk. Loosening or removing a check counts here, and so does private data or private code
    leaving the Mac (brain runtime: already answered "Mac-only", 2026-12-09).
 3. Anything illegal.
-4. Unchanged: permanent deletion, and every path that DR-078 item 6 keeps with the owner: the golden rules in
-   `CLAUDE.md`, the core decision code in the iPhone app, and whatever else the classifier calls OWNER_RESERVED
-   (pricing and positioning, the buyer-facing site and outreach, LICENSE and NOTICE, compliance and threat-model
-   documents, `docs/COST_MODEL.md`), apart from the files that item 6 gives to the brain, such as `README.md`. The
-   record is the full list; where this text is shorter, the record governs.
+4. Unchanged: permanent deletion, and every path that [DR-078](../DECISION_RECORDS.md) item 6 keeps with the owner.
+   The list stands only there; read it before you decide a file that this section does not name.
 
 Every other change is the brain's to decide, the owner-kept files of DR-076 included, on the conditions of DR-078:
 two independent reviews of the exact head, and every check green.

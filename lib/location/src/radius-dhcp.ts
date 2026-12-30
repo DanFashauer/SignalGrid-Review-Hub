@@ -98,6 +98,17 @@ export type DHCPLease = z.infer<typeof DHCPLeaseSchema>;
 // ============================================================================
 
 /**
+ * One spelling for one device address. Dots are removed only from a whole address
+ * ("0011.2233.4455", "00.11.22.33.44.55"). A Calling-Station-Id can also be an IP
+ * address, and "10.1.23.4" and "10.12.3.4" without dots would be one device.
+ */
+function normalizeMac(address: string): string {
+  const lower = address.toLowerCase();
+  const dotted = /^(?:[0-9a-f]{4}(?:\.[0-9a-f]{4}){2}|[0-9a-f]{2}(?:\.[0-9a-f]{2}){5})$/.test(lower);
+  return lower.replace(dotted ? /\./g : /[:-]/g, '');
+}
+
+/**
  * Parse RADIUS accounting record to location signal
  */
 export function parseRADIUSToLocation(
@@ -105,7 +116,7 @@ export function parseRADIUSToLocation(
 ): Omit<LocationSignal, 'deviceId' | 'observedAt' | 'source' | 'mode'> & { deviceId: string } {
   // Extract MAC address (normalize format)
   const macAddress = radius.callingStationId || radius.macAddress;
-  const normalizedMac = macAddress?.toLowerCase().replace(/[:-]/g, '');
+  const normalizedMac = macAddress && normalizeMac(macAddress);
   
   // Determine device ID from MAC or username. Leave it EMPTY when neither is
   // present — do not fabricate an 'unknown' identifier that would be stored as a
@@ -152,7 +163,7 @@ export function parseDHCPToLocation(
   dhcp: DHCPLease
 ): Omit<LocationSignal, 'deviceId' | 'observedAt' | 'source' | 'mode'> & { deviceId: string } {
   // Normalize MAC address
-  const normalizedMac = dhcp.macAddress.toLowerCase().replace(/[:-]/g, '');
+  const normalizedMac = normalizeMac(dhcp.macAddress);
 
   // Circuit ID (DHCP Option 82) is vendor-defined and often a single opaque
   // token (hex, an interface name). Only treat it as a structured

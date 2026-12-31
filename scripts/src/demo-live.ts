@@ -318,7 +318,8 @@ export async function playStory(demo: Demo, { stepDelayMs }: { stepDelayMs: numb
     return demo.stopped;
   };
   const request = { identityRef: IDENTITY, deviceRef: DEVICE, workflowKey: WORKFLOW };
-  const report = (compliance: FixturePostureRecord["compliance"]): FixturePostureRecord => ({
+  const report = (compliance: FixturePostureRecord["compliance"]) => ({
+    ownerType: subject(clock).device.ownerType,
     deviceRef: DEVICE,
     identityRef: IDENTITY,
     ...subject(clock).posture,

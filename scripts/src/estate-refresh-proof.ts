@@ -27,6 +27,8 @@
 //      `refreshEstateCustody`: a removed badge restricts, a forced removal denies,
 //      a stale read never allows, an estate with no custody connector (and a demo
 //      core) refuses (403), and two runs on one clock mint the same decision ids.
+//   7. Encryption, OS support, jailbreak state and user risk mapped from a Graph signal move the verdict both ways:
+//      losing either, or no longer reading it, ends allow; reading it again restores it.
 //
 // --self-test plants the loosening claim 3 exists to catch: a refresh that reads an
 // unknown compliance state as compliant.
@@ -40,6 +42,7 @@ import {
   type EstateSubject,
   type FixturePostureRecord,
 } from "@workspace/signalgrid-core";
+import { parseMinimumOsVersions, toEstateSubjects, type GraphPostureSignal } from "@workspace/integrations/graph";
 
 const SELF_TEST = process.argv.includes("--self-test");
 let checks = 0;
@@ -98,8 +101,9 @@ function subject(ref: string, posture: Partial<EstateSubject["posture"]> = {}): 
   };
 }
 
-function record(s: EstateSubject, posture: Partial<EstateSubject["posture"]> = {}): FixturePostureRecord {
+function record(s: EstateSubject, posture: Partial<EstateSubject["posture"]> = {}) {
   return {
+    ownerType: s.device.ownerType,
     deviceRef: s.device.externalRef,
     identityRef: s.identity.externalRef,
     ...s.posture,
@@ -126,7 +130,7 @@ function spec(subjects: EstateSubject[]): EstateSpec {
 }
 
 /** Self-test mutation: the refresh reads an unknown compliance state as compliant. */
-function plant(records: FixturePostureRecord[]): FixturePostureRecord[] {
+function plant<T extends FixturePostureRecord>(records: T[]): T[] {
   if (!SELF_TEST) return records;
   return records.map((r) => (r.compliance === "unknown" ? { ...r, compliance: "compliant" as const } : r));
 }
@@ -388,6 +392,44 @@ function main(): void {
   ok("an estate built without a custody connector refuses refreshEstateCustody (403)",
     refusal(() => SignalGridCore.fromEstate(steppingClock(), spec([healthy])).refreshEstateCustody([])));
   ok("a demo core refuses refreshEstateCustody (403)", refusal(() => SignalGridCore.demo().refreshEstateCustody([])));
+
+  // 7. encryption and OS support, from the Graph signal through the mapping, on every refresh
+  const graphClock = steppingClock();
+  const mapGraph = (fields: Partial<GraphPostureSignal>, declaredOs = "ios=18.0"): EstateSubject[] =>
+    toEstateSubjects([{
+      sourceSystem: "microsoft-graph", correlationId: "u:d", observedAt: graphClock.now().toISOString(), subjectId: "graph-user",
+      identityStatus: "enabled", userRisk: "none", deviceId: "graph-device", deviceComplianceState: "compliant", deviceManagementState: "managed",
+      deviceRegistrationState: "registered", deviceLastSeenAt: graphClock.now().toISOString(), ownership: "corporate",
+      encrypted: true, operatingSystem: "iOS", osVersion: "18.0", jailBroken: false, ...fields,
+    }], { minimumOsVersions: parseMinimumOsVersions(declaredOs) ?? undefined }).subjects;
+  const graphCore = SignalGridCore.fromEstate(graphClock, spec(mapGraph({ encrypted: null })));
+  const graphVerdict = (): string =>
+    graphCore.evaluate(OPERATOR, { identityRef: "graph-user", deviceRef: "graph-device", workflowKey: "shared-device-session" }).outcome;
+  const refreshGraph = (fields: Partial<GraphPostureSignal>, declaredOs?: string): string => {
+    graphClock.advanceMinutes(5);
+    graphCore.refreshEstatePosture(mapGraph(fields, declaredOs).map((s) => record(s)));
+    return graphVerdict();
+  };
+  ok("a device whose encryption is unread at boot steps up", graphVerdict() === "step_up", graphVerdict());
+  for (const [name, fields, declaredOs] of [
+    ["is reported unencrypted", { encrypted: false }],
+    ["no longer has an encryption fact", { encrypted: null }],
+    ["drops below the declared version", { osVersion: "17.7" }],
+    ["no longer has a version", { osVersion: null }],
+    ["has an unreadable version", { osVersion: "unknown" }],
+    ["reports a system nobody declared", { operatingSystem: "iPadOS" }],
+    ["has no declared version", {}, ""],
+    ["is reported jailbroken", { jailBroken: true }],
+    ["no longer has a jailbreak state", { jailBroken: null }],
+    ["has a high-risk user", { userRisk: "high" }],
+    ["has a user whose risk is no longer read", { userRisk: "unknown" }],
+  ] as const) {
+    const restored = refreshGraph({});
+    ok(`a refresh with both facts allows, before the device ${name}`, restored === "allow", restored);
+    const after = refreshGraph(fields, declaredOs);
+    ok(`a refresh in which the device ${name} ends allow with step_up`, after === "step_up", after);
+  }
+  ok("a last refresh with both facts restores allow", refreshGraph({}) === "allow");
 
   console.log(`\nestate-refresh proof: ${checks - failed}/${checks} checks passed`);
   console.log(`summary=${failed === 0 ? "pass" : "fail"} (${checks - failed}/${checks})`);

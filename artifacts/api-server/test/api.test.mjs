@@ -3372,6 +3372,16 @@ async function run() {
       await exitOf(estate);
     }
 
+    // Fresh company devices that differ in one fact each; SIGNALGRID_ESTATE_MIN_OS below declares ios=18.0.
+    const liveFacts = [
+      ["live-healthy", {}, "allow"],
+      ["live-unencrypted", { isEncrypted: false }, "step_up"],
+      ["live-old", { osVersion: "17.9" }, "step_up"],
+      ["live-ipados", { operatingSystem: "iPadOS" }, "step_up"],
+      ["live-jailbroken", { jailBroken: "True" }, "step_up"],
+      ["live-risky", { userId: "live-user-003" }, "step_up"],
+    ];
+
     // ── The SAME server, reading LIVE, against a stub Graph ──────────────────
     //
     // Everything above runs the estate core in FIXTURE mode, so every launch-status
@@ -3394,6 +3404,7 @@ async function run() {
           ? { value: [
               { id: "live-user-001", userPrincipalName: "live-user-001@stub.invalid", accountEnabled: true },
               { id: "live-user-002", userPrincipalName: "live-user-002@stub.invalid", accountEnabled: false },
+              { id: "live-user-003", userPrincipalName: "live-user-003@stub.invalid", accountEnabled: true },
             ] }
           : url.pathname === "/deviceManagement/managedDevices"
             ? { value: [
@@ -3401,9 +3412,11 @@ async function run() {
                   managementState: "managed", deviceRegistrationState: "registered", lastSyncDateTime: "2026-09-18T09:00:00.000Z" },
                 { id: "live-device-002", userId: "live-user-002", deviceName: "Stub 002", complianceState: "noncompliant",
                   managementState: "managed", deviceRegistrationState: "registered", lastSyncDateTime: "2026-09-18T09:00:00.000Z" },
+                ...liveFacts.map(([id, facts]) => ({ id, userId: "live-user-001", complianceState: "compliant", managementState: "managed",
+                  managedDeviceOwnerType: "company", lastSyncDateTime: new Date().toISOString(), isEncrypted: true, operatingSystem: "iOS", osVersion: "18.0", jailBroken: "False", ...facts })),
               ] }
             : url.pathname === "/identityProtection/riskyUsers"
-              ? { value: [] }
+              ? { value: [{ id: "live-user-003", riskLevel: "high", riskState: "atRisk" }] }
               : null;
       if (body === null) { httpRes.writeHead(404).end("{}"); return; }
       httpRes.writeHead(200, { "content-type": "application/json" });
@@ -3411,16 +3424,36 @@ async function run() {
     });
     await new Promise((r) => graphStub.listen(STUB_PORT, "127.0.0.1", r));
 
-    const liveServer = spawn("node", [serverEntry], {
+    const startLive = (port, extra = {}) => spawn("node", [serverEntry], {
       env: estateEnv({
-        PORT: String(PORT13),
+        PORT: String(port),
         SIGNALGRID_TIER: "beta",
         SIGNALGRID_LIVE_INTEGRATIONS: "true",
         GRAPH_ACCESS_TOKEN: "stub-graph-token-not-a-secret",
         GRAPH_BASE_URL: `http://127.0.0.1:${STUB_PORT}`,
+        ...extra,
       }),
       stdio: ["ignore", "ignore", "inherit"],
     });
+    const minimumOs = startLive(PORT14, { SIGNALGRID_ESTATE_MIN_OS: "ios=18.0", SIGNALGRID_ESTATE_SHIFT_CONTEXT_SOURCE: "none" });
+    try {
+      check("estate minimum OS: a live estate that declares ios=18.0 came up", await waitReady(PORT14));
+      for (const [deviceRef, facts, want] of liveFacts) {
+        const answer = await fetch(`http://localhost:${PORT14}/api/v1/authorize`, {
+          method: "POST",
+          headers: { authorization: `Bearer ${ESTATE_OWNER}`, "content-type": "application/json" },
+          body: JSON.stringify({ identityRef: facts.userId ?? "live-user-001", deviceRef, workflowKey: "shared-device-session" }),
+        }).then((r) => r.json()).catch(() => null);
+        check(`estate minimum OS: /v1/authorize answers ${want} for ${deviceRef} (got ${answer?.assist} [${answer?.reasons}])`, answer?.assist === want);
+      }
+    } finally {
+      minimumOs.kill("SIGTERM");
+      await exitOf(minimumOs);
+    }
+    graphStubSaw.length = 0;
+    graphStubAuth.length = 0;
+
+    const liveServer = startLive(PORT13);
     try {
       check("estate core reading LIVE through the built image came up", await waitReady(PORT13));
       const asOwner13 = async (path) => {
@@ -3603,12 +3636,26 @@ async function run() {
         badExit !== "still-running" && badExit !== 0 && badErr.includes('SIGNALGRID_ESTATE_SHIFT_CONTEXT_SOURCE must be "none" or "configured"'));
     }
 
+    for (const bad of ["ios", "ios=18.x", "ios=18, android=14", "ios=18,iOS=17", "ios=0", " "]) {
+      const badChild = spawn("node", [serverEntry], {
+        env: estateEnv({ SIGNALGRID_ESTATE_MIN_OS: bad }),
+        stdio: ["ignore", "ignore", "pipe"],
+      });
+      let badErr = "";
+      badChild.stderr.on("data", (c) => { badErr += String(c); });
+      const badExit = await exitOf(badChild);
+      check(`estate minimum OS: ${JSON.stringify(bad)} refuses at boot with the fixed message`,
+        badExit !== "still-running" && badExit !== 0 && badErr.includes("SIGNALGRID_ESTATE_MIN_OS must list name=version pairs"));
+    }
+
     // Overlapping ticks must not run concurrently (a slow older read landing after a
     // newer one overwrites fresher posture). Pinned by source text: importing core.ts
     // from a proof fails typecheck (TS6059).
     const coreSrc = await readFile(new URL("../src/lib/core.ts", import.meta.url), "utf8");
     check("estate refresh: the served loop builds its tick from singleFlightTick and the timer calls it (an unguarded loop lets an older read land last)",
       /const tick = singleFlightTick\(/.test(coreSrc) && /setInterval\(\(\) => \{\s*void tick\(\);/.test(coreSrc));
+    check("estate minimum OS: the boot read and every refresh map with the declared versions",
+      (coreSrc.match(/toEstateSubjects\(signals, \{ minimumOsVersions/g) ?? []).length === 2 && (coreSrc.match(/toEstateSubjects\(/g) ?? []).length === 2);
   }
 
   // ── A WHITESPACE-ONLY SIGNALGRID_PRODUCT_PROFILE must refuse to boot ──────────

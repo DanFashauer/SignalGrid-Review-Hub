@@ -116,7 +116,7 @@ export class GraphPostureConnector {
       // failure is kept, named, and turned into `unknown` for every subject —
       // never swallowed into "no risk detected".
       this.listRiskyUsers().then(
-        (rows) => ({ ok: true as const, byId: new Map(rows.map((r) => [r.id, r])) }),
+        (rows) => ({ ok: true as const, byId: indexRiskyUsers(rows) }),
         (err: unknown) => ({ ok: false as const, reason: err instanceof Error ? err.message : String(err) }),
       ),
     ]);
@@ -136,7 +136,7 @@ export class GraphPostureConnector {
       // when Identity Protection lists nobody by that id (its contract: absent means
       // not flagged). No resolved user, or a failed risk read → "unknown".
       const userRisk: UserRisk =
-        user === undefined || !riskRead.ok ? "unknown" : normalizeUserRisk(riskRead.byId.get(user.id)?.riskLevel ?? "none");
+        user === undefined || !riskRead.ok ? "unknown" : readUserRisk(riskRead.byId.get(user.id));
       return {
         sourceSystem: "microsoft-graph",
         correlationId: `${subjectId ?? "unresolved"}:${device.id}`,
@@ -152,6 +152,10 @@ export class GraphPostureConnector {
         ownership: device.managedDeviceOwnerType === "company" ? "corporate" : device.managedDeviceOwnerType === "personal" ? "personal" : "unknown",
         enrollmentType: nonBlank(device.deviceEnrollmentType),
         enrollmentProfileName: nonBlank(device.enrollmentProfileName),
+        encrypted: typeof device.isEncrypted === "boolean" ? device.isEncrypted : null,
+        operatingSystem: nonBlank(device.operatingSystem),
+        osVersion: nonBlank(device.osVersion),
+        jailBroken: readJailBroken(device.jailBroken),
       };
     });
   }
@@ -225,6 +229,30 @@ function normalizeIdentityStatus(accountEnabled: boolean | undefined): IdentityS
   if (accountEnabled === true) return "enabled";
   if (accountEnabled === false) return "disabled";
   return "unknown";
+}
+
+/** Graph documents a String whose default is empty. Only the words true and false are an answer. */
+function readJailBroken(value: unknown): boolean | null {
+  const text = typeof value === "string" ? value.toLowerCase() : "";
+  return text === "false" ? false : text === "true" ? true : null;
+}
+
+/** One row per user. A user listed twice keeps only the id, which reads unknown: neither row is picked. */
+function indexRiskyUsers(rows: readonly GraphRiskyUserRaw[]): Map<string, GraphRiskyUserRaw> {
+  const byId = new Map<string, GraphRiskyUserRaw>();
+  for (const row of rows) byId.set(row.id, byId.has(row.id) ? { id: row.id } : row);
+  return byId;
+}
+
+/** States in which the row's own level is the answer (Microsoft Learn, riskyUser `riskState`). */
+const RISK_STATES_WITH_LEVEL = new Set(["none", "confirmedsafe", "remediated", "dismissed", "atrisk"]);
+
+/** No row: not flagged. A confirmed compromise is high whatever the level says; an unread state or level is unknown. */
+function readUserRisk(row: GraphRiskyUserRaw | undefined): UserRisk {
+  if (row === undefined) return "none";
+  const state = (row.riskState ?? "").toLowerCase();
+  if (state === "confirmedcompromised") return "high";
+  return RISK_STATES_WITH_LEVEL.has(state) ? normalizeUserRisk(row.riskLevel) : "unknown";
 }
 
 function normalizeUserRisk(riskLevel: string | undefined): UserRisk {

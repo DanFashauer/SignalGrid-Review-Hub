@@ -12,9 +12,9 @@
 //   1. Subjects come from the posture read. A device the source reported with no
 //      resolvable owner is skipped and COUNTED; a subject the source never
 //      reported is `not_found` to `evaluate`, never guessed.
-//   2. Graph reads no encryption or OS-support fact, so the core holds none, and
-//      `allow` never fires for any estate subject: every verdict is step_up,
-//      restrict or deny. A disabled identity and an unknown-compliance device
+//   2. The fixture devices carry no encryption fact and no OS version is declared, so
+//      the core holds neither, and `allow` never fires for any of them: every verdict
+//      is step_up, restrict or deny. A disabled identity and an unknown-compliance device
 //      are never allowed; a disabled identity is denied or restricted outright.
 //   3. Not a demo core: `demoApiKeys()` refuses (403), `isDemo()` is false, and
 //      a demo-shaped or short principal token is refused at build time.
@@ -23,22 +23,44 @@
 //      either way, and the mode never loosens a verdict.
 //   5. Deterministic: two builds on the same clock and the same read produce the
 //      same decision ids and the same verdicts.
+//   6. Ownership is read, never assumed: a company device no longer gets
+//      CRITICAL_WORKFLOW_UNTRUSTED_DEVICE (and is still never allowed); personal
+//      and unknown stay denied; `shared` needs a corporate device AND an exact,
+//      operator-declared enrollment profile name.
+//   7. A Graph-read device can be allowed only when it is healthy and fresh, its
+//      owner is known, Graph says it is encrypted, AND its version meets the line the operator
+//      declared for its system. Without either fact it steps up, on every workflow tier;
+//      so does a standard workflow when the owner is unknown. Neither fact counts for a
+//      user whose risk is not read as none or low, or a device not reported "not jailbroken".
 //
-// --self-test plants a loosening in the Graph→estate mapping (an unknown
-// compliance state read as compliant) and shows claim 2's check catches it.
-import { CoreError, SignalGridCore, fixedClock, type EstateSpec, type EstateSubject } from "@workspace/signalgrid-core";
-import { createFixtureGraphPostureConnector, toEstateSubjects, type GraphPostureSignal } from "@workspace/integrations/graph";
+// --self-test plants two loosenings in the Graph→estate mapping (unknown
+// compliance read as compliant, unknown ownership read as corporate) and passes
+// only if claim 2's and claim 6's checks each catch theirs.
+import { CoreError, type MemoryStore, SignalGridCore, fixedClock, type EstateSpec, type EstateSubject } from "@workspace/signalgrid-core";
+import {
+  createFixtureGraphPostureConnector,
+  createMockGraphTransport,
+  GraphPostureConnector,
+  parseMinimumOsVersions,
+  toEstateSubjects,
+  type GraphManagedDeviceRaw,
+  type GraphPostureSignal,
+} from "@workspace/integrations/graph";
 
 const SELF_TEST = process.argv.includes("--self-test");
 const CLOCK_ISO = "2026-06-16T12:00:00.000Z";
 let checks = 0;
 let failed = 0;
+const failedNames: string[] = [];
+const UNKNOWN_COMPLIANCE_CHECK = "an unknown-compliance device is never allowed (the policy's own rule decides between step_up and restrict)";
+const UNTRUSTED_OWNER_CHECK = "a personal or unknown-owned device stays denied on a critical workflow";
 function ok(name: string, cond: boolean, detail = ""): void {
   checks += 1;
   if (cond) {
     console.log(`  ok — ${name}`);
   } else {
     failed += 1;
+    failedNames.push(name);
     console.log(`  FAIL — ${name}${detail ? `: ${detail}` : ""}`);
   }
 }
@@ -59,6 +81,10 @@ function spec(subjects: EstateSubject[], mode: "fixture" | "live"): EstateSpec {
       permissionScope: "DeviceManagementManagedDevices.Read.All (read-only)",
       credentialRef: "fixture:no-credential",
     },
+    workflows: [
+      { key: "shared-device-session", name: "Shared device session", riskTier: "standard" },
+      { key: "med-admin", name: "Medication administration", riskTier: "critical" },
+    ],
     subjects,
   };
 }
@@ -99,7 +125,7 @@ async function main(): Promise<void> {
   ok("a disabled identity is denied or restricted, never merely stepped up", disabled.length > 0 && disabled.every((s) => ["deny", "restrict"].includes(verdicts.get(s.device.externalRef)!)),
     disabled.map((s) => `${s.device.externalRef}=${verdicts.get(s.device.externalRef)}`).join(" "));
   const unknownCompliance = mapped.subjects.filter((s) => s.posture.compliance === "unknown");
-  ok("an unknown-compliance device is never allowed (the policy's own rule decides between step_up and restrict)", unknownCompliance.length > 0 && unknownCompliance.every((s) => verdicts.get(s.device.externalRef) !== "allow"),
+  ok(UNKNOWN_COMPLIANCE_CHECK, unknownCompliance.length > 0 && unknownCompliance.every((s) => verdicts.get(s.device.externalRef) !== "allow"),
     unknownCompliance.map((s) => `${s.device.externalRef}=${verdicts.get(s.device.externalRef)}`).join(" "));
   const nonCompliantFromGrace = signals.filter((s) => s.deviceComplianceState === "in_grace_period" && s.subjectId !== null);
   ok("in_grace_period never maps to compliant", nonCompliantFromGrace.every((s) => mapped.subjects.find((m) => m.device.externalRef === s.deviceId)?.posture.compliance === "non_compliant"));
@@ -140,25 +166,164 @@ async function main(): Promise<void> {
   const second = mapped.subjects.map((s) => again.evaluate(OPERATOR, { identityRef: s.identity.externalRef, deviceRef: s.device.externalRef, workflowKey: "shared-device-session" }).decisionId);
   ok("two builds on the same clock and read mint the same decision ids", first.every((id, i) => id === second[i]));
 
+  // 6. ownership: read from the record, never assumed
+  const critical = (ownership: string) =>
+    signals
+      .filter((s) => s.subjectId !== null && s.ownership === ownership)
+      .map((s) => core.evaluate(OPERATOR, { identityRef: s.subjectId!, deviceRef: s.deviceId, workflowKey: "med-admin" }));
+  const corporate = critical("corporate");
+  ok("a company device is not denied as untrusted on a critical workflow, and is still never allowed",
+    corporate.length > 0 && corporate.every((r) => !r.reasonCodes.includes("CRITICAL_WORKFLOW_UNTRUSTED_DEVICE") && r.outcome !== "allow"),
+    corporate.map((r) => `${r.outcome}:${r.reasonCodes.join("+")}`).join(" "));
+  const personal = critical("personal");
+  const unknownOwner = critical("unknown");
+  ok(UNTRUSTED_OWNER_CHECK,
+    personal.length > 0 && unknownOwner.length > 0 && [...personal, ...unknownOwner].every((r) => r.outcome === "deny" && r.reasonCodes.includes("CRITICAL_WORKFLOW_UNTRUSTED_DEVICE")),
+    [...personal, ...unknownOwner].map((r) => `${r.outcome}:${r.reasonCodes.join("+")}`).join(" "));
+
+  // Nothing else may hold these verdicts down: fresh posture, and the estate declares it has no shift source.
+  const [seed] = toEstateSubjects([signals.find((s) => s.ownership === "corporate" && s.subjectId !== null)!]).subjects;
+  const fresh = (ownerType: "corporate" | "shared"): EstateSubject => ({
+    identity: { ...seed!.identity, state: "enabled" },
+    device: { ...seed!.device, ownerType },
+    posture: { ...seed!.posture, identityEnabled: true, managed: true, compliance: "compliant", lastSyncAt: CLOCK_ISO },
+  });
+  for (const ownerType of ["corporate", "shared"] as const) {
+    for (const turned of ["personal", "unknown"] as const) {
+      const subject = fresh(ownerType);
+      const estate = SignalGridCore.fromEstate(fixedClock(CLOCK_ISO), { ...spec([subject], "fixture"), shiftContextSource: "none" });
+      const request = { identityRef: subject.identity.externalRef, deviceRef: subject.device.externalRef, workflowKey: "med-admin" };
+      const before = estate.evaluate(OPERATOR, request);
+      estate.refreshEstatePosture([{ ...subject.posture, identityRef: request.identityRef, deviceRef: request.deviceRef, ownerType: turned }]);
+      const after = estate.evaluate(OPERATOR, request);
+      const show = (r: typeof before) => `${r.outcome}:${r.reasonCodes.join("+")}`;
+      ok(`a fresh ${ownerType} device steps up with no other cause, and is never allowed`, before.outcome === "step_up" && before.reasonCodes.join() === "NO_RULE_MATCHED_DEFAULT_STEP_UP", show(before));
+      ok(`a ${ownerType} device that refreshes as ${turned} is denied on a critical workflow`, after.outcome === "deny" && after.reasonCodes.includes("CRITICAL_WORKFLOW_UNTRUSTED_DEVICE"), show(after));
+    }
+  }
+
+  // A refresh that applies no record for a device takes its owner back too: not listed, listed without a user
+  // (toEstateSubjects skips it), or listed with a user this estate does not hold.
+  const gone = fresh("corporate");
+  const other: EstateSubject = {
+    ...gone,
+    identity: { ...gone.identity, externalRef: "synthetic-other-user" },
+    device: { ...gone.device, externalRef: "synthetic-other-device" },
+  };
+  const row = (s: EstateSubject, ownerType: "corporate" | "personal", identityRef = s.identity.externalRef) =>
+    ({ ...s.posture, identityRef, deviceRef: s.device.externalRef, ownerType });
+  const noUser = toEstateSubjects([{ ...signals.find((s) => s.ownership === "corporate" && s.subjectId !== null)!, ownership: "personal", subjectId: null }]);
+  for (const [name, records] of [
+    ["is no longer listed", [row(other, "corporate")]],
+    ["is listed as personal without a user", [row(other, "corporate"), ...noUser.subjects.map((s) => row(s, "personal"))]],
+    ["is listed as personal with a user this estate does not hold", [row(other, "corporate"), row(gone, "personal", "synthetic-unknown-user")]],
+    ["is missing from an empty refresh", []],
+  ] as const) {
+    const estate = SignalGridCore.fromEstate(fixedClock(CLOCK_ISO), { ...spec([gone, other], "fixture"), shiftContextSource: "none" });
+    const ask = (s: EstateSubject) => estate.evaluate(OPERATOR, { identityRef: s.identity.externalRef, deviceRef: s.device.externalRef, workflowKey: "med-admin" });
+    const before = ask(gone);
+    // A device this connector never reported on, put in by another source.
+    const { store } = estate as unknown as { store: MemoryStore };
+    const tenantId = spec([], "fixture").tenant.id;
+    const foreign = { ...store.findDeviceByRef(tenantId, gone.device.externalRef)!, id: "synthetic-foreign", externalRef: "synthetic-foreign" };
+    store.putDevice(foreign);
+    estate.refreshEstatePosture([...records]);
+    const after = ask(gone);
+    ok(`a device only another source reported on keeps its owner when one ${name}`, store.findDeviceByRef(tenantId, foreign.externalRef)?.ownerType === "corporate");
+    ok(`a company device that ${name} is denied on a critical workflow`,
+      before.outcome === "step_up" && after.outcome === "deny" && after.reasonCodes.includes("CRITICAL_WORKFLOW_UNTRUSTED_DEVICE"),
+      `${before.outcome} -> ${after.outcome}:${after.reasonCodes.join("+")}`);
+    if (records.length > 0) ok(`the other device keeps its owner when one ${name}`, ask(other).outcome === "step_up", ask(other).outcome);
+  }
+
+  const sharedIds = (input: readonly GraphPostureSignal[], sharedEnrollmentProfiles?: readonly string[]) =>
+    toEstateSubjects(input, { sharedEnrollmentProfiles }).subjects.filter((s) => s.device.ownerType === "shared").map((s) => s.device.externalRef);
+  const declared = sharedIds(signals, ["Shared ward profile"]);
+  ok("only a company device on a declared enrollment profile reads as shared", declared.join() === "synthetic-device-001,synthetic-device-002", declared.join());
+  ok("no declaration, an empty one, or a near-miss name never reads as shared",
+    sharedIds(signals).length + sharedIds(signals, []).length + sharedIds(signals, ["", "shared ward profile", "Shared ward"]).length === 0);
+  const base = signals.find((s) => s.ownership === "corporate" && s.subjectId !== null)!;
+  const hostile = (["personal", "unknown", undefined] as const).map((ownership) => ({ ...base, ownership, enrollmentProfileName: "Shared ward profile" }));
+  ok("a declared profile on a personal, unknown or unstated owner never reads as shared", sharedIds(hostile, ["Shared ward profile"]).length === 0);
+  ok("a missing profile name never reads as shared", sharedIds([{ ...base, enrollmentProfileName: null }, { ...base, enrollmentProfileName: undefined }], ["Shared ward profile"]).length === 0);
+
+  // 7. raw Graph record -> connector -> mapping -> core: allow needs encryption and a version at the declared line
+  const decide = async (raw: Record<string, unknown>, declaredOs = "ios=18.0,android=14", again?: Record<string, unknown>, riskyUsers: { id: string; riskLevel: string; riskState: string }[] | null = []) => {
+    const healthy = {
+      id: "d1", userId: "u1", complianceState: "compliant", managementState: "managed", lastSyncDateTime: CLOCK_ISO,
+      managedDeviceOwnerType: "company", isEncrypted: true, operatingSystem: "iOS", osVersion: "18.0", jailBroken: "False",
+    };
+    const devices = [{ ...healthy, ...raw }, ...(again ? [{ ...healthy, ...again }] : [])] as GraphManagedDeviceRaw[];
+    const graph = new GraphPostureConnector({ accessToken: "t" }, createMockGraphTransport({ users: [{ id: "u1", accountEnabled: true }], devices, riskyUsers: riskyUsers ?? undefined, expectedToken: "t" }));
+    const { subjects } = toEstateSubjects(await graph.fetchPosture(CLOCK_ISO), { minimumOsVersions: parseMinimumOsVersions(declaredOs) ?? undefined });
+    const estate = SignalGridCore.fromEstate(fixedClock(CLOCK_ISO), { ...spec(subjects, "fixture"), shiftContextSource: "none" });
+    return ["shared-device-session", "med-admin"].map((workflowKey) => estate.evaluate(OPERATOR, { identityRef: "u1", deviceRef: "d1", workflowKey }).outcome).join();
+  };
+  for (const [name, raw] of [
+    ["at the declared version", {}],
+    ["above it, compared as numbers", { osVersion: "18.10" }],
+    ["on another declared system", { operatingSystem: "Android", osVersion: "14.0" }],
+  ] as const) {
+    const got = await decide(raw);
+    ok(`a healthy, encrypted company device ${name} is allowed`, got === "allow,allow", got);
+  }
+  for (const [name, raw, declaredOs, again, risky] of [
+    ["reported unencrypted", { isEncrypted: false }],
+    ["with no encryption fact", { isEncrypted: undefined }],
+    ["with encryption as the text \"true\"", { isEncrypted: "true" }],
+    ["below the declared version", { osVersion: "17.9" }],
+    ["with no version", { osVersion: undefined }],
+    ["with an unreadable version", { osVersion: "18.0 beta" }],
+    ["on iPadOS when only iOS is declared", { operatingSystem: "iPadOS" }],
+    ["with no declared version at all", {}, ""],
+    ["listed again without encryption", {}, undefined, { isEncrypted: false }],
+    ["reported jailbroken", { jailBroken: "True" }],
+    ["with jailbreak state Unknown", { jailBroken: "Unknown" }],
+    ["with an empty jailbreak state", { jailBroken: "" }],
+    ["with no jailbreak state", { jailBroken: undefined }],
+    ["for a high-risk user", {}, undefined, undefined, [{ id: "u1", riskLevel: "high", riskState: "atRisk" }]],
+    ["for a medium-risk user", {}, undefined, undefined, [{ id: "u1", riskLevel: "medium", riskState: "atRisk" }]],
+    ["for a user whose risk is hidden", {}, undefined, undefined, [{ id: "u1", riskLevel: "hidden", riskState: "none" }]],
+    ["for a user confirmed compromised", {}, undefined, undefined, [{ id: "u1", riskLevel: "none", riskState: "confirmedCompromised" }]],
+    ["when Graph refuses the risk read (403)", {}, undefined, undefined, null],
+  ] as const) {
+    const got = await decide(raw, declaredOs, again, risky && [...risky]);
+    ok(`the same device ${name} steps up`, got === "step_up,step_up", got);
+  }
+  const noOwner = await decide({ managedDeviceOwnerType: undefined });
+  ok("a healthy, encrypted device whose owner is unknown steps up on a standard workflow and is denied on a critical one", noOwner === "step_up,deny", noOwner);
+  const lowRisk = await decide({}, undefined, undefined, [{ id: "u1", riskLevel: "low", riskState: "atRisk" }]);
+  ok("a low-risk user keeps allow", lowRisk === "allow,allow", lowRisk);
+  const personalDevice = await decide({ managedDeviceOwnerType: "personal" });
+  ok("a healthy personal device is allowed on a standard workflow and denied on a critical one", personalDevice === "allow,deny", personalDevice);
+  for (const [name, raw] of [
+    ["non-compliant", { complianceState: "noncompliant" }],
+    ["stale", { lastSyncDateTime: "2026-05-01T08:00:00.000Z" }],
+  ] as const) {
+    const got = await decide(raw);
+    ok(`encryption and a supported version do not carry a ${name} device to allow on a critical workflow`, got.split(",")[1] !== "allow", got);
+  }
+
   console.log(`\nestate-core proof: ${checks - failed}/${checks} checks passed (${mapped.subjects.length} subjects from ${signals.length} Graph signals, ${mapped.skippedOwnerless} ownerless skipped)`);
   // The line check-proof-counts.mjs reads to hold "(N checks)" in the docs against the proof.
   console.log(`summary=${failed === 0 ? "pass" : "fail"} (${checks - failed}/${checks})`);
   if (SELF_TEST) {
-    if (failed > 0) {
-      console.log("self-test: the planted loosening (unknown compliance read as compliant) was CAUGHT — the proof can fail.");
+    if (failedNames.includes(UNKNOWN_COMPLIANCE_CHECK) && failedNames.includes(UNTRUSTED_OWNER_CHECK)) {
+      console.log("self-test: both planted loosenings (unknown compliance, unknown ownership) were CAUGHT — the proof can fail.");
       process.exit(0);
     }
-    console.log("self-test: the planted loosening was NOT caught — the proof cannot fail.");
+    console.log("self-test: a planted loosening was NOT caught — the proof cannot fail.");
     process.exit(1);
   }
   process.exit(failed > 0 ? 1 : 0);
 }
 
-/** Self-test mutation: an unknown compliance state read as compliant — the loosening claim 2 exists to catch. */
+/** Self-test mutations: the loosenings claims 2 and 6 exist to catch. */
 function plantLoosening(signals: readonly GraphPostureSignal[]): ReturnType<typeof toEstateSubjects> {
   const mapped = toEstateSubjects(signals);
   for (const subject of mapped.subjects) {
     if (subject.posture.compliance === "unknown") subject.posture.compliance = "compliant";
+    if (subject.device.ownerType === "unknown") subject.device.ownerType = "corporate";
   }
   return mapped;
 }

@@ -111,9 +111,10 @@ An outline, not a finished message. The owner reads it before it goes out. Fill 
 
 Never offer a "No" line as something the pilot measures. Put it under "What it would not answer".
 
-**Do not promise a count of devices that would be allowed.** With Microsoft as the source, the pilot never answers
-`allow` today. That source does not supply encryption or operating system support, so the engine asks for one more
-check instead.
+**Do not promise a count of devices that would be allowed.** With Microsoft as the source, the pilot answers
+`allow` only for a device that Microsoft reports as encrypted, and only when its version meets the lowest one you
+agreed for its operating system. Intune must also report that the device is not jailbroken, and Microsoft must rate the user's risk as none or low.
+This is tested with made-up data, not yet with a customer's tenant.
 
 ### 3. Pages to attach
 

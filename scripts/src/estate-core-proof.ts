@@ -243,6 +243,29 @@ async function main(): Promise<void> {
     if (records.length > 0) ok(`the other device keeps its owner when one ${name}`, ask(other).outcome === "step_up", ask(other).outcome);
   }
 
+  // Losing the owner may take trust away, never a known reason to refuse: here the customer added a rule against personal devices.
+  const personalOne: EstateSubject = { ...gone, device: { ...gone.device, ownerType: "personal" } };
+  for (const [name, records, want] of [
+    ["is no longer listed", [row(other, "corporate")], "deny"],
+    ["is missing from an empty refresh", [], "deny"],
+    ["is listed without a readable owner", [{ ...row(personalOne, "personal"), ownerType: "unknown" as const }], "deny"],
+    ["is listed as a company device", [row(personalOne, "corporate")], "step_up"],
+  ] as const) {
+    const estate = SignalGridCore.fromEstate(fixedClock(CLOCK_ISO), { ...spec([personalOne, other], "fixture"), shiftContextSource: "none" });
+    const policy = estate.listPolicies(OWNER)[0]!;
+    const active = estate.listPolicyVersions(OWNER, policy.id).find((v) => v.id === policy.activeVersionId)!;
+    const rule = { id: "no-personal-devices", description: "No personal devices.", match: [{ field: "ownerType", in: ["personal"] }], outcome: "deny", reasonCode: "PERSONAL_DEVICE_DENIED", severity: "high" };
+    estate.activatePolicyVersion(OWNER, policy.id, estate.createPolicyDraft(OWNER, policy.id, [...active.rules, rule]).id);
+    const ask = () => {
+      const { outcome, reasonCodes } = estate.evaluate(OPERATOR, { identityRef: personalOne.identity.externalRef, deviceRef: personalOne.device.externalRef, workflowKey: "shared-device-session" });
+      return `${outcome}:${reasonCodes.includes("PERSONAL_DEVICE_DENIED")}`;
+    };
+    const before = ask();
+    estate.refreshEstatePosture([...records]);
+    const after = ask();
+    ok(`a customer's rule against personal devices: one that ${name} answers ${want}`, before === "deny:true" && after === `${want}:${want === "deny"}`, `${before} -> ${after}`);
+  }
+
   const sharedIds = (input: readonly GraphPostureSignal[], sharedEnrollmentProfiles?: readonly string[]) =>
     toEstateSubjects(input, { sharedEnrollmentProfiles }).subjects.filter((s) => s.device.ownerType === "shared").map((s) => s.device.externalRef);
   const declared = sharedIds(signals, ["Shared ward profile"]);

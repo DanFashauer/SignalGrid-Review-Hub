@@ -45,17 +45,6 @@ final class KioskController {
     /// callback returns and on a supervised device that is not in
     /// `AutonomousSingleAppModePermittedAppIDs`; only an explicit refusal means
     /// "no kiosk exists here".
-    enum AsamProbe: String {
-        /// No completed request yet (or the org opted out, so none was made).
-        /// Proves nothing either way — and is therefore REFUSED as evidence.
-        case notAttempted
-        /// The OS refused ASAM: unsupervised or not permitted. The only answer that
-        /// a code-free local sign-in may rely on.
-        case unavailable
-        /// ASAM (or manual Guided Access) was granted at least once this process:
-        /// the device IS supervised. Sticky — a later release never downgrades it.
-        case engaged
-    }
     private(set) var asamProbe: AsamProbe = .notAttempted
 
     private func recordProbe(_ value: AsamProbe) {
@@ -123,9 +112,14 @@ final class KioskController {
                 // claiming the kiosk was released while the holder stayed trapped in
                 // the shell. Log the failure as a failure, and surface it so the UI
                 // can show recovery guidance instead of pretending the device opened.
+                // A phone that was never locked refuses the release too: no warning there.
                 if success {
                     self?.isLocked = false
                     AuditLogger.shared.log(event: .kioskUnlocked, metadata: ["reason": reason])
+                } else if let self = self, self.asamProbe.hadNothingToRelease(kioskActive: self.isKioskActive) {
+                    AuditLogger.shared.log(
+                        event: .kioskLockFailed,
+                        metadata: ["reason": reason, "stage": "release_refused_never_locked"])
                 } else {
                     AuditLogger.shared.log(
                         event: .kioskLockFailed,
@@ -200,7 +194,7 @@ enum KioskConfig {
     /// Code-free local sign-in on an UNMANAGED phone. Requires a POSITIVE assertion
     /// by the person holding the device — the Settings-bundle toggle
     /// `local_session_allowed` (iOS Settings → Enterprise Shell, default OFF) — and
-    /// an explicit OS refusal of ASAM (`KioskController.AsamProbe.unavailable`):
+    /// an explicit OS refusal of ASAM (`AsamProbe.unavailable`):
     /// a managed app-config dictionary, an engaged lock, or a probe that has not
     /// answered yet all refuse. MAIN THREAD ONLY (`asamProbe` is main-thread
     /// state); off-main callers hop first, as `BackendService.startSession` does.

@@ -33,7 +33,7 @@
 //   - unknown compliance read as compliant: claim 2.
 //   - unknown ownership read as corporate: claim 6.
 import { CoreError, SignalGridCore, fixedClock, type EstateSpec, type EstateSubject } from "@workspace/signalgrid-core";
-import type { MemoryStore } from "@workspace/signalgrid-core";
+import type { MemoryStore, OwnerType } from "@workspace/signalgrid-core";
 import {
   createFixtureGraphPostureConnector,
   toEstateSubjects,
@@ -234,27 +234,34 @@ async function main(): Promise<void> {
     if (records.length > 0) ok(`the other device keeps its owner when one ${name}`, ask(other).outcome === "step_up", ask(other).outcome);
   }
 
-  // Losing the owner may take trust away, never a known reason to refuse: here the customer added a rule against personal devices.
-  const personalOne: EstateSubject = { ...gone, device: { ...gone.device, ownerType: "personal" } };
-  for (const [name, records, want] of [
-    ["is no longer listed", [row(other, "corporate")], "deny"],
-    ["is missing from an empty refresh", [], "deny"],
-    ["is listed without a readable owner", [{ ...row(personalOne, "personal"), ownerType: "unknown" as const }], "deny"],
-    ["is listed as a company device", [row(personalOne, "corporate")], "step_up"],
-  ] as const) {
-    const estate = SignalGridCore.fromEstate(fixedClock(CLOCK_ISO), { ...spec([personalOne, other], "fixture"), shiftContextSource: "none" });
-    const policy = estate.listPolicies(OWNER)[0]!;
-    const active = estate.listPolicyVersions(OWNER, policy.id).find((v) => v.id === policy.activeVersionId)!;
-    const rule = { id: "no-personal-devices", description: "No personal devices.", match: [{ field: "ownerType", in: ["personal"] }], outcome: "deny", reasonCode: "PERSONAL_DEVICE_DENIED", severity: "high" };
-    estate.activatePolicyVersion(OWNER, policy.id, estate.createPolicyDraft(OWNER, policy.id, [...active.rules, rule]).id);
-    const ask = () => {
-      const { outcome, reasonCodes } = estate.evaluate(OPERATOR, { identityRef: personalOne.identity.externalRef, deviceRef: personalOne.device.externalRef, workflowKey: "shared-device-session" });
-      return `${outcome}:${reasonCodes.includes("PERSONAL_DEVICE_DENIED")}`;
-    };
-    const before = ask();
-    estate.refreshEstatePosture([...records]);
-    const after = ask();
-    ok(`a customer's rule against personal devices: one that ${name} answers ${want}`, before === "deny:true" && after === `${want}:${want === "deny"}`, `${before} -> ${after}`);
+  // A silent source may take trust away, never a known reason to refuse: the customer added a rule against one kind of owner.
+  for (const owner of ["personal", "shared", "corporate"] as const) {
+    const device: EstateSubject = { ...gone, device: { ...gone.device, ownerType: owner } };
+    const listed = (ownerType: OwnerType) => ({ ...row(device, "corporate"), ownerType });
+    const changed = owner === "personal" ? "corporate" : "personal";
+    for (const [name, reads, denied] of [
+      ["is no longer listed", [[row(other, "corporate")]], true],
+      ["is missing from an empty refresh", [[]], true],
+      ["is listed without a readable owner", [[listed("unknown")]], true],
+      ["is listed twice without a readable owner, then not at all", [[listed("unknown")], [listed("unknown")], [row(other, "corporate")]], true],
+      [`is listed as ${changed}`, [[listed(changed)]], false],
+      [`is listed as ${changed}, then without a readable owner`, [[listed(changed)], [listed("unknown")]], false],
+    ] as const) {
+      const estate = SignalGridCore.fromEstate(fixedClock(CLOCK_ISO), { ...spec([device, other], "fixture"), shiftContextSource: "none" });
+      const policy = estate.listPolicies(OWNER)[0]!;
+      const active = estate.listPolicyVersions(OWNER, policy.id).find((v) => v.id === policy.activeVersionId)!;
+      const rule = { id: "no-such-owner", description: "Not on this owner's devices.", match: [{ field: "ownerType", in: [owner] }], outcome: "deny", reasonCode: "OWNER_DENIED", severity: "high" };
+      estate.activatePolicyVersion(OWNER, policy.id, estate.createPolicyDraft(OWNER, policy.id, [...active.rules, rule]).id);
+      const ask = () => {
+        const { outcome, reasonCodes } = estate.evaluate(OPERATOR, { identityRef: device.identity.externalRef, deviceRef: device.device.externalRef, workflowKey: "shared-device-session" });
+        return `${outcome}:${reasonCodes.includes("OWNER_DENIED")}`;
+      };
+      const before = ask();
+      for (const records of reads) estate.refreshEstatePosture([...records]);
+      const after = ask();
+      ok(`a customer's rule against ${owner} devices ${denied ? "still fires" : "no longer fires"} when one ${name}`,
+        before === "deny:true" && (denied ? after === "deny:true" : after.endsWith(":false") && !after.startsWith("allow")), `${before} -> ${after}`);
+    }
   }
 
   const sharedIds = (input: readonly GraphPostureSignal[], sharedEnrollmentProfiles?: readonly string[]) =>

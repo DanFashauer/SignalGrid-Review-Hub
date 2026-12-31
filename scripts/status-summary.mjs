@@ -4,7 +4,13 @@
 //
 //   node scripts/status-summary.mjs           # fast gates (seconds)
 //   node scripts/status-summary.mjs --full    # + the heavy preflight (typecheck/build/proofs/E2E)
-//   node scripts/status-summary.mjs --write   # rewrites STATUS.md (there is no --md flag; docs/VALIDATION_COMMANDS.md carried one until 2026-09-06)
+//   node scripts/status-summary.mjs --write   # also rewrites docs/STATUS.md, the PUBLIC page (there is no --md flag; docs/VALIDATION_COMMANDS.md carried one until 2026-09-06)
+//
+// TWO READERS, TWO TEXTS. The terminal report is for whoever runs this: verdict, repo
+// state, raised hands, gates. docs/STATUS.md is public and nobody refreshes it, so it
+// carries only what stays true between two commits (publicPage below): a committed
+// verdict ages, and the raised hands are internal. A page with no verdict also cannot
+// read all-green over a stuck organisation (owner, 2026-09-23).
 //
 // WHY THIS EXISTS. A status report is only worth pasting if it cannot overstate.
 // This script therefore reports EXACTLY what it ran and nothing else: every gate is
@@ -23,9 +29,8 @@ import { fileURLToPath } from "node:url";
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const full = process.argv.includes("--full");
-// `--write` commits the report to docs/STATUS.md so a reader who is NOT running
-// this command — another agent session, a reviewer, anyone reading the repo —
-// sees the same numbers straight from the tooling.
+// `--write` puts the public page (publicPage) in docs/STATUS.md; the full report is
+// only printed.
 const write = process.argv.includes("--write");
 
 /** The "Would run here now?" answer for one live-vendor lane.
@@ -44,6 +49,150 @@ function wouldRunHereNow(armed, envVar) {
     : `no — \`${envVar}\` unset; \`verify:live\` can self-provision it in Docker, which is NOT probed here`;
 }
 
+// ── inventory (facts, not claims) ─────────────────────────────────────────────
+const pkg = JSON.parse(fs.readFileSync(path.join(repoRoot, "package.json"), "utf8"));
+const proofCount = Object.keys(pkg.scripts ?? {}).filter((k) => k.startsWith("proof:")).length;
+const e2eDir = path.join(repoRoot, "scripts/src/e2e");
+const e2eSpecs = fs.existsSync(e2eDir) ? fs.readdirSync(e2eDir).filter((f) => f.endsWith(".spec.ts")).length : 0;
+const workflows = fs.existsSync(path.join(repoRoot, ".github/workflows"))
+  ? fs.readdirSync(path.join(repoRoot, ".github/workflows")).filter((f) => f.endsWith(".yml")).length
+  : 0;
+
+// ── Live-vendor lanes ────────────────────────────────────────────────────────
+// These proofs read REAL vendor software rather than fixtures, so they are opt-in
+// and skipped by name without their server. That made them invisible in this
+// report — a whole evidence category the reader could not see. Derived from
+// package.json rather than listed by hand, so a new lane appears here on its own;
+// a hand-maintained list is the drift this file exists to avoid.
+const LANE_ENV = {
+  "proof:live-edr": ["WAZUH_URL", "docs/ZERO_COST_LIVE_TEST_MATRIX.md §6"],
+  "proof:live-fleet": ["FLEET_URL", "docs/FLEET_LIVE_INTEGRATION.md"],
+  "proof:live-location": ["TRACCAR_URL", "docs/TRACCAR_LIVE_INTEGRATION.md"],
+  "proof:live-keycloak": ["KEYCLOAK_URL", "docs/KEYCLOAK_LIVE_INTEGRATION.md"],
+};
+// Only lanes that need an EXTERNAL server. `proof:live-idp` also begins "live-" but
+// runs an in-process oidc-provider and always executes in preflight — listing it as
+// "would SKIP" would be a false statement in the one file whose entire purpose is
+// not to overstate. So membership comes from LANE_ENV, intersected with the scripts
+// that actually exist, and a lane added to package.json without an entry here shows
+// up in the mismatch line below rather than being silently dropped.
+const declaredLanes = Object.keys(LANE_ENV);
+const liveLanes = declaredLanes.filter((s) => s in (pkg.scripts ?? {}));
+const undeclared = Object.keys(pkg.scripts ?? {}).filter(
+  (s) => s.startsWith("proof:live-") && s !== "proof:live-idp" && !declaredLanes.includes(s),
+);
+
+/** The lane table. The "would run here now" column answers for ONE machine at one moment,
+ *  so only the terminal report asks for it. */
+function laneLines({ hereNow }) {
+  const L = [];
+  if (liveLanes.length) {
+    L.push(`## Live-vendor lanes (opt-in — read real vendor software, not fixtures)`);
+    L.push("");
+    L.push(hereNow ? `| Lane | Needs | Would run here now? |` : `| Lane | Needs |`);
+    L.push(hereNow ? `| --- | --- | --- |` : `| --- | --- |`);
+    for (const lane of liveLanes.sort()) {
+      const [envVar, doc] = LANE_ENV[lane] ?? ["(see docs)", ""];
+      const armed = envVar !== "(see docs)" && !!process.env[envVar];
+      L.push(`| \`${lane}\` | \`${envVar}\`${doc ? ` — ${doc}` : ""} |${hereNow ? ` ${wouldRunHereNow(armed, envVar)} |` : ""}`);
+    }
+    L.push("");
+    L.push(
+      `\`pnpm run verify:live\` stands up what Docker allows, runs those lanes and removes what it started. ` +
+        `A lane it cannot provision is reported SKIPPED with the reason — never counted as passed. ` +
+        `All four lanes self-provision (Wazuh since 2026-08-21, pinned 4.14.7; its first pull is ~2GB — omit it with --only fleet,location,keycloak).`,
+    );
+    if (undeclared.length) {
+      L.push("");
+      L.push(
+        `> ⚠️ \`${undeclared.join("`, `")}\` looks like an external lane but has no entry in this ` +
+          `report's LANE_ENV — add one, or it goes unlisted and this section quietly under-reports.`,
+      );
+    }
+    L.push("");
+  }
+  return L;
+}
+
+// Truth-state taxonomy (docs/PURPOSE.md, DR-019). The single most misleading
+// thing a repository of this size can do is let "it exists" read as "it works
+// with a customer." Four states, derived rather than typed, because a hand-typed
+// maturity claim is a fossil the day it is written.
+function truthLines() {
+  const L = [];
+  L.push(`## Truth state — what "done" means here`);
+  L.push("");
+  L.push(`| State | Meaning | Where SignalGrid is |`);
+  L.push(`| --- | --- | --- |`);
+  L.push(`| **Implemented** | Code exists and its proof gate passes | **${proofCount}** proof gates |`);
+  L.push(`| **Fixture-backed** | Runs on public-safe fixtures; no live tenant, no customer data | **all connectors** |`);
+  L.push(`| **Live-validated** | Read real vendor software in an opt-in lane | **${liveLanes.length}** lane(s) available; run \`pnpm run verify:live\` for actual results |`);
+  L.push(`| **Customer-validated** | A named organisation ran it against their own estate | **none** |`);
+  L.push("");
+  L.push(`Implemented is not fixture-backed is not live-validated is not`);
+  L.push(`customer-validated. Nothing here has reached the fourth state, and no`);
+  L.push(`document, demo or gate can move it there — only a customer can.`);
+  L.push("");
+  return L;
+}
+
+function inventoryLines() {
+  const L = [];
+  L.push(`## Inventory`);
+  L.push(`- proof gates: **${proofCount}** · live-vendor lanes: **${liveLanes.length}** · browser E2E specs: **${e2eSpecs}** · CI workflows: **${workflows}**`);
+  L.push("");
+  return L;
+}
+
+function hardwareLines() {
+  const L = [];
+  L.push(`### Known hardware/licensing gates (cannot be closed in software)`);
+  L.push(`- On-device MDM enforcement (kiosk / app-allowlist / non-removable) requires a **supervised** iOS device (Apple Business Manager + APNs).`);
+  L.push(`- Fleet team-transfer enforcement requires **Fleet Premium**; posture read works on open-source Fleet.`);
+  return L;
+}
+
+const CI_RESULTS = "https://github.com/DanFashauer/SignalGrid-Review-Hub/actions/workflows/review-hub-ci.yml?query=branch%3ASignalGrid_Alpha";
+
+/** docs/STATUS.md. Built from the tree alone: no gate, no git, no clock, no environment. */
+function publicPage() {
+  return [
+    `# SignalGrid — solution status`,
+    "",
+    `This page is generated by \`scripts/status-summary.mjs\`. It says what exists and how far it has been tested.`,
+    `It does not say whether the checks pass today: the [CI workflow results for \`SignalGrid_Alpha\`](${CI_RESULTS}) on GitHub do.`,
+    "",
+    ...truthLines(),
+    ...inventoryLines(),
+    ...laneLines({ hereNow: false }),
+    ...hardwareLines(),
+  ].join("\n");
+}
+
+/** What the public page must never carry, and the lines it must. Empty = fine. */
+function publicPageFaults(page) {
+  const faults = [];
+  const banned = [
+    ["a verdict", /\bverdict\b|\b(?:RED|GREEN)\b/i],
+    ["raised hands", /raised[- ]hands?|needs you|\bOVERDUE\b/i],
+    ["a commit id", /\b(?=[0-9a-f]*\d)[0-9a-f]{7,40}\b/i],
+    ["repo state", /## Repo state|working tree:|\bbranch `/i],
+    ["gate results", /## Gates|✅|❌|⚪|not run\b|## What is red|## Not verified/i],
+    ["live-sync state", /live-sync|fingerprint|real-hardware evidence/i],
+    ["an answer for one machine", /would run here|\bunset\b/i],
+  ];
+  for (const [what, pattern] of banned) {
+    const hit = page.match(pattern);
+    if (hit) faults.push(`carries ${what}: "${hit[0]}"`);
+  }
+  if (!page.includes(inventoryLines()[1])) faults.push("has lost the inventory line");
+  for (const heading of ["## Truth state", "### Known hardware/licensing gates"]) {
+    if (!page.includes(heading)) faults.push(`has lost "${heading}"`);
+  }
+  if (!page.includes(CI_RESULTS)) faults.push("has lost the link to the CI results");
+  return faults;
+}
+
 if (process.argv.includes("--self-test")) {
   const failures = [];
   const unarmed = wouldRunHereNow(false, "FLEET_URL");
@@ -55,8 +204,26 @@ if (process.argv.includes("--self-test")) {
   if (unarmed === armedAnswer) failures.push("armed and unarmed produce the SAME answer — the column carries no information");
   // NON-VACUITY: the answer must still carry the reason, or "no" alone is unactionable.
   if (!unarmed.includes("FLEET_URL")) failures.push("the unarmed answer must name the env var that would arm it");
+  // THE PUBLIC PAGE carries nothing that ages and nothing internal — asserted on the page
+  // `--write` would write, and on the committed one, so an old-style page cannot come back.
+  for (const f of publicPageFaults(publicPage())) failures.push(`the page --write writes ${f}`);
+  const committed = path.join(repoRoot, "docs/STATUS.md");
+  const committedPage = fs.existsSync(committed) ? fs.readFileSync(committed, "utf8") : "";
+  for (const f of publicPageFaults(committedPage)) {
+    // A stale COUNT is check-status-figures.mjs's finding, with its own repair text.
+    if (f !== "has lost the inventory line") failures.push(`docs/STATUS.md ${f}`);
+  }
+  // NON-VACUITY: each kind of banned content, added to a good page, is caught by itself.
+  const planted = [
+    "**Verdict: GREEN**", "## Raised hands", "at `7d391c347`", "- working tree: clean",
+    "| Some gate | ✅ pass |", "- real-hardware evidence: **fresh**", "no — `FLEET_URL` unset",
+  ];
+  for (const line of planted) {
+    if (publicPageFaults(`${publicPage()}\n${line}`).length === 0) failures.push(`a page carrying ${JSON.stringify(line)} is not caught`);
+  }
+  if (publicPageFaults(publicPage().replace("- proof gates:", "- gates:")).length === 0) failures.push("a page without the inventory line is not caught");
   for (const f of failures) console.error(`  ✗ ${f}`);
-  console.log(`status-summary self-test ${failures.length === 0 ? "pass" : "FAIL"} (${4 - failures.length}/4) — no gates were run.`);
+  console.log(`status-summary self-test ${failures.length === 0 ? "pass" : `FAIL (${failures.length} problem(s))`} — no gates were run.`);
   process.exit(failures.length === 0 ? 0 : 1);
 }
 
@@ -113,15 +280,6 @@ const pushState = branch === "HEAD" || lsRemote.status !== 0 || remoteHead === "
   : localHead && localHead === remoteHead
     ? "yes"
     : "no";
-
-// ── inventory (facts, not claims) ─────────────────────────────────────────────
-const pkg = JSON.parse(fs.readFileSync(path.join(repoRoot, "package.json"), "utf8"));
-const proofCount = Object.keys(pkg.scripts ?? {}).filter((k) => k.startsWith("proof:")).length;
-const e2eDir = path.join(repoRoot, "scripts/src/e2e");
-const e2eSpecs = fs.existsSync(e2eDir) ? fs.readdirSync(e2eDir).filter((f) => f.endsWith(".spec.ts")).length : 0;
-const workflows = fs.existsSync(path.join(repoRoot, ".github/workflows"))
-  ? fs.readdirSync(path.join(repoRoot, ".github/workflows")).filter((f) => f.endsWith(".yml")).length
-  : 0;
 
 // ── gates ─────────────────────────────────────────────────────────────────────
 const results = [
@@ -203,77 +361,8 @@ L.push(`## Live-sync loop (external builders: iOS EnterpriseShell + Mac MCP lane
 L.push(`- manifest: ${manifest ? `version **${manifest.manifestVersion}**, fingerprint \`${String(manifest.fingerprint ?? "").slice(0, 16)}…\`` : "**missing**"}`);
 L.push(`- real-hardware evidence: **${evidence}**${evidence === "none" ? " — no committed proof a real machine ran both halves against current contracts" : ""}`);
 L.push("");
+L.push(...laneLines({ hereNow: true }), ...truthLines(), ...inventoryLines());
 
-// ── Live-vendor lanes ────────────────────────────────────────────────────────
-// These proofs read REAL vendor software rather than fixtures, so they are opt-in
-// and skipped by name without their server. That made them invisible in this
-// report — a whole evidence category the reader could not see. Derived from
-// package.json rather than listed by hand, so a new lane appears here on its own;
-// a hand-maintained list is the drift this file exists to avoid.
-const LANE_ENV = {
-  "proof:live-edr": ["WAZUH_URL", "docs/ZERO_COST_LIVE_TEST_MATRIX.md §6"],
-  "proof:live-fleet": ["FLEET_URL", "docs/FLEET_LIVE_INTEGRATION.md"],
-  "proof:live-location": ["TRACCAR_URL", "docs/TRACCAR_LIVE_INTEGRATION.md"],
-  "proof:live-keycloak": ["KEYCLOAK_URL", "docs/KEYCLOAK_LIVE_INTEGRATION.md"],
-};
-// Only lanes that need an EXTERNAL server. `proof:live-idp` also begins "live-" but
-// runs an in-process oidc-provider and always executes in preflight — listing it as
-// "would SKIP" would be a false statement in the one file whose entire purpose is
-// not to overstate. So membership comes from LANE_ENV, intersected with the scripts
-// that actually exist, and a lane added to package.json without an entry here shows
-// up in the mismatch line below rather than being silently dropped.
-const declaredLanes = Object.keys(LANE_ENV);
-const liveLanes = declaredLanes.filter((s) => s in (pkg.scripts ?? {}));
-const undeclared = Object.keys(pkg.scripts ?? {}).filter(
-  (s) => s.startsWith("proof:live-") && s !== "proof:live-idp" && !declaredLanes.includes(s),
-);
-if (liveLanes.length) {
-  L.push(`## Live-vendor lanes (opt-in — read real vendor software, not fixtures)`);
-  L.push("");
-  L.push(`| Lane | Needs | Would run here now? |`);
-  L.push(`| --- | --- | --- |`);
-  for (const lane of liveLanes.sort()) {
-    const [envVar, doc] = LANE_ENV[lane] ?? ["(see docs)", ""];
-    const armed = envVar !== "(see docs)" && !!process.env[envVar];
-    L.push(`| \`${lane}\` | \`${envVar}\`${doc ? ` — ${doc}` : ""} | ${wouldRunHereNow(armed, envVar)} |`);
-  }
-  L.push("");
-  L.push(
-    `\`pnpm run verify:live\` stands up what Docker allows, runs those lanes and removes what it started. ` +
-      `A lane it cannot provision is reported SKIPPED with the reason — never counted as passed. ` +
-      `All four lanes self-provision (Wazuh since 2026-08-21, pinned 4.14.7; its first pull is ~2GB — omit it with --only fleet,location,keycloak).`,
-  );
-  if (undeclared.length) {
-    L.push("");
-    L.push(
-      `> ⚠️ \`${undeclared.join("`, `")}\` looks like an external lane but has no entry in this ` +
-        `report's LANE_ENV — add one, or it goes unlisted and this section quietly under-reports.`,
-    );
-  }
-  L.push("");
-}
-
-// Truth-state taxonomy (docs/PURPOSE.md, DR-019). The single most misleading
-// thing a repository of this size can do is let "it exists" read as "it works
-// with a customer." Four states, derived rather than typed, because a hand-typed
-// maturity claim is a fossil the day it is written.
-L.push(`## Truth state — what "done" means here`);
-L.push("");
-L.push(`| State | Meaning | Where SignalGrid is |`);
-L.push(`| --- | --- | --- |`);
-L.push(`| **Implemented** | Code exists and its proof gate passes | **${proofCount}** proof gates |`);
-L.push(`| **Fixture-backed** | Runs on public-safe fixtures; no live tenant, no customer data | **all connectors** |`);
-L.push(`| **Live-validated** | Read real vendor software in an opt-in lane | **${liveLanes.length}** lane(s) available; run \`pnpm run verify:live\` for actual results |`);
-L.push(`| **Customer-validated** | A named organisation ran it against their own estate | **none** |`);
-L.push("");
-L.push(`Implemented is not fixture-backed is not live-validated is not`);
-L.push(`customer-validated. Nothing here has reached the fourth state, and no`);
-L.push(`document, demo or gate can move it there — only a customer can.`);
-L.push("");
-
-L.push(`## Inventory`);
-L.push(`- proof gates: **${proofCount}** · live-vendor lanes: **${liveLanes.length}** · browser E2E specs: **${e2eSpecs}** · CI workflows: **${workflows}**`);
-L.push("");
 if (failed.length) {
   L.push(`## What is red`);
   for (const r of failed) L.push(`- **${r.name}** — ${r.detail || "see gate output"}`);
@@ -286,15 +375,13 @@ if (notRun.length) {
   L.push(`> Anything listed here was **not executed**, so this report makes no claim about it.`);
   L.push("");
 }
-L.push(`### Known hardware/licensing gates (cannot be closed in software)`);
-L.push(`- On-device MDM enforcement (kiosk / app-allowlist / non-removable) requires a **supervised** iOS device (Apple Business Manager + APNs).`);
-L.push(`- Fleet team-transfer enforcement requires **Fleet Premium**; posture read works on open-source Fleet.`);
+L.push(...hardwareLines());
 
 const report = L.join("\n");
 console.log(report);
 if (write) {
   const out = path.join(repoRoot, "docs/STATUS.md");
-  fs.writeFileSync(out, `${report}\n`);
-  console.log(`\n(wrote ${out})`);
+  fs.writeFileSync(out, `${publicPage()}\n`);
+  console.log(`\n(wrote the public page to ${out})`);
 }
 process.exitCode = failed.length ? 1 : 0;

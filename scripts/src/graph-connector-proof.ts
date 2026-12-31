@@ -752,6 +752,146 @@ if (typeof createRenewingGraphTransport === "function") {
   } finally { mock.timers.reset(); }
 }
 
+// Client credentials remain opt-in. Synthetic credentials and injected transports only.
+const createGraphClientCredentialTokenFetcher = graphExports.createGraphClientCredentialTokenFetcher;
+check("client credentials: fetcher is exported (DR-061 counterexample)", typeof createGraphClientCredentialTokenFetcher === "function");
+if (typeof createGraphClientCredentialTokenFetcher === "function") {
+  const config = { tenantId: "tenant.example.test", clientId: "fixture-client", clientSecret: "fixture-secret +&=/%" };
+  const good = { access_token: "fixture-issued-token", expires_in: 3600, token_type: "Bearer" };
+  const response = (body: unknown, status = 200): GraphHttpResponse => ({ status, ok: status === 200, json: async () => body });
+  const caught = async (run: () => Promise<unknown>): Promise<unknown> => {
+    try { await run(); return null; } catch (err) { return err; }
+  };
+  const sanitized = (err: unknown): boolean => err instanceof GraphConnectorError && err.code === "auth_failed" &&
+    err.message === "Graph token acquisition failed." && err.status === 0 && !("cause" in err) &&
+    ![config.clientSecret, config.tenantId, good.access_token, "provider-private-text"].some((s) => String(err).includes(s));
+  type TokenRequest = Parameters<Parameters<typeof createGraphClientCredentialTokenFetcher>[1]>[0];
+  const seen: TokenRequest[] = [];
+  const fetchToken = createGraphClientCredentialTokenFetcher(config, async (req) => { seen.push(req); return response(good); });
+  check("client credentials: construction performs no I/O", seen.length === 0);
+  const acquired = await fetchToken();
+  const req = seen[0]!;
+  const form = new URLSearchParams(req.body);
+  check("client credentials: exactly one POST to fixed tenant token endpoint", seen.length === 1 && req.method === "POST" &&
+    req.url === "https://login.microsoftonline.com/tenant.example.test/oauth2/v2.0/token");
+  check("client credentials: form encodes one secret, client id, grant and Graph default scope",
+    req.headers["content-type"] === "application/x-www-form-urlencoded" && [...form].length === 4 &&
+    form.get("client_id") === config.clientId && form.get("client_secret") === config.clientSecret &&
+    form.get("grant_type") === "client_credentials" && form.get("scope") === "https://graph.microsoft.com/.default" &&
+    !req.url.includes(config.clientSecret) && !("authorization" in req.headers));
+  check("client credentials: redirects forbidden; cancellation signal supplied", req.redirect === "error" && !req.signal.aborted);
+  check("client credentials: result has renewal wrapper token shape", acquired.accessToken === good.access_token && acquired.expiresInSeconds === 3600);
+  await fetchToken();
+  check("client credentials: one POST per invocation, no token retained", seen.length === 2);
+  for (const tenantId of ["00000000-0000-0000-0000-000000000001", "Fixture-Org.onmicrosoft.com"]) {
+    let address = "";
+    await createGraphClientCredentialTokenFetcher({ ...config, tenantId }, async (r) => { address = r.url; return response(good); })();
+    check("client credentials: GUID/domain keeps fixed host and path", address === `https://login.microsoftonline.com/${tenantId}/oauth2/v2.0/token`);
+  }
+  for (const tenantId of ["", " ", "common", "../other", "tenant/other", "tenant%2fother", "tenant\\other", "https://evil.test", "evil.test@evil.test",
+    "tenant.test?x=y", "tenant.test#fragment", "tenant.test:443", "tenant..test", "-tenant.test", "tenant-.test", ".tenant.test", "tenant.test.",
+    "tenant_test.test", "tenant.test\n", "a".repeat(64) + ".test", "a.".repeat(127) + "test", null, 7]) {
+    let calls = 0;
+    const err = await caught(() => createGraphClientCredentialTokenFetcher({ ...config, tenantId: tenantId as string },
+      async () => { calls += 1; return response(good); })());
+    check("client credentials: malformed tenant refused before POST", sanitized(err) && calls === 0);
+  }
+  for (const fields of [{ clientId: "" }, { clientId: null }, { clientSecret: " " }, { clientSecret: undefined }]) {
+    let calls = 0;
+    const err = await caught(() => createGraphClientCredentialTokenFetcher({ ...config, ...fields } as typeof config,
+      async () => { calls += 1; return response(good); })());
+    check("client credentials: incomplete credentials fail before POST", sanitized(err) && calls === 0);
+  }
+  {
+    let calls = 0, exact = false;
+    const fetch = createGraphClientCredentialTokenFetcher({ ...config, clientSecretNext: "fixture-staged-unused", tokenUrl: "https://evil.test/token" } as typeof config,
+      async (r) => { calls += 1; exact = r.url === req.url && new URLSearchParams(r.body).get("client_secret") === config.clientSecret;
+        return response({ error_description: "provider-private-text" }, 401); });
+    check("client credentials: fixed endpoint, one secret, no successor fallback", sanitized(await caught(fetch)) && calls === 1 && exact);
+  }
+  for (const status of [201, 204, 301, 302, 303, 307, 308, 400, 401, 403, 429, 500]) {
+    let calls = 0, parsed = 0;
+    const err = await caught(() => createGraphClientCredentialTokenFetcher(config, async () => {
+      calls += 1;
+      return { status, ok: status >= 200 && status < 300, json: async () => { parsed += 1; return { error: "provider-private-text" }; } };
+    })());
+    check(`client credentials: HTTP ${status} sanitized without parsing/retry`, sanitized(err) && calls === 1 && parsed === 0);
+  }
+  const invalidBodies: unknown[] = [null, undefined, [], "provider-private-text", {},
+    ...[undefined, null, 7, "", "  "].map((access_token) => ({ ...good, access_token })),
+    ...[undefined, null, "3600", 0, -1, NaN, Infinity].map((expires_in) => ({ ...good, expires_in })),
+    ...[undefined, null, 7, "", "Basic", " Bearer"].map((token_type) => ({ ...good, token_type }))];
+  for (const body of invalidBodies) {
+    const err = await caught(() => createGraphClientCredentialTokenFetcher(config, async () => response(body))());
+    check("client credentials: malformed response fails closed with fixed error", sanitized(err));
+  }
+  for (const token_type of ["bearer", "BEARER", "bEaReR"]) {
+    const got = await createGraphClientCredentialTokenFetcher(config, async () => response({ ...good, token_type }))();
+    check("client credentials: Bearer type is case insensitive", got.accessToken === good.access_token);
+  }
+  for (const mode of ["sync-throw", "reject", "bad-json"] as const) {
+    const err = await caught(() => createGraphClientCredentialTokenFetcher(config, () => {
+      const failure = new Error(`${config.clientSecret} ${config.tenantId} ${good.access_token} provider-private-text`);
+      if (mode === "sync-throw") throw failure;
+      if (mode === "reject") return Promise.reject(failure);
+      return Promise.resolve({ status: 200, ok: true, json: async () => { throw failure; } });
+    })());
+    check(`client credentials: ${mode} hides credentials and provider text`, sanitized(err));
+  }
+  for (const limit of [0, -1, NaN, Infinity, 2_147_483_648]) {
+    let calls = 0;
+    const err = await caught(() => createGraphClientCredentialTokenFetcher(config, async () => { calls += 1; return response(good); }, limit)());
+    check("client credentials: invalid time limit fails before POST", sanitized(err) && calls === 0);
+  }
+  // Deadline covers both a hung transport and a hung JSON body, even if abort is ignored.
+  mock.timers.enable({ apis: ["setTimeout"] });
+  try {
+    for (const phase of ["transport", "body"] as const) {
+      for (const limit of [25, undefined]) {
+        let calls = 0, lateResolve!: (value: never) => void;
+        const requests: TokenRequest[] = [];
+        const hung = new Promise<never>((resolve) => { lateResolve = resolve; });
+        const fetch = createGraphClientCredentialTokenFetcher(config, async (r) => {
+          calls += 1; requests.push(r);
+          if (calls > 1) return response(good);
+          return phase === "transport" ? hung : { status: 200, ok: true, json: () => hung };
+        }, limit);
+        let outcome: unknown = "pending";
+        void caught(fetch).then((e) => { outcome = e; });
+        for (let i = 0; i < 20; i += 1) await Promise.resolve();
+        mock.timers.tick((limit ?? 10_000) - 1);
+        for (let i = 0; i < 20; i += 1) await Promise.resolve();
+        check(`client credentials: ${phase} pending before deadline`, outcome === "pending" && calls === 1);
+        mock.timers.tick(1);
+        for (let i = 0; i < 20; i += 1) await Promise.resolve();
+        check(`client credentials: ${phase} deadline fails auth_failed and aborts (${limit ?? 10_000}ms)`, sanitized(outcome) && requests[0]?.signal.aborted === true);
+        if (outcome !== "pending") {
+          const got = await fetch();
+          check("client credentials: timeout forgotten; next invocation succeeds", calls === 2 && got.accessToken === good.access_token);
+        }
+        lateResolve((phase === "transport" ? response(good) : good) as never);
+        for (let i = 0; i < 20; i += 1) await Promise.resolve();
+        check("client credentials: late success cannot change timed-out result", sanitized(outcome));
+      }
+    }
+  } finally { mock.timers.reset(); }
+  {
+    let calls = 0, now = 0, crossed = false;
+    const fetch = createGraphClientCredentialTokenFetcher(config, async () => {
+      calls += 1;
+      return calls === 1 ? response({}, 401) : response({ ...good, access_token: fixture.accessToken });
+    });
+    check("client credentials: refused fetch fails closed", sanitized(await caught(fetch)));
+    const renewing = createRenewingGraphTransport(async (r) => {
+      const res = await transport(r);
+      return { ...res, json: async () => { const body = await res.json(); if (!crossed) { crossed = true; now = 3_600_000; } return body; } };
+    }, () => now, fetch);
+    const postures = await new GraphPostureConnector({ accessToken: "unused", baseUrl: BASE_URL }, renewing).fetchPosture(OBSERVED_AT);
+    check("client credentials: recovery and expiry return every device via renewal", calls === 3 && postures.length === fixture.devices.length &&
+      fixture.devices.every((d) => postures.some((p) => p.deviceId === d.id)));
+  }
+}
+
 const total = passed + failures.length;
 console.log(`summary=${failures.length === 0 ? "pass" : "fail"} (${passed}/${total})`);
 if (failures.length > 0) {

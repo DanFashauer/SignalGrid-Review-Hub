@@ -68,14 +68,12 @@ names the erased subject and the proof catches it).
   be gone without an audit record (ticket #1481). The lines, as
   `pnpm run proof:decision-store-pg` printed them on 2026-12-30:
 
-  ```text
-  KNOWN GAP (not a safe result): retention: the second DELETE fails, and the snapshot is gone while its decision is left, with no audit record
-  KNOWN GAP (not a safe result): retention: the audit append fails, and the rows are gone with no audit record
-  KNOWN GAP (not a safe result): retention: running it again records zero deletions, which hides the loss
-  KNOWN GAP (not a safe result): erasure: the second DELETE fails, and the snapshot is gone while its decision is left, with no audit record
-  KNOWN GAP (not a safe result): erasure: the audit append fails, and the rows are gone with no audit record
-  KNOWN GAP (not a safe result): erasure: running it again records zero deletions, which hides the loss
-  ```
+  - KNOWN GAP (not a safe result): retention: the second DELETE fails, and the snapshot is gone while its decision is left, with no audit record
+  - KNOWN GAP (not a safe result): retention: the audit append fails, and the rows are gone with no audit record
+  - KNOWN GAP (not a safe result): retention: running it again records zero deletions, which hides the loss
+  - KNOWN GAP (not a safe result): erasure: the second DELETE fails, and the snapshot is gone while its decision is left, with no audit record
+  - KNOWN GAP (not a safe result): erasure: the audit append fails, and the rows are gone with no audit record
+  - KNOWN GAP (not a safe result): erasure: running it again records zero deletions, which hides the loss
 - **Sessions, the audit ledger itself, and the in-memory core are untouched.** The
   per-store inventory below still describes them correctly.
 - **DR-003's intended default is unchanged** and the window constants in

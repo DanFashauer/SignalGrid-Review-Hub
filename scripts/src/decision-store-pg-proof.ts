@@ -37,6 +37,13 @@ import { requireDisposableCluster } from "./lib/db-guard";
 import { spawn, spawnSync } from "node:child_process";
 import { createServer } from "node:net";
 import { dirname, resolve } from "node:path";
+import { join } from "node:path";
+import { mkdtempSync, readFileSync, writeFileSync, rmSync, existsSync, statSync, mkdirSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { createHash } from "node:crypto";
+import { constants as bufferConstants } from "node:buffer";
+import { closeSync, openSync, writeSync } from "node:fs";
+import { exportDecisions, exportDecisionTransaction, verifyDecisionExport, type DecisionExportLine } from "./decision-export";
 import { fileURLToPath } from "node:url";
 
 const url = process.env.DATABASE_URL;
@@ -231,6 +238,8 @@ async function main() {
   await store.saveDecision({ ...preciseNext.decision, createdAt: "2026-09-18T12:00:00.000001Z" }, preciseNext.snapshot);
   check("paging: mixed timestamps keep PostgreSQL microsecond precision at the cursor",
     (await store.listDecisions(tenantId, 1, preciseCursor.decision.id))[0]?.id === preciseNext.decision.id);
+  await decisionExportOffline();
+  await decisionExportPg(admin, store, mint, tenantId);
 
   // ── 7. WRITE-ONCE: a re-mint under the same id rewrites NOTHING ────────────
   // BUILD_BACKLOG "Durable decision write is keyed on `id` alone": with
@@ -564,6 +573,285 @@ async function sessionStartGatingDecisionResolves(dbUrl: string) {
   } finally {
     server.kill("SIGTERM");
     await closed;
+  }
+}
+
+// These cases need no database themselves. They exercise the actual offline
+// verifier and CLI, never an in-memory substitute for the database export.
+async function decisionExportOffline() {
+  const dir = mkdtempSync(join(tmpdir(), "sg-decision-export-"));
+  const file = join(dir, "decisions.jsonl");
+  const core = SignalGridCore.demo();
+  const token = core.demoApiKeys().find(k => k.tenantId === "tenant_northwind" && k.role === "operator")!.token;
+  const result = core.evaluate(token, { identityRef: "nurse.compliant", deviceRef: "ipad-ward-01", workflowKey: "clinical-session" });
+  const decision = core.getDecision(token, result.decisionId);
+  const snapshot = core.getSnapshot(token, decision.evidenceSnapshotId);
+  const line: DecisionExportLine = {
+    stored: { id: decision.id, tenantId: decision.tenantId, createdAt: decision.createdAt,
+      outcome: decision.outcome, snapshotId: snapshot.id, snapshotTenantId: snapshot.tenantId, snapshotDecisionId: snapshot.decisionId },
+    decision, snapshot,
+  };
+  const content = JSON.stringify(line) + "\n";
+  const digest = (bytes: string) => createHash("sha256").update(bytes).digest("hex");
+  // A fixture manifest, independent of the export code, pins the public format.
+  const manifest = {
+    format: "signalgrid-decisions-ndjson", formatVersion: 1, tenantId: decision.tenantId,
+    recordCount: 1, firstTs: decision.createdAt, lastTs: decision.createdAt, fileSha256: digest(content),
+    omitted: ["audit ledger", "sessions", "decisions held only in memory"],
+    verification: "Checks file SHA-256, count, evidence digests, tenant, snapshot links and stored outcome consistency. " +
+      "Does not authenticate the database or re-evaluate decisions. Evidence digests do not cover outcomes; " +
+      "only the file SHA-256 protects outcomes after export. Record that SHA-256 separately outside this file and manifest.",
+  };
+  const restore = () => {
+    writeFileSync(file, content);
+    writeFileSync(file + ".manifest.json", JSON.stringify(manifest));
+  };
+  const refused = async (fn: () => unknown) => { try { await fn(); return false; } catch { return true; } };
+  const cli = (args: string[]) => {
+    const env = { ...process.env }; delete env.DATABASE_URL;
+    return spawnSync(process.execPath, ["--import", "tsx", fileURLToPath(new URL("./decision-export.ts", import.meta.url)), ...args], { env, encoding: "utf8" });
+  };
+  try {
+    restore();
+    check("offline: intact fixture verifies", (await verifyDecisionExport(file)).recordCount === 1);
+    const verified = cli(["verify", file]);
+    check("offline CLI: verify works with DATABASE_URL unset and prints no identities",
+      verified.status === 0 && verified.stdout.includes("records: 1") && !verified.stdout.includes(decision.identityId) && !verified.stdout.includes(decision.tenantId));
+    writeFileSync(file, content.replace(decision.identityId, "changed-reference"));
+    check("offline: changed byte is refused", await refused(() => verifyDecisionExport(file)));
+    restore(); writeFileSync(file, "");
+    check("offline: removed last line is refused", await refused(() => verifyDecisionExport(file)));
+    restore(); rmSync(file + ".manifest.json");
+    check("offline: missing manifest is refused", await refused(() => verifyDecisionExport(file)));
+    restore(); writeFileSync(file + ".manifest.json", JSON.stringify({ ...manifest, formatVersion: 999 }));
+    check("offline: unknown format is refused", await refused(() => verifyDecisionExport(file)));
+    restore(); writeFileSync(file, "");
+    writeFileSync(file + ".manifest.json", JSON.stringify({ ...manifest, recordCount: 0, fileSha256: digest("") }));
+    check("offline: empty file with matching digest is refused", await refused(() => verifyDecisionExport(file)));
+    const rewrite = (row: DecisionExportLine) => {
+      const bytes = JSON.stringify(row) + "\n";
+      writeFileSync(file, bytes);
+      writeFileSync(file + ".manifest.json", JSON.stringify({ ...manifest, fileSha256: digest(bytes) }));
+    };
+    const altered = structuredClone(line);
+    altered.decision.outcome = altered.decision.outcome === "deny" ? "allow" : "deny";
+    rewrite(altered);
+    check("offline: stored outcome mismatch is refused even with a matching file hash", await refused(() => verifyDecisionExport(file)));
+    altered.stored.outcome = altered.decision.outcome;
+    rewrite(altered);
+    check("offline LIMIT: changing BOTH outcomes and correcting the manifest hash passes (no authentication)", (await verifyDecisionExport(file)).recordCount === 1);
+    console.log("Offline verification limitation: changing both outcomes and the manifest SHA-256 passes; keep the original SHA-256 separately.");
+    for (const [name, mutate] of [
+      ["evidence digest", (r: DecisionExportLine) => { r.snapshot.capturedAt += "changed"; }],
+      ["snapshot id (outside its digest)", (r: DecisionExportLine) => { r.snapshot.id += "changed"; }],
+      ["snapshot decision link", (r: DecisionExportLine) => { r.stored.snapshotDecisionId += "changed"; }],
+      ["tenant", (r: DecisionExportLine) => { r.stored.tenantId = "tenant_atlas"; }],
+      ["unknown outcome", (r: DecisionExportLine) => { (r.decision as any).outcome = r.stored.outcome = "unknown"; }],
+    ] as const) {
+      const row = structuredClone(line); mutate(row); rewrite(row);
+      check(`offline: ${name} mismatch refused with corrected file hash`, await refused(() => verifyDecisionExport(file)));
+    }
+    restore();
+    writeFileSync(file + ".manifest.json", JSON.stringify({ ...manifest, recordCount: 2 }));
+    check("offline: line count mismatch is refused", await refused(() => verifyDecisionExport(file)));
+    await decisionExportLineByLine(file, manifest, () => {
+      const id = core.evaluate(token, { identityRef: "nurse.compliant", deviceRef: "ipad-ward-01", workflowKey: "clinical-session" }).decisionId;
+      const d = core.getDecision(token, id); const e = core.getSnapshot(token, d.evidenceSnapshotId);
+      return { stored: { id: d.id, tenantId: d.tenantId, createdAt: d.createdAt, outcome: d.outcome,
+        snapshotId: e.id, snapshotTenantId: e.tenantId, snapshotDecisionId: e.decisionId }, decision: d, snapshot: e };
+    });
+    restore();
+    const absent = join(dir, "absent.jsonl");
+    const missingDb = cli(["export", "--tenant", decision.tenantId, "--out", absent]);
+    check("export CLI: missing DATABASE_URL refuses and creates neither file", missingDb.status !== 0 && !existsSync(absent) && !existsSync(absent + ".manifest.json"));
+    check("export: blank tenant refused before connecting", await refused(() => exportDecisions(" ", absent, "unused")) && !existsSync(absent));
+    check("export CLI: unknown arguments refuse", cli(["export", "--tenant", decision.tenantId, "--out", absent, "--unknown", "yes"]).status !== 0);
+    let queries = 0;
+    const neverConnect = { query: async () => { queries++; throw new Error("must not query"); } };
+    check("export: existing data refused before DB access", await refused(() => exportDecisionTransaction(neverConnect, decision.tenantId, file)) && readFileSync(file, "utf8") === content);
+    writeFileSync(absent + ".manifest.json", "keep");
+    check("export: manifest collision removes new data and preserves old manifest", await refused(() => exportDecisionTransaction(neverConnect, decision.tenantId, absent)) && !existsSync(absent) && readFileSync(absent + ".manifest.json", "utf8") === "keep");
+    rmSync(absent + ".manifest.json"); mkdirSync(absent + ".manifest.json");
+    check("export: manifest creation error removes new data", await refused(() => exportDecisionTransaction(neverConnect, decision.tenantId, absent)) && !existsSync(absent));
+    check("export: file collisions issue no database query", queries === 0);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+}
+
+// The verifier reads line by line: where a read ends must not matter, and an
+// intact file longer than the longest possible string must still verify.
+async function decisionExportLineByLine(file: string, manifest: object, mintLine: () => DecisionExportLine) {
+  const reason = async (readBytes?: number) => {
+    try { await verifyDecisionExport(file, readBytes); return "verified"; } catch (err) { return (err as Error).message; }
+  };
+  const made: DecisionExportLine[] = [];
+  const row = (note: string) => { // the evidence digest does not cover requestContext
+    const r = structuredClone(mintLine());
+    (r.decision as any).requestContext = { note };
+    made.push(r);
+    return Buffer.from(JSON.stringify(r) + "\n", "utf8");
+  };
+  const write = (parts: Iterable<Buffer>) => {
+    const fd = openSync(file, "w");
+    const hash = createHash("sha256");
+    try {
+      for (const part of parts) { hash.update(part); for (let at = 0; at < part.length;) at += writeSync(fd, part, at); }
+    } finally { closeSync(fd); }
+    return hash.digest("hex");
+  };
+  // `parts` is written first, so a generator has filled `made` by then.
+  const save = (parts: Iterable<Buffer>, recordCount: number) => {
+    const fileSha256 = write(parts);
+    writeFileSync(file + ".manifest.json", JSON.stringify({ ...manifest, recordCount, fileSha256,
+      firstTs: made[0]!.stored.createdAt, lastTs: made[recordCount - 1]!.stored.createdAt }));
+  };
+  const small = [row("é€😀"), row("plain"), row("日本")];
+  save(small, 3);
+  const sizes = [1, 2, 3, 7, small[0]!.length - 1, small[0]!.length, small[0]!.length + 1];
+  const results: string[] = [];
+  for (const size of sizes) results.push(await reason(size));
+  check("offline: the same file verifies wherever a read ends", results.every(r => r === "verified"));
+  save([small[0]!, small[1]!.subarray(0, -1)], 2);
+  check("offline: a last line without its newline is refused", (await reason(7)) === "incomplete JSON line");
+  save([small[0]!, small[0]!], 2);
+  check("offline: a repeated decision is refused", (await reason(7)) === "duplicate decision");
+  save([...small, Buffer.from("\n")], 3);
+  check("offline: an extra empty line is refused", (await reason(7)) === "decision count mismatch");
+  save([small[0]!, Buffer.from("no record\n")], 2);
+  writeFileSync(file + ".manifest.json", JSON.stringify({ ...manifest, recordCount: 2, fileSha256: "0".repeat(64) }));
+  check("offline: a wrong file hash is the reason given, also when a line is bad", (await reason()) === "file SHA-256 mismatch");
+  // Few long lines instead of many short ones keep this case fast.
+  const note = "x".repeat(16 * 1024 * 1024);
+  const count = Math.floor(bufferConstants.MAX_STRING_LENGTH / note.length) + 1;
+  made.length = 0;
+  save((function* () { for (let n = 0; n < count; n++) { const bytes = row(note); made.at(-1)!.decision.requestContext = undefined as any; yield bytes; } })(), count);
+  const longer = statSync(file).size > bufferConstants.MAX_STRING_LENGTH;
+  check("offline: an intact file longer than the longest string verifies", longer && (await reason()) === "verified");
+}
+
+// Real Postgres only: an exported transaction is injectable solely to interleave
+// another REAL connection at a page boundary and plant a mismatching count.
+async function decisionExportPg(admin: Admin, store: PostgresDecisionStore, mint: () => { decision: any; snapshot: any }, tenantId: string) {
+  const { Client } = await import("pg");
+  const dir = mkdtempSync(join(tmpdir(), "sg-decision-export-pg-"));
+  const file = (name: string) => join(dir, name);
+  const client = new Client({ connectionString: url });
+  await client.connect();
+  const absent = (name: string) => !existsSync(file(name)) && !existsSync(file(name) + ".manifest.json");
+  const expectRefusal = async (name: string, run: () => Promise<unknown>, reason: string) => {
+    let message = "";
+    try { await run(); } catch (err) { message = (err as Error).message; }
+    check(`PG export refuses ${name}, leaves neither file`, message.includes(reason) && absent(name));
+  };
+  const tableCounts = async () => (await admin.query(`SELECT
+    (SELECT count(*) FROM ONLY public.decisions)::text AS decisions,
+    (SELECT count(*) FROM ONLY public.evidence_snapshots)::text AS snapshots`)).rows[0];
+  const exportTo = (name: string) => exportDecisions(tenantId, file(name), url);
+  let createdRole = false;
+  try {
+    await admin.query("TRUNCATE public.decisions, public.evidence_snapshots");
+    const rows = Array.from({ length: 250 }, () => mint());
+    const sameTime = "2026-12-01T12:00:00.000Z";
+    for (const row of rows) await store.saveDecision({ ...row.decision, createdAt: sameTime }, row.snapshot);
+    const foreign = mint();
+    const otherTenant = "tenant_atlas";
+    await store.saveDecision({ ...foreign.decision, tenantId: otherTenant }, { ...foreign.snapshot, tenantId: otherTenant });
+    // No valid snapshot for the planted child: including it must refuse, never
+    // silently export a subset that appears complete.
+    await admin.query("CREATE TABLE public.sg_export_child () INHERITS (public.decisions)");
+    await admin.query(`INSERT INTO public.sg_export_child (id, tenant_id, created_at, outcome, data)
+      VALUES ('planted-export-child', $1, now(), 'deny', '{}'::jsonb)`, [tenantId]);
+    const before = await tableCounts();
+    const exported = await exportTo("all");
+    const lines = readFileSync(file("all"), "utf8").trimEnd().split("\n").map(s => JSON.parse(s) as DecisionExportLine);
+    check("PG export: 250 same-time decisions yield 250 different lines in 3 pages", exported.recordCount === 250 && exported.pages === 3 && new Set(lines.map(r => r.decision.id)).size === 250);
+    check("PG export: another tenant and inherited child never appear", lines.length === 250 && lines.every(r => r.decision.tenantId === tenantId && r.decision.id !== "planted-export-child"));
+    check("PG export: full decision and snapshot survive", lines.every(r => verifySnapshot(r.snapshot) && r.decision.requestContext !== undefined));
+    check("PG export: writes nothing to either table", JSON.stringify(before) === JSON.stringify(await tableCounts()));
+    check("PG export: both files are operator-only", (statSync(file("all")).mode & 0o777) === 0o600 && (statSync(file("all") + ".manifest.json").mode & 0o777) === 0o600);
+    const env = { ...process.env }; delete env.DATABASE_URL;
+    const offline = spawnSync(process.execPath, ["--import", "tsx", fileURLToPath(new URL("./decision-export.ts", import.meta.url)), "verify", file("all")], { env, encoding: "utf8" });
+    check("PG export: all 250 verify offline without DATABASE_URL", offline.status === 0 && offline.stdout.includes("records: 250"));
+    const repeated = await exportTo("repeated");
+    check("PG export: unchanged database produces identical bytes", repeated.fileSha256 === exported.fileSha256);
+    await admin.query("DROP TABLE public.sg_export_child");
+    // Use sub-millisecond database times, never round the cursor through JS Date.
+    await admin.query("UPDATE ONLY public.decisions SET created_at = '2026-12-01 12:00:00.123456+00' WHERE tenant_id = $1", [tenantId]);
+    const micro = await exportTo("microseconds");
+    check("PG export: microsecond cursor terminates with each record once", micro.recordCount === 250 && micro.firstTs.includes(".123456"));
+    let pages = 0;
+    const concurrent = await exportDecisionTransaction({ query: async (sql, params) => {
+      const result = await client.query(sql, params);
+      if (sql.includes("ORDER BY") && ++pages === 1) { const added = mint(); await store.saveDecision({ ...added.decision, createdAt: "2026-12-02T12:00:00.000Z" }, added.snapshot); } // later than the cursor: only the fixed view hides it
+      return result;
+    } }, tenantId, file("concurrent"));
+    check("PG export: save between pages cannot change the transaction snapshot", concurrent.recordCount === 250 && concurrent.fileSha256 === micro.fileSha256 && (await store.countDecisions(tenantId)) === 251);
+    await expectRefusal("unknown-tenant", () => exportDecisions("no-such-tenant", file("unknown-tenant"), url), "no decisions");
+    await expectRefusal("count-mismatch", () => exportDecisionTransaction({ query: async (sql, params) => {
+      const result = await client.query(sql, params);
+      return sql.includes("count(*)") ? { rows: [{ n: "999" }] } : result;
+    } }, tenantId, file("count-mismatch")), "count mismatch");
+    const target = rows[0]!;
+    const snapData = JSON.stringify(target.snapshot);
+    await admin.query("UPDATE ONLY public.decisions SET outcome = $2 WHERE id = $1", [target.decision.id, target.decision.outcome === "allow" ? "deny" : "allow"]);
+    await expectRefusal("outcome", () => exportTo("outcome"), "outcome");
+    await admin.query("UPDATE ONLY public.decisions SET outcome = $2 WHERE id = $1", [target.decision.id, target.decision.outcome]);
+    for (const [name, sql, params] of [
+      ["bad-digest", "UPDATE ONLY public.evidence_snapshots SET data = jsonb_set(data, '{digest}', '\"bad\"') WHERE id = $1", [target.snapshot.id]],
+      ["wrong-decision", "UPDATE ONLY public.evidence_snapshots SET decision_id = 'another-decision' WHERE id = $1", [target.snapshot.id]],
+      ["wrong-snapshot-id", "UPDATE ONLY public.evidence_snapshots SET data = jsonb_set(data, '{id}', '\"another-snapshot\"') WHERE id = $1", [target.snapshot.id]],
+      ["wrong-snapshot-tenant", "UPDATE ONLY public.evidence_snapshots SET tenant_id = 'tenant_atlas' WHERE id = $1", [target.snapshot.id]],
+      ["missing-snapshot", "DELETE FROM ONLY public.evidence_snapshots WHERE id = $1", [target.snapshot.id]],
+    ] as const) {
+      await admin.query(sql, [...params]);
+      await expectRefusal(name, () => exportTo(name), "snapshot");
+      await admin.query(`INSERT INTO public.evidence_snapshots (id, tenant_id, decision_id, data) VALUES ($1,$2,$3,$4)
+        ON CONFLICT (id) DO UPDATE SET tenant_id = EXCLUDED.tenant_id, decision_id = EXCLUDED.decision_id, data = EXCLUDED.data`, [target.snapshot.id, tenantId, target.decision.id, snapData]);
+    }
+    // Existing paths survive a refusal, including a failure creating manifest.
+    writeFileSync(file("existing"), "keep");
+    let refusedExisting = false; try { await exportTo("existing"); } catch { refusedExisting = true; }
+    check("PG export: existing data never overwritten", refusedExisting && readFileSync(file("existing"), "utf8") === "keep");
+    writeFileSync(file("manifest-exists") + ".manifest.json", "keep");
+    try { await exportTo("manifest-exists"); } catch { /* asserted below */ }
+    check("PG export: existing manifest preserved and new data removed", !existsSync(file("manifest-exists")) && readFileSync(file("manifest-exists") + ".manifest.json", "utf8") === "keep");
+    mkdirSync(file("manifest-directory") + ".manifest.json");
+    try { await exportTo("manifest-directory"); } catch { /* asserted below */ }
+    check("PG export: manifest creation failure removes data", !existsSync(file("manifest-directory")));
+    // A restricted role sees a plausible subset unless row_security=off makes
+    // Postgres error. No password or second login is needed for SET LOCAL ROLE.
+    await admin.query("CREATE ROLE sg_export_restricted NOLOGIN NOSUPERUSER NOBYPASSRLS");
+    createdRole = true;
+    await admin.query("GRANT USAGE ON SCHEMA public TO sg_export_restricted");
+    await admin.query("GRANT SELECT ON public.decisions, public.evidence_snapshots TO sg_export_restricted");
+    await admin.query("ALTER TABLE public.decisions ENABLE ROW LEVEL SECURITY");
+    await admin.query(`CREATE POLICY sg_export_subset ON public.decisions FOR SELECT TO sg_export_restricted
+      USING (id IN (SELECT decision_id FROM ONLY public.evidence_snapshots ORDER BY id LIMIT 80))`);
+    await expectRefusal("rls", () => exportDecisionTransaction({ query: async (sql, params) => {
+      const result = await client.query(sql, params);
+      if (sql.startsWith("BEGIN")) await client.query("SET LOCAL ROLE sg_export_restricted");
+      return result;
+    } }, tenantId, file("rls")), "row-level security");
+    await admin.query("ALTER TABLE public.decisions DISABLE ROW LEVEL SECURITY");
+    const readOnly = await exportDecisionTransaction({ query: async (sql, params) => {
+      const result = await client.query(sql, params);
+      if (sql.startsWith("BEGIN")) await client.query("SET LOCAL ROLE sg_export_restricted");
+      return result;
+    } }, tenantId, file("select-only"));
+    check("PG export: a SELECT-only role succeeds without DDL or write privileges", readOnly.recordCount === 251);
+    await expectRefusal("read-only", () => exportDecisionTransaction({ query: async (sql, params) => {
+      if (sql.includes("count(*)")) await client.query("DELETE FROM ONLY public.decisions WHERE false");
+      return client.query(sql, params);
+    } }, tenantId, file("read-only")), "read-only transaction");
+  } finally {
+    await client.end();
+    await admin.query("DROP POLICY IF EXISTS sg_export_subset ON public.decisions");
+    await admin.query("ALTER TABLE public.decisions DISABLE ROW LEVEL SECURITY");
+    await admin.query("DROP TABLE IF EXISTS public.sg_export_child");
+    if (createdRole) {
+      await admin.query("DROP OWNED BY sg_export_restricted");
+      await admin.query("DROP ROLE sg_export_restricted");
+    }
+    rmSync(dir, { recursive: true, force: true });
   }
 }
 

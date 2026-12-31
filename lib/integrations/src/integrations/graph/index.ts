@@ -11,6 +11,7 @@ import { GraphConnectorError } from "./types";
 export * from "./types";
 export * from "./posture-connector";
 export * from "./conditional-access";
+export * from "./client-credential";
 export { parseMinimumOsVersions, toEstateSubjects, type GraphEstateMapping, type MinimumOsVersions } from "./estate";
 export { createMockGraphTransport, type MockGraphOptions } from "./mock-transport";
 export {

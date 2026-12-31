@@ -5,6 +5,7 @@ import { Card } from "@/components/ui/card";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { OutcomeBadge } from "@/components/StatusBadge";
 import { AssuranceBadge } from "@/components/AssuranceBadge";
+import { CopyDecisionNumber } from "@/components/CopyDecisionNumber";
 import { formatDate, formatLatency } from "@/lib/format";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Input } from "@/components/ui/input";
@@ -87,6 +88,7 @@ export function DecisionList() {
           <TableHeader className="bg-card">
             <TableRow className="border-border hover:bg-transparent">
               <TableHead className="w-[120px] font-mono text-xs">Outcome</TableHead>
+              <TableHead className="font-mono text-xs">Decision number</TableHead>
               <TableHead className="font-mono text-xs">Identity</TableHead>
               <TableHead className="font-mono text-xs">Device ID</TableHead>
               <TableHead className="font-mono text-xs">Workflow</TableHead>
@@ -98,23 +100,23 @@ export function DecisionList() {
           <TableBody>
             {isLoading ? (
               <TableRow>
-                <TableCell colSpan={7} className="h-32 text-center text-muted-foreground">Loading...</TableCell>
+                <TableCell colSpan={8} className="h-32 text-center text-muted-foreground">Loading...</TableCell>
               </TableRow>
             ) : error ? (
               <TableRow>
-                <TableCell colSpan={7} className="h-32 text-center text-muted-foreground font-mono text-sm">
+                <TableCell colSpan={8} className="h-32 text-center text-muted-foreground font-mono text-sm">
                   {String(error instanceof Error ? error.message : error)}
                 </TableCell>
               </TableRow>
             ) : !decisions ? (
               <TableRow>
-                <TableCell colSpan={7} className="h-32 text-center text-muted-foreground font-mono text-sm">
+                <TableCell colSpan={8} className="h-32 text-center text-muted-foreground font-mono text-sm">
                   Decision log not read. This browser may be offline.
                 </TableCell>
               </TableRow>
             ) : filtered.length === 0 ? (
               <TableRow>
-                <TableCell colSpan={7} className="h-32 text-center text-muted-foreground">
+                <TableCell colSpan={8} className="h-32 text-center text-muted-foreground">
                   {decisions?.length ? search.trim() ? "No decisions in this list match this search." : "No decisions match this outcome filter." : "No decisions yet — evaluate one from the dashboard's live panel."}
                 </TableCell>
               </TableRow>
@@ -127,6 +129,9 @@ export function DecisionList() {
                 >
                   <TableCell>
                     <OutcomeBadge outcome={d.outcome} />
+                  </TableCell>
+                  <TableCell className="font-mono text-xs whitespace-nowrap">
+                    <span className="flex items-center gap-1">{d.id}<CopyDecisionNumber id={d.id} /></span>
                   </TableCell>
                   <TableCell className="font-mono text-sm truncate max-w-[180px]" title={d.identityId}>{d.identityId}</TableCell>
                   <TableCell className="font-mono text-sm truncate max-w-[180px]" title={d.deviceId}>{d.deviceId}</TableCell>

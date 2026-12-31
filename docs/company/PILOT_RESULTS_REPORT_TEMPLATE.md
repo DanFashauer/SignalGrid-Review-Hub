@@ -78,7 +78,7 @@ when at least one of the fields it reads has the value shown:
 | --- | --- | --- | --- |
 | `deviceCompliance` | `unknown` | Yes | `____` |
 | `postureFreshness` | `missing` or `unknown` | Yes | `____` |
-| `identityEnabled` | `unknown` | Yes, but an unknown account state is recorded as `false` | `____` |
+| `identityEnabled` | `unknown` | Yes, but an unknown account state is recorded as `false`, and `unknown` also means that the user's risk is not none or low | `____` |
 | `deviceManaged` | `unknown` | Yes, but an unknown management state is recorded as `false` | `____` |
 | `deviceEncrypted` | `unknown` | Yes, but recorded as `unknown` when the device is unencrypted, its owner is unknown, or its user's risk is not none or low | `____` |
 | `osSupported` | `unknown` | Only for systems with a version in `SIGNALGRID_ESTATE_MIN_OS`, and only when Intune reports the device as not jailbroken | `____` |

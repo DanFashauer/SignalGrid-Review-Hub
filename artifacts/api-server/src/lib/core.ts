@@ -336,6 +336,7 @@ if (estateRefreshSeconds !== undefined && built.estate !== null) {
           mapped.subjects.map((subject) => ({
             deviceRef: subject.device.externalRef,
             identityRef: subject.identity.externalRef,
+            identityState: subject.identity.state,
             ownerType: subject.device.ownerType,
             ...subject.posture,
           })),

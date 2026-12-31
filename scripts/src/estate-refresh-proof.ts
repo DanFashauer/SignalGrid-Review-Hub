@@ -32,6 +32,7 @@
 // unknown compliance state as compliant.
 import {
   CoreError,
+  SHARED_DEVICE_RULES_V1,
   SHARED_DEVICE_RULES_V5,
   SignalGridCore,
   type Clock,
@@ -270,7 +271,8 @@ function main(): void {
   ok("…and the same verdicts", first.verdicts.every((v, i) => v === second.verdicts[i]), first.verdicts.join(","));
 
   // 6. custody events after boot (#248). Reason codes are READ from the policy, never re-encoded.
-  const codeOf = (ruleId: string): string => SHARED_DEVICE_RULES_V5.find((r) => r.id === ruleId)!.reasonCode;
+  const codeOf = (ruleId: string): string => SHARED_DEVICE_RULES_V1.find((r) => r.id === ruleId)!.reasonCode;
+  const codeOfV5 = (ruleId: string): string => SHARED_DEVICE_RULES_V5.find((r) => r.id === ruleId)!.reasonCode;
   const activeVersionOf = (k: SignalGridCore) => {
     const policy = k.listPolicies(OWNER).find((p) => p.key === "shared-device-baseline")!;
     return k.listPolicyVersions(OWNER, policy.id).find((v) => v.id === policy.activeVersionId)!;
@@ -295,7 +297,7 @@ function main(): void {
     workflowKey: "clinical-session",
   });
   ok("a configured custody feed without a badge read requires step_up with the policy's badge-unestablished code",
-    missingBadge.outcome === "step_up" && missingBadge.reasonCodes.includes(codeOf("badge-unestablished")),
+    missingBadge.outcome === "step_up" && missingBadge.reasonCodes.includes(codeOfV5("badge-unestablished")),
     `${missingBadge.outcome} ${missingBadge.reasonCodes}`);
   const dockRecord = (badge: DockCustodyRecord["badgeBinding"], observedAt: string): DockCustodyRecord => ({
     deviceRef: healthy.device.externalRef,

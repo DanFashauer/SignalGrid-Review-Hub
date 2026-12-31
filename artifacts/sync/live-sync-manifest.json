@@ -1,6 +1,6 @@
 {
-  "manifestVersion": 111,
-  "fingerprint": "c6e35aca7fdef7463cf82decc04889b5afa4d5656c2c33c9441ae1f64dfa0d95",
+  "manifestVersion": 112,
+  "fingerprint": "eba00adee464094cac3f50ffb33ba309b81fdc47dd954629353f8d14ee520787",
   "body": {
     "schema": "signalgrid-live-sync-manifest/v1",
     "contract": {
@@ -128,7 +128,7 @@
       "dual-control": 78,
       "emitter-discipline": 206,
       "entitlement-binding": 63,
-      "estate-core": 130,
+      "estate-core": 144,
       "evidence-coverage": 30,
       "factory-flows": 16,
       "handoff-sim": 68,

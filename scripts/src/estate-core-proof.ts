@@ -375,6 +375,40 @@ async function main(): Promise<void> {
     ok(`a device listed twice, once ${name}, gets the same answer in either order and no allow`,
       first === last && !first.startsWith("allow") && (want === null || first === want), `${first} | ${last}`);
   }
+  // The same for what only one row says: its owner and its OS version. Every order of two and three rows, on every
+  // workflow, at the start and after a refresh, gives one answer, and that answer is never softer than the worse row alone.
+  const RANK = ["allow", "step_up", "restrict", "deny"];
+  const plain = { id: "d1", userId: "u1", complianceState: "compliant", managementState: "managed", lastSyncDateTime: CLOCK_ISO,
+    managedDeviceOwnerType: "company", isEncrypted: true, operatingSystem: "iOS", osVersion: "18.0", jailBroken: "False" };
+  const answers = async (devices: Record<string, unknown>[], refresh: boolean) => {
+    const graph = new GraphPostureConnector({ accessToken: "t" }, createMockGraphTransport({ users: [{ id: "u1", accountEnabled: true }], devices: devices as unknown as GraphManagedDeviceRaw[], riskyUsers: [], expectedToken: "t" }));
+    const map = async (g: GraphPostureConnector) => toEstateSubjects(await g.fetchPosture(CLOCK_ISO), { minimumOsVersions: parseMinimumOsVersions("ios=18.0") ?? undefined, sharedEnrollmentProfiles: ["ward"] }).subjects;
+    const subjects = await map(graph);
+    const start = refresh ? await map(new GraphPostureConnector({ accessToken: "t" }, createMockGraphTransport({ users: [{ id: "u1", accountEnabled: true }],
+      devices: [{ ...plain, enrollmentProfileName: "" }] as unknown as GraphManagedDeviceRaw[], riskyUsers: [], expectedToken: "t" }))) : subjects;
+    const estate = SignalGridCore.fromEstate(fixedClock(CLOCK_ISO), { ...spec(start, "fixture"), shiftContextSource: "none" });
+    if (refresh) estate.refreshEstatePosture(subjects.map((s) => ({ ...s.posture, identityRef: s.identity.externalRef, deviceRef: s.device.externalRef, ownerType: s.device.ownerType, identityState: s.identity.state })));
+    return ["shared-device-session", "med-admin"].map((workflowKey) => estate.evaluate(OPERATOR, { identityRef: "u1", deviceRef: "d1", workflowKey }).outcome);
+  };
+  const good = { ...plain, enrollmentProfileName: "" };
+  for (const [name, change] of [
+    ["as a personal device", { managedDeviceOwnerType: "personal" }],
+    ["with an unreadable owner", { managedDeviceOwnerType: "" }],
+    ["as a shared device", { enrollmentProfileName: "ward" }],
+    ["with a profile name not reported", { enrollmentProfileName: undefined }],
+    ["with an old version", { osVersion: "17.0" }],
+    ["with an unreadable version", { osVersion: "x" }],
+    ["as jailbroken", { jailBroken: "True" }],
+  ] as const) {
+    const worse = { ...good, ...change };
+    for (const refresh of [false, true]) {
+      const alone = await answers([worse], refresh);
+      const orders = [[worse, good], [good, worse], [worse, good, good], [good, worse, good], [good, good, worse]];
+      const got = await Promise.all(orders.map((rows) => answers(rows, refresh)));
+      ok(`a device listed again ${name} gets one answer in every order${refresh ? " after a refresh" : ""}, never softer than that row alone and never allow`,
+        got.every((g) => g.join() === got[0]!.join() && g.every((o, i) => o !== "allow" && RANK.indexOf(o) >= RANK.indexOf(alone[i]!))), `alone ${alone.join()} | ${got.map((g) => g.join()).join(" | ")}`);
+    }
+  }
   const enabledRow = { id: "u1", accountEnabled: true };
   const disabledRow = { id: "u1", accountEnabled: false };
   for (const [name, answer, want] of [

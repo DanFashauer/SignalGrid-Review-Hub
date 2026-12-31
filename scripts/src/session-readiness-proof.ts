@@ -176,15 +176,15 @@ check(
   `the clean set is pinned to EXACT shapes (${cleanShapes.size} distinct), not a count`,
   [...cleanShapes].every((shape) => {
     const [origin, risk, elapsed, budget] = shape.split("|");
-    // A critical workflow may grant ONLY with a fresh session — neither a reconnect
-    // nor an unknown origin confirms whose context it carries.
+    // A reconnected session may grant ONLY when the workflow is not critical — speed
+    // is not reassurance when nothing was torn down.
     //
     // The first draft of this conjunct read `origin === "fresh" || origin === "unknown"
     // || origin === "reconnected"`, which accepts every possible value and therefore
     // constrains nothing. It looked like a check and was not one. That is the exact
     // shape of defect the mutation guard exists to find, sitting inside an assertion
     // written to prevent defects.
-    const originOk = risk !== "critical" || origin === "fresh";
+    const originOk = origin !== "reconnected" || risk !== "critical";
     // An elapsed time may grant only inside a posed budget, or with no elapsed time
     // at all. A measured time with NO posed budget is a `monitor`, never a grant.
     const budgetOk =
@@ -195,6 +195,11 @@ check(
 check(
   "a reconnected session never grants under a CRITICAL workflow — speed is not reassurance when nothing was torn down",
   !clean.some(({ state }) => state.sessionOrigin === "reconnected" && state.workflowRisk === "critical"),
+);
+
+check(
+  "no critical workflow is clean unless its session is fresh — an unknown origin counts no more than a reconnect",
+  !clean.some(({ state }) => state.sessionOrigin !== "fresh" && state.workflowRisk === "critical"),
 );
 
 // Isolate origin: every other input corroborates readiness. Print the actual

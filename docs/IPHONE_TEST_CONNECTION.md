@@ -6,7 +6,7 @@ tunnel service, and no exception for insecure connections in the app.
 
 ## What is proven, and what is not
 
-Proven on Linux with real sockets (`scripts/mac/iphone-way.test.mjs`), also with
+Proven on Linux with real sockets (`scripts/mac/iphone-way-proof.mjs`), also with
 bash 3.2.57 and LibreSSL 3.3.6 on Linux: https with the test authority works;
 without it, over plain http or under a wrong name it is refused; nothing listens
 on all addresses; after the script ends nothing listens and the folder is gone.

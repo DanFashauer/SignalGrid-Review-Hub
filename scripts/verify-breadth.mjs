@@ -120,6 +120,7 @@ const STEPS = [
   { name: "Proof: link-usability (associated vs usable — the network link's expiry, gated)", cmd: ["pnpm", "run", "proof:link-usability"] },
   { name: "Proof: task-exception (WMS/task-plane exceptions, gated)", cmd: ["pnpm", "run", "proof:task-exception"] },
   { name: "Proof: telemetry-up", cmd: ["pnpm", "run", "proof:telemetry-up"] },
+  { name: "Proof: iphone-way (https with the test authority works; no trust, plain http and a wrong name are refused; nothing is left listening)", cmd: ["pnpm", "run", "proof:iphone-way"] },
 ];
 
 // ── Membership enforcement, before anything runs ────────────────────────────

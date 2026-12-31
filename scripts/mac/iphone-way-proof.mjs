@@ -3,7 +3,7 @@
  * plain http and a wrong name are refused; nothing listens on all addresses; and
  * after Ctrl-C, TERM or the time limit nothing listens and the folder is gone.
  *
- *   node scripts/mac/iphone-way.test.mjs      (builds the api-server first)
+ *   node scripts/mac/iphone-way-proof.mjs      (builds the api-server first)
  *
  * Needs a local network (non-loopback) IPv4 address. No iPhone and no iOS here.
  */

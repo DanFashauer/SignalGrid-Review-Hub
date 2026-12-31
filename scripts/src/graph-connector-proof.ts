@@ -557,8 +557,8 @@ checkLiveGateIsolated({
   ] as const) {
     const s = await read({ isEncrypted: true, managedDeviceOwnerType: "company" }, [...riskyUsers]);
     const passes = risk === "none" || risk === "low";
-    check(`user risk: ${JSON.stringify(riskyUsers)} reads ${risk} and ${passes ? "keeps" : "withholds"} encryption`,
-      s.userRisk === risk && posture(s).encrypted === (passes ? true : undefined));
+    check(`user risk: ${JSON.stringify(riskyUsers)} reads ${risk}, leaves the person ${passes ? "enabled" : "unknown"} and the device's encryption alone`,
+      s.userRisk === risk && toEstateSubjects([s]).subjects[0]!.identity.state === (passes ? "enabled" : "unknown") && posture(s).encrypted === true);
   }
   const compliant = await read({ operatingSystem: "iOS", osVersion: "26.0", complianceState: "compliant", isEncrypted: true, managedDeviceOwnerType: "personal" });
   check("encryption: a device with a known owner, listed once, carries it", posture(compliant).encrypted === true);

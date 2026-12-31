@@ -126,6 +126,7 @@ export default function Integrations() {
         ) : detailData ? (
           <div className="space-y-6 pb-safe">
             <FixtureLabel />
+            {detailError && <div className="text-sm text-status-restrict">Refresh failed: these details may be out of date.</div>}
             <div className="flex items-start justify-between">
               <div>
                 <h2 className="text-xl font-bold">{detailData.vendor}</h2>

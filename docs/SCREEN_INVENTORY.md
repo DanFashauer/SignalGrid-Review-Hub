@@ -212,15 +212,15 @@ workflow; step 5 proves that second one reached the ledger.
    The last four decide where the verdict comes from. The identity and device are the
    refs the console preset used. The URL is the local api-server's origin, on
    whatever port it was started with, and nothing after it, because the shell appends
-   `api/v1/app-workflows/evaluate` itself; the shell compares the host as written and accepts only
+   `api/v1/authorize` itself; the shell compares the host as written and accepts only
    `localhost`, `127.0.0.1` or `::1`, ignoring any other. The token is the same
    public fixture key the console uses (`artifacts/signalgrid-app/src/lib/v1.ts`), so
    both sides act in the northwind tenant that owns these refs; another tenant's
    `sgk_demo_*` key would put the decision in a different tenant's ledger. All four
-   are needed: without a loopback URL and a non-empty token
-   `DecisionServiceProvider.resolve`
+   are needed: without the URL `DecisionServiceProvider.resolve`
    (`native/ios/EnterpriseShell/Services/DecisionService.swift`) picks the on-device
-   engine and the shell never calls the api-server.
+   engine and the shell never calls the api-server; with the URL and no token it
+   refuses every action.
 
    With these refs the core answers allow (reason `TRUST_ESTABLISHED`), and that
    decides what the investor sees in the host app's own screens. Open chart and View
@@ -255,10 +255,11 @@ workflow; step 5 proves that second one reached the ledger.
    step 4 reached the api-server the count rises by two: the top row is a
    `decision.evaluated` event for `nurse.compliant` on `ipad-ward-01` (hover the
    Summary for the workflow), the row under it is its `evidence.captured`, and every
-   digest is recomputed. If the count did not move, the shell decided on-device (no
-   token, or the server did not answer; with clean local signals an unanswered call
-   reads as step_up with `REMOTE_UNAVAILABLE_STEP_UP`) — say so rather than skip the
-   step.
+   digest is recomputed. The app asks again when its
+   answer is older than 60 seconds, so a slow walk adds two more for each time. If the
+   count did not move, the server did not answer: the host app then says "No connection
+   to check this device" and does nothing (`REMOTE_UNAVAILABLE_DENY`, behind the
+   glass) — say so rather than skip the step.
 
 **Where the supervised iPhone fits, honestly.** The investor story is a host app on a
 supervised iPhone, and that step is the one this repository cannot yet show. The

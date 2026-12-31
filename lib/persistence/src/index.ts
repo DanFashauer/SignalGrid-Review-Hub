@@ -1,5 +1,6 @@
 export {
   type DecisionStore,
+  DecisionCursorNotFoundError,
   PostgresDecisionStore,
   getDecisionStore,
   setDecisionStore,

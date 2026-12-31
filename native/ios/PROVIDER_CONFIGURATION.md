@@ -32,7 +32,7 @@ badge reader.
 |------|-------------|---------------|--------|
 | `usb_accessory` | Legacy shim (`ExternalAccessoryBadgeReaderProvider`) delegating to the `BadgeReaderManager` singleton | - | Implemented |
 | `usbc` | USB-C/Lightning badge readers via ExternalAccessory (`USBCBadgeReaderProvider`, the BLE-parity provider). Was registered under a bare string no enum case matched, so nothing could select it until 2026-09-02. | Protocol string | Implemented |
-| `bluetooth_le` | Bluetooth Low Energy badge readers | Service UUID, Characteristic UUID | Implemented |
+| `bluetooth_le` | Bluetooth Low Energy badge readers | Service UUID and characteristic UUID, **both required** (see below) | Implemented; without both IDs `createProvider` returns `nil`, audited, shown on the lock screen |
 | `nfc` | NFC tag reading | - | **Declared, not implemented — `createProvider` returns `nil`, audited, shown on the lock screen** |
 | `serial` | Serial/RS-232 badge readers | Port, Baud rate | **Declared, not implemented — `createProvider` returns `nil`, audited, shown on the lock screen** |
 | `keyboard_wedge` | Keyboard emulation mode (most common) | - | Implemented |
@@ -62,10 +62,26 @@ BADGE_BAUD_RATE=9600
 ```
 
 > **`BADGE_SERIAL_PORT` and `BADGE_BAUD_RATE` do nothing today.**
-> `ProviderConfigurationService.swift:108-109` reads both from the environment into
+> `ProviderConfigurationService.swift:120-121` reads both from the environment into
 > `BadgeReaderConfig.serialPort` / `.baudRate`, and no code anywhere reads those
 > fields back — there is no serial provider to consume them. Setting them is
 > silently inert, not a configuration.
+
+### Bluetooth LE reader IDs
+
+The Bluetooth reader needs two IDs and has no default for either. On a managed device
+they come from Managed App Configuration; the environment variables above apply on the
+simulator and on a device with no managed dictionary, the same precedence as
+`badge_reader_type`.
+
+| Managed key | Environment variable | Meaning |
+|-------------|----------------------|---------|
+| `badge_reader_service_uuid` | `BADGE_READER_SERVICE_UUID` | The one Bluetooth service the app searches for |
+| `badge_reader_characteristic_uuid` | `BADGE_READER_CHAR_UUID` | The one characteristic in that service that carries the badge number, as UTF-8 text |
+
+Each is a full UUID, or the 4- or 8-digit hexadecimal short form. The app subscribes to
+and reads that one characteristic only. When an ID is missing or malformed, no Bluetooth
+reader is built, and the lock screen names the setting to correct.
 
 ## Identity Provider Types
 

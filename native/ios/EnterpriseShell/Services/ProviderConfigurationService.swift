@@ -42,8 +42,8 @@ final class ProviderConfigurationService {
     private let identitySelection: IdentitySelection
     private var badgeReaderProvider: BadgeReaderProvider?
     private var identityProvider: IdentityProvider?
-    /// Set when the configured reader type has no provider in this build; the lock
-    /// screen shows it in its footer.
+    /// Set when the configured reader type has no provider in this build, or when the
+    /// Bluetooth reader lacks its IDs; the lock screen shows it in its footer.
     private(set) var badgeReaderUnavailableReason: String?
     /// Set when `IDENTITY_PROVIDER_TYPE` / the managed key named a provider this
     /// build cannot construct (the retired `mdm`, `mfa`, `hybrid`, `saml`, `custom`
@@ -53,6 +53,8 @@ final class ProviderConfigurationService {
     // Managed App Configuration keys
     private enum ConfigKeys {
         static let badgeReaderType = "badge_reader_type"
+        static let badgeReaderServiceUUID = "badge_reader_service_uuid"
+        static let badgeReaderCharacteristicUUID = "badge_reader_characteristic_uuid"
         static let identityProviderType = "identity_provider_type"
     }
 
@@ -109,8 +111,10 @@ final class ProviderConfigurationService {
             badgeReaderConfig = BadgeReaderConfig(
                 readerType: readerTypeEnum,
                 protocolString: ProcessInfo.processInfo.environment["BADGE_READER_PROTOCOL"],
-                serviceUUID: ProcessInfo.processInfo.environment["BADGE_READER_SERVICE_UUID"],
-                characteristicUUID: ProcessInfo.processInfo.environment["BADGE_READER_CHAR_UUID"],
+                serviceUUID: configured(
+                    env: "BADGE_READER_SERVICE_UUID", managed: ConfigKeys.badgeReaderServiceUUID),
+                characteristicUUID: configured(
+                    env: "BADGE_READER_CHAR_UUID", managed: ConfigKeys.badgeReaderCharacteristicUUID),
                 webhookURL: ProcessInfo.processInfo.environment["BADGE_WEBHOOK_URL"],
                 webhookSecret: ProcessInfo.processInfo.environment["BADGE_WEBHOOK_SECRET"],
                 serialPort: ProcessInfo.processInfo.environment["BADGE_SERIAL_PORT"],
@@ -165,10 +169,11 @@ final class ProviderConfigurationService {
     // MARK: - Provider Initialization
 
     private func initializeProviders() {
-        // Initialize badge reader provider. A declared-but-unimplemented type is
-        // recorded here so the lock screen can say so instead of waiting forever.
+        // Initialize badge reader provider. A declared-but-unimplemented type, or a
+        // Bluetooth reader without its IDs, is recorded here so the lock screen can say
+        // so instead of waiting forever.
         badgeReaderUnavailableReason = BadgeReaderProviderFactory.shared.unavailableReason(
-            for: configuration.badgeReader.readerType
+            for: configuration.badgeReader
         )
         badgeReaderProvider = BadgeReaderProviderFactory.shared.createProvider(
             config: configuration.badgeReader

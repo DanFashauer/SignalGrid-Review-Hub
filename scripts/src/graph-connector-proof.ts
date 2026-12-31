@@ -572,13 +572,13 @@ checkLiveGateIsolated({
     const p = posture(await read({ operatingSystem, osVersion }));
     check(`OS support: the suffix in ${operatingSystem} ${osVersion} maps to ${want ?? "absent"}`, p.osSupported === want && "osSupported" in p === (want !== undefined));
   }
-  // A risk row that names nobody may be anybody's: whoever has no row of their own reads unknown.
+  // A risk row that names nobody may be about anybody: everybody's risk reads unknown, a row of their own or not.
   const highRow = { riskLevel: "high", riskState: "atRisk" };
   for (const id of [undefined, null, 7, "", " ", " u1", {}]) {
     const own = { id: "u1", riskLevel: "low", riskState: "atRisk" };
     const [alone, first, last] = [await read({}, [{ ...highRow, id }]), await read({}, [{ ...highRow, id }, own]), await read({}, [own, { ...highRow, id }])];
-    check(`user risk: a high-risk row with id ${JSON.stringify(id) ?? "missing"} makes a person without a row unknown, never none`,
-      alone.userRisk === "unknown" && first.userRisk === "low" && last.userRisk === "low");
+    check(`user risk: a high-risk row with id ${JSON.stringify(id) ?? "missing"} makes everybody's risk unknown, never none or low`,
+      [alone, first, last].every((s) => s.userRisk === "unknown"));
   }
   check("user risk: an id in other letter case is the same person", (await read({}, [{ ...highRow, id: "U1" }])).userRisk === "high");
   // The directory: whichever order its rows come in, a conflict keeps the strictest reading.

@@ -128,10 +128,9 @@ export class GraphPostureConnector {
       // Risk: one resolved person + a successful risk read → the flagged level, or "none"
       // when Identity Protection lists nobody by that id (its contract: absent means
       // not flagged). No resolved person, a failed risk read, or a list with a row that
-      // names nobody (it may be this person's) → "unknown".
-      const flagged = riskRead.ok && person.resolvedId !== null ? riskRead.byId.get(person.resolvedId) : undefined;
+      // names nobody (it may be about anybody) → "unknown".
       const userRisk: UserRisk =
-        !riskRead.ok || person.resolvedId === null || (flagged === undefined && riskRead.nameless) ? "unknown" : readUserRisk(flagged);
+        !riskRead.ok || riskRead.nameless || person.resolvedId === null ? "unknown" : readUserRisk(riskRead.byId.get(person.resolvedId));
       return {
         sourceSystem: "microsoft-graph",
         correlationId: `${subjectId ?? "unresolved"}:${device.id}`,

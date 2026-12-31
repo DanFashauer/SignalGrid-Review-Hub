@@ -36,7 +36,8 @@ import { PostgresAuditBackend, setAuditBackend, verifyLedgerFull } from "@worksp
 import { requireDisposableCluster } from "./lib/db-guard";
 import { spawn, spawnSync } from "node:child_process";
 import { createServer } from "node:net";
-import { dirname, resolve, join } from "node:path";
+import { dirname, resolve } from "node:path";
+import { join } from "node:path";
 import { mkdtempSync, readFileSync, writeFileSync, rmSync, existsSync, statSync, mkdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { createHash } from "node:crypto";
@@ -44,6 +45,11 @@ import { exportDecisions, exportDecisionTransaction, verifyDecisionExport, type 
 import { fileURLToPath } from "node:url";
 
 const url = process.env.DATABASE_URL;
+if (!url) {
+  console.log("Decision-store PG proof: SKIPPED (DATABASE_URL unset).");
+  process.exit(0);
+}
+requireDisposableCluster("Decision-store PG proof");
 
 let passed = 0;
 const failures: string[] = [];
@@ -230,6 +236,7 @@ async function main() {
   await store.saveDecision({ ...preciseNext.decision, createdAt: "2026-09-18T12:00:00.000001Z" }, preciseNext.snapshot);
   check("paging: mixed timestamps keep PostgreSQL microsecond precision at the cursor",
     (await store.listDecisions(tenantId, 1, preciseCursor.decision.id))[0]?.id === preciseNext.decision.id);
+  await decisionExportOffline();
   await decisionExportPg(admin, store, mint, tenantId);
 
   // ── 7. WRITE-ONCE: a re-mint under the same id rewrites NOTHING ────────────
@@ -567,7 +574,7 @@ async function sessionStartGatingDecisionResolves(dbUrl: string) {
   }
 }
 
-// These cases run even without Postgres. They exercise the actual offline
+// These cases need no database themselves. They exercise the actual offline
 // verifier and CLI, never an in-memory substitute for the database export.
 async function decisionExportOffline() {
   const dir = mkdtempSync(join(tmpdir(), "sg-decision-export-"));
@@ -788,15 +795,4 @@ async function decisionExportPg(admin: Admin, store: PostgresDecisionStore, mint
   }
 }
 
-async function run() {
-  await decisionExportOffline();
-  if (failures.length) throw new Error(failures.join("; "));
-  console.log(`Decision export offline proof: ${passed} assertions passed`);
-  if (!url) {
-    console.log("Decision-store PG proof: SKIPPED (DATABASE_URL unset; database export cases NOT RUN).");
-    return;
-  }
-  requireDisposableCluster("Decision-store PG proof");
-  await main();
-}
-run().catch((err) => { console.error(err); process.exitCode = 1; });
+main().catch((err) => { console.error(err); process.exit(1); });

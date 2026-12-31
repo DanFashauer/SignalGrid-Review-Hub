@@ -9,6 +9,7 @@ import {
   type Connector,
   type Device,
   type ConnectorSyncRun,
+  type Identity,
   type IdentityState,
   type NormalizedSignal,
   type SignalCategory,
@@ -149,16 +150,16 @@ export function runPostureSync(
       recordsSkipped += 1;
       continue;
     }
-    const { rowReadings: _earlier, ...known } = record.ownerType === undefined ? device : withOwner(device, record.ownerType, record.otherOwnerTypes);
     if (record.ownerType !== undefined || record.rows !== undefined || device.rowReadings !== undefined) {
-      store.putDevice(record.rows === undefined ? known : { ...known, rowReadings: readRows(record.rows, nowIso) });
+      const known = record.ownerType === undefined ? device : withOwner(device, record.ownerType, record.otherOwnerTypes);
+      store.putDevice(withReadings(known, connector.id, record.rows === undefined ? undefined : readRows(record.rows, nowIso)));
     }
     if (record.identityState !== undefined) {
       statedPeople.add(identity.id);
     }
     if (record.identityState !== undefined || record.personRows !== undefined || identity.rowReadings !== undefined) {
-      const { rowReadings: _before, ...person } = identity;
-      store.putIdentity({ ...person, state: record.identityState ?? identity.state, ...(record.personRows === undefined ? {} : { rowReadings: { identityEnabled: record.personRows } }) });
+      const person = { ...identity, state: record.identityState ?? identity.state };
+      store.putIdentity(withReadings(person, connector.id, record.personRows === undefined ? undefined : { identityEnabled: record.personRows }));
     }
 
     const postureFreshness = classifyFreshness(
@@ -251,10 +252,9 @@ export function runPostureSync(
       const reported = store
         .listSignalsForSubject(connector.tenantId, "device", device.id)
         .filter((s) => s.connectorId === connector.id);
-      // What its rows said goes with the facts: a device this connector covers and does not list now has no reading of its own.
-      if (reported.length > 0 && device.rowReadings !== undefined && !emittedByDevice.has(device.id)) {
-        const { rowReadings: _gone, ...rest } = device;
-        store.putDevice(rest);
+      // What its rows said goes with the facts: a device this connector does not list now keeps no reading of its own.
+      if (device.rowReadings?.[connector.id] !== undefined && !emittedByDevice.has(device.id)) {
+        store.putDevice(withReadings(device, connector.id, undefined));
       }
       // The owner is a reported fact too: a device this connector covers and applied no record for
       // reads as unknown. A device only another source reported on keeps its owner.
@@ -319,6 +319,14 @@ function withOwner(device: Device, read: OwnerType, others: readonly OwnerType[]
   const last = [read, ...others].includes("unknown") ? [device.ownerType, ...otherOwnerTypes] : [];
   const beside = [...new Set([...others, ...last])].filter((owner) => owner !== read).sort();
   return { ...rest, ownerType: read, ...(beside.length > 0 ? { otherOwnerTypes: beside } : {}) };
+}
+
+/** The same device or person with what this connector's rows say replaced, or ended; what another connector's rows say stays. */
+function withReadings<T extends Pick<Device, "rowReadings"> | Pick<Identity, "rowReadings">>(subject: T, connectorId: string, said: NonNullable<T["rowReadings"]>[string] | undefined): T {
+  const { rowReadings = {}, ...rest } = subject;
+  const { [connectorId]: _own, ...others } = rowReadings;
+  const all = said === undefined ? others : { ...others, [connectorId]: said };
+  return { ...rest, ...(Object.keys(all).length === 0 ? {} : { rowReadings: all }) } as T;
 }
 
 /** Every value the rows name, per fact. A fact a row does not state is "unknown", as it is for a device listed once. */

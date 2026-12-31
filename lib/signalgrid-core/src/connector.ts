@@ -8,6 +8,7 @@ import {
   type ManagementHealthState,
   type Connector,
   type ConnectorSyncRun,
+  type IdentityState,
   type NormalizedSignal,
   type SignalCategory,
   type SubjectType,
@@ -28,6 +29,13 @@ export interface FixturePostureRecord {
   identityRef: string;
   identityEnabled: boolean;
   managed: boolean;
+  /**
+   * What the source can vouch for about the PERSON, on whatever device they use. Present, it
+   * replaces the stored state, and a person a refresh of this kind no longer names reads as
+   * `unknown`. A source that found the account flagged says `unknown` here, not only on the
+   * device it lists under that person.
+   */
+  identityState?: IdentityState;
   /** Who the source says owns the device. Present, it replaces the stored owner; an estate refresh must state it. */
   ownerType?: OwnerType;
   compliance: "compliant" | "non_compliant" | "unknown";
@@ -116,6 +124,7 @@ export function runPostureSync(
   // no prior run and retracts nothing, so the pinned first-sync snapshots stand.
   const isRefresh = store.listSyncRuns(connector.tenantId, connector.id).length > 0;
   const emittedByDevice = new Map<string, Set<SignalCategory>>();
+  const statedPeople = new Set<string>();
   let retracted = 0;
 
   for (const record of records) {
@@ -130,6 +139,10 @@ export function runPostureSync(
       continue;
     }
     if (record.ownerType !== undefined) store.putDevice({ ...device, ownerType: record.ownerType });
+    if (record.identityState !== undefined) {
+      store.putIdentity({ ...identity, state: record.identityState });
+      statedPeople.add(identity.id);
+    }
 
     const postureFreshness = classifyFreshness(
       record.lastSyncAt,
@@ -230,6 +243,17 @@ export function runPostureSync(
       const prior = reported.filter((s) => s.value !== null && !emitted.has(s.category));
       for (const s of prior) {
         store.putSignal(buildSignal(connector, "device", device.id, s.category, null, nowIso, "unknown", s.sourceReference));
+        retracted += 1;
+      }
+    }
+    // The same for people, when this run states people at all: one this connector reported before
+    // and no longer names is not vouched for. (A run without records leaves no device to allow on.)
+    for (const identity of statedPeople.size > 0 ? store.listIdentities(connector.tenantId) : []) {
+      const covered = store
+        .listSignalsForSubject(connector.tenantId, "identity", identity.id)
+        .some((s) => s.connectorId === connector.id);
+      if (covered && !statedPeople.has(identity.id) && identity.state === "enabled") {
+        store.putIdentity({ ...identity, state: "unknown" });
         retracted += 1;
       }
     }

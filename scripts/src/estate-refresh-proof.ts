@@ -106,6 +106,7 @@ function record(s: EstateSubject, posture: Partial<EstateSubject["posture"]> = {
     ownerType: s.device.ownerType,
     deviceRef: s.device.externalRef,
     identityRef: s.identity.externalRef,
+    identityState: s.identity.state,
     ...s.posture,
     ...posture,
   };
@@ -430,6 +431,33 @@ function main(): void {
     ok(`a refresh in which the device ${name} ends allow with step_up`, after === "step_up", after);
   }
   ok("a last refresh with both facts restores allow", refreshGraph({}) === "allow");
+  // 8. the person's own state, on a colleague's device, follows every refresh
+  const pairOf = (risk: GraphPostureSignal["userRisk"]): EstateSubject[] => [
+    ...mapGraph({ subjectId: "colleague", deviceId: "colleague-device" }),
+    ...mapGraph({ userRisk: risk }),
+  ];
+  const pairCore = SignalGridCore.fromEstate(graphClock, spec(pairOf("none")));
+  const onColleagues = (who: string): string => {
+    const { outcome, reasonCodes } = pairCore.evaluate(OPERATOR, { identityRef: who, deviceRef: "colleague-device", workflowKey: "shared-device-session" });
+    return `${outcome} ${reasonCodes.join()}`;
+  };
+  const refreshPair = (subjects: EstateSubject[]): string => {
+    graphClock.advanceMinutes(5);
+    pairCore.refreshEstatePosture(subjects.map((s) => record(s)));
+    return onColleagues("graph-user");
+  };
+  const unvouched = "step_up IDENTITY_STATE_UNKNOWN";
+  const vouched = "allow TRUST_ESTABLISHED";
+  ok("a person without risk is allowed on a colleague's device", onColleagues("graph-user") === vouched, onColleagues("graph-user"));
+  for (const risk of ["medium", "high", "unknown"] as const) {
+    const got = refreshPair(pairOf(risk));
+    ok(`a refresh that reads the person's risk as ${risk} ends that allow`, got === unvouched, got);
+    ok(`and leaves the colleague's own allow (${risk})`, onColleagues("colleague") === vouched, onColleagues("colleague"));
+    ok(`a refresh that reads it as none restores it (${risk})`, refreshPair(pairOf("none")) === vouched);
+  }
+  const gone = refreshPair(pairOf("none").slice(0, 1));
+  ok("a person the refresh no longer names is not vouched for", gone === unvouched, gone);
+  ok("and is again once a refresh names them", refreshPair(pairOf("none")) === vouched);
 
   console.log(`\nestate-refresh proof: ${checks - failed}/${checks} checks passed`);
   console.log(`summary=${failed === 0 ? "pass" : "fail"} (${checks - failed}/${checks})`);

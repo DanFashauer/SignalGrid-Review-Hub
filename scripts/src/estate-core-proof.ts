@@ -297,6 +297,35 @@ async function main(): Promise<void> {
     const got = await decide(raw, declaredOs, again, risky && [...risky]);
     ok(`the same device ${name} steps up`, got === "step_up,step_up", got);
   }
+  // 8. user risk belongs to the person, on any device: here u2 is flagged and asks on u1's healthy one
+  const across = async (riskyUsers: { id: string; riskLevel: string; riskState: string }[] | undefined, asks: string, on: string) => {
+    const device = (id: string, userId: string) => ({
+      id, userId, complianceState: "compliant", managementState: "managed", lastSyncDateTime: CLOCK_ISO,
+      managedDeviceOwnerType: "company", isEncrypted: true, operatingSystem: "iOS", osVersion: "18.0", jailBroken: "False",
+    });
+    const devices = [device("d1", "u1"), device("d2", "u2"), device("d3", "u2")] as GraphManagedDeviceRaw[];
+    const users = [{ id: "u1", accountEnabled: true }, { id: "u2", accountEnabled: true }];
+    const graph = new GraphPostureConnector({ accessToken: "t" }, createMockGraphTransport({ users, devices, riskyUsers, expectedToken: "t" }));
+    const { subjects } = toEstateSubjects(await graph.fetchPosture(CLOCK_ISO), { minimumOsVersions: parseMinimumOsVersions("ios=18.0") ?? undefined });
+    const estate = SignalGridCore.fromEstate(fixedClock(CLOCK_ISO), { ...spec(subjects, "fixture"), shiftContextSource: "none" });
+    const { outcome, reasonCodes } = estate.evaluate(OPERATOR, { identityRef: asks, deviceRef: on, workflowKey: "shared-device-session" });
+    return `${outcome} ${reasonCodes.join()}`;
+  };
+  const flagged = (riskLevel: string) => [{ id: "u2", riskLevel, riskState: "atRisk" }];
+  for (const [name, risky, want] of [
+    ["with no risk", [], "allow TRUST_ESTABLISHED"],
+    ["with low risk", flagged("low"), "allow TRUST_ESTABLISHED"],
+    ["with medium risk", flagged("medium"), "step_up IDENTITY_STATE_UNKNOWN"],
+    ["with high risk", flagged("high"), "step_up IDENTITY_STATE_UNKNOWN"],
+    ["whose risk is hidden", flagged("hidden"), "step_up IDENTITY_STATE_UNKNOWN"],
+  ] as const) {
+    const got = await across([...risky], "u2", "d1");
+    ok(`a person ${name} on a colleague's healthy device: ${want}`, got === want, got);
+  }
+  const refused = await across(undefined, "u2", "d1");
+  ok("when the risk read is refused nobody is allowed on a colleague's device", refused === "step_up IDENTITY_STATE_UNKNOWN", refused);
+  const bystander = await across(flagged("high"), "u1", "d1");
+  ok("one person's risk does not touch the colleague on that same device", bystander === "allow TRUST_ESTABLISHED", bystander);
   const noOwner = await decide({ managedDeviceOwnerType: undefined });
   ok("a healthy, encrypted device whose owner is unknown steps up on a standard workflow and is denied on a critical one", noOwner === "step_up,deny", noOwner);
   const lowRisk = await decide({}, undefined, undefined, [{ id: "u1", riskLevel: "low", riskState: "atRisk" }]);

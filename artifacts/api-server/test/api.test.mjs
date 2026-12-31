@@ -3450,6 +3450,34 @@ async function run() {
       minimumOs.kill("SIGTERM");
       await exitOf(minimumOs);
     }
+    // The kinds of work an estate asks about: the app's own key is answered once it is
+    // declared, and what is not declared is refused as not found, the built-in one too.
+    const [healthyDevice, healthyFacts] = liveFacts.find(([, , want]) => want === "allow");
+    for (const [workflows, wanted] of [
+      [undefined, { "shared-device-session": "allow", "clinical-session": 404 }],
+      ["clinical-session=elevated,pick-pack=standard", { "clinical-session": "allow", "pick-pack": "allow", "shared-device-session": 404 }],
+    ]) {
+      const server = startLive(PORT14, {
+        SIGNALGRID_ESTATE_MIN_OS: "ios=18.0",
+        SIGNALGRID_ESTATE_SHIFT_CONTEXT_SOURCE: "none",
+        ...(workflows === undefined ? {} : { SIGNALGRID_ESTATE_WORKFLOWS: workflows }),
+      });
+      try {
+        check(`estate workflows: a live estate with ${workflows ?? "none declared"} came up`, await waitReady(PORT14));
+        for (const [workflowKey, want] of Object.entries(wanted)) {
+          const res = await fetch(`http://localhost:${PORT14}/api/v1/authorize`, {
+            method: "POST",
+            headers: { authorization: `Bearer ${ESTATE_OWNER}`, "content-type": "application/json" },
+            body: JSON.stringify({ identityRef: healthyFacts.userId ?? "live-user-001", deviceRef: healthyDevice, workflowKey }),
+          });
+          const got = res.status === 200 ? (await res.json()).assist : res.status;
+          check(`estate workflows: with ${workflows ?? "none declared"}, ${workflowKey} answers ${want} (got ${got})`, got === want);
+        }
+      } finally {
+        server.kill("SIGTERM");
+        await exitOf(server);
+      }
+    }
     graphStubSaw.length = 0;
     graphStubAuth.length = 0;
 
@@ -3646,6 +3674,18 @@ async function run() {
       const badExit = await exitOf(badChild);
       check(`estate minimum OS: ${JSON.stringify(bad)} refuses at boot with the fixed message`,
         badExit !== "still-running" && badExit !== 0 && badErr.includes("SIGNALGRID_ESTATE_MIN_OS must list name=version pairs"));
+    }
+
+    for (const bad of ["clinical-session", "clinical-session=high", "clinical-session=", "=standard", "a=low, b=low", "a=low,a=critical", "a=low,", "A=low", " "]) {
+      const badChild = spawn("node", [serverEntry], {
+        env: estateEnv({ SIGNALGRID_ESTATE_WORKFLOWS: bad }),
+        stdio: ["ignore", "ignore", "pipe"],
+      });
+      let badErr = "";
+      badChild.stderr.on("data", (c) => { badErr += String(c); });
+      const badExit = await exitOf(badChild);
+      check(`estate workflows: ${JSON.stringify(bad)} refuses at boot with the fixed message`,
+        badExit !== "still-running" && badExit !== 0 && badErr.includes("SIGNALGRID_ESTATE_WORKFLOWS must list key=tier pairs"));
     }
 
     // Overlapping ticks must not run concurrently (a slow older read landing after a

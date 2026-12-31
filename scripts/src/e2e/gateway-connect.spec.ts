@@ -87,19 +87,26 @@ test("no setting of this computer makes a test server read a real system", async
     SIGNALGRID_LIVE_INTEGRATIONS: "true",
     GRAPH_ACCESS_TOKEN: "made-up",
     DATABASE_URL: "postgres://made-up",
+    REDIS_URL: "redis://made-up",
+    A_SETTING_NOBODY_THOUGHT_OF: "made-up",
   };
   const source = (env: NodeJS.ProcessEnv) => resolveGraphPostureConnector(env, () => Promise.reject(new Error("asked"))).mode;
   expect(source(inherited), "with these settings alone the server would ask").toBe("live");
 
   // By its address: the config lies outside this project's rootDir, so tsc must not follow it.
-  const config: { default: { webServer: { command: string; env: NodeJS.ProcessEnv }[] } } = await import(new URL("../../playwright.config.ts", import.meta.url).href);
+  const config: { default: { webServer: { command: string; env: NodeJS.ProcessEnv }[] }; madeUpDataOnly: (computer: NodeJS.ProcessEnv) => NodeJS.ProcessEnv } = await import(new URL("../../playwright.config.ts", import.meta.url).href);
+  const needed = { PATH: "/bin", HOME: "/home" };
+  const left = Object.entries({ ...needed, ...inherited, ...config.madeUpDataOnly({ ...needed, ...inherited }) }).filter(([, value]) => value !== undefined);
+  expect(Object.fromEntries(left)).toEqual({ ...needed, SIGNALGRID_TIER: "dev", SIGNALGRID_LIVE_INTEGRATIONS: "false" });
   const servers = config.default.webServer.filter((s) => s.command.includes("@workspace/api-server run start"));
   expect(servers).toHaveLength(2);
   for (const server of servers) {
     const env: NodeJS.ProcessEnv = { ...inherited, ...server.env };
     expect(source(env)).toBe("fixture");
     expect(env.SIGNALGRID_LIVE_INTEGRATIONS).toBe("false"); // the switch every other connector reads
-    expect(env.DATABASE_URL).toBeUndefined();
+    // This computer's own settings: each is taken away or set by the config, but for what a program needs to start.
+    const kept = Object.keys(config.madeUpDataOnly(process.env)).filter((name) => !(name in server.env) && !/^(TEST|PLAYWRIGHT|PW)_/.test(name));
+    expect(kept).toEqual([]);
   }
 });
 

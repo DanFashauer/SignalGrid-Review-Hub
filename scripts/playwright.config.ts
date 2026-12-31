@@ -64,13 +64,16 @@ const chromiumPath =
 export const REUSE_SERVERS = !process.env.CI && !process.env.E2E_FRESH_SERVERS;
 
 // Playwright gives a server every setting of the computer it runs on. A real system's address
-// and key among them would make a test server read that system, or write to that database.
-const MADE_UP_DATA_ONLY = {
+// and key among them would make a test server read that system, or write to that database. The
+// server knows well over a hundred settings, so this names what a program needs to start and
+// takes everything else away (undefined does that); a list of the dangerous ones would miss some.
+const NEEDED_TO_START = new Set(["PATH", "HOME", "TMPDIR", "SHELL", "USER", "LANG"]);
+export const madeUpDataOnly = (computer: NodeJS.ProcessEnv): NodeJS.ProcessEnv => ({
+  ...Object.fromEntries(Object.keys(computer).filter((name) => !NEEDED_TO_START.has(name)).map((name) => [name, undefined])),
   SIGNALGRID_TIER: "dev",
   SIGNALGRID_LIVE_INTEGRATIONS: "false",
-  GRAPH_ACCESS_TOKEN: undefined, // undefined takes a setting away
-  DATABASE_URL: undefined,
-};
+});
+const MADE_UP_DATA_ONLY = madeUpDataOnly(process.env);
 
 export default defineConfig({
   testDir: "./src/e2e",

@@ -409,7 +409,8 @@ otherwise the committed fixture dataset, with the connector's recorded mode
 saying which. `allow` needs more facts from Graph: the device is encrypted
 (`isEncrypted`) and not jailbroken (`jailBroken`), its version meets the line you
 declare in `SIGNALGRID_ESTATE_MIN_OS`, its owner is known, and its user's risk is
-none or low. Without any of them the answer is never `allow`. User risk needs the
+none or low. Without any of them the answer is never `allow`. The risk counts for the
+person who asks, on every device, and for the device listed under them. User risk needs the
 `IdentityRiskyUser.Read.All` permission and, by Microsoft's documentation, a Microsoft
 Entra ID P2 license in the tenant: when that read is refused or fails, no
 device is allowed, and the boot and refresh log lines count the affected devices

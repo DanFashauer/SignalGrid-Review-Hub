@@ -1,4 +1,4 @@
-import type { EstateSubject } from "@workspace/signalgrid-core";
+import type { EstateSubject, IdentityState } from "@workspace/signalgrid-core";
 import type { GraphPostureSignal } from "./types";
 
 /**
@@ -19,8 +19,10 @@ import type { GraphPostureSignal } from "./types";
  *   - encryption is handed on only when Graph says exactly `true` for a device whose
  *     owner is known, that is listed once, and whose user's risk reads `none` or `low`.
  *     Anything else, a reported `false` included, stays absent: the core evaluates
- *     absent as "unknown", and allow refuses it for every workflow tier. The core has no
- *     fact for user risk, so this is where a flagged or unread one stops an allow;
+ *     absent as "unknown", and allow refuses it for every workflow tier;
+ *   - a person is `enabled` only when every row that names them says enabled AND reads their
+ *     risk as `none` or `low`. A flagged or unread risk makes the PERSON unknown, so it stops
+ *     an allow on every device, a colleague's or a shared one included, not only on their own;
  *   - OS support is the operator's declared line per operating system compared with
  *     `osVersion`, never compliance. No line, an unreadable version, or a device Graph
  *     does not report as not jailbroken: absent.
@@ -74,6 +76,11 @@ function readOsSupported(signal: GraphPostureSignal, minimums: MinimumOsVersions
   return true;
 }
 
+/** Unread, hidden, medium, high: none of these is low. */
+function isLowRisk(risk: GraphPostureSignal["userRisk"]): boolean {
+  return risk === "none" || risk === "low";
+}
+
 export function toEstateSubjects(
   signals: readonly GraphPostureSignal[],
   options: { sharedEnrollmentProfiles?: readonly string[]; minimumOsVersions?: MinimumOsVersions } = {},
@@ -81,7 +88,14 @@ export function toEstateSubjects(
   const subjects: EstateSubject[] = [];
   let skippedOwnerless = 0;
   const rows = new Map<string, number>();
-  for (const { deviceId } of signals) rows.set(deviceId, (rows.get(deviceId) ?? 0) + 1);
+  const people = new Map<string, IdentityState>();
+  for (const { deviceId, subjectId, identityStatus, userRisk } of signals) {
+    rows.set(deviceId, (rows.get(deviceId) ?? 0) + 1);
+    if (subjectId === null) continue;
+    const vouched = identityStatus === "enabled" && !isLowRisk(userRisk) ? "unknown" : identityStatus;
+    const states = [people.get(subjectId) ?? "enabled", vouched];
+    people.set(subjectId, states.includes("disabled") ? "disabled" : states.includes("unknown") ? "unknown" : "enabled");
+  }
   for (const signal of signals) {
     if (signal.subjectId === null) {
       skippedOwnerless += 1;
@@ -98,14 +112,13 @@ export function toEstateSubjects(
       ownership === "corporate" &&
       !!signal.enrollmentProfileName &&
       (options.sharedEnrollmentProfiles?.includes(signal.enrollmentProfileName) ?? false);
-    const lowRisk = signal.userRisk === "none" || signal.userRisk === "low";
-    const encrypted = signal.encrypted === true && ownership !== "unknown" && rows.get(signal.deviceId) === 1 && lowRisk;
+    const encrypted = signal.encrypted === true && ownership !== "unknown" && rows.get(signal.deviceId) === 1 && isLowRisk(signal.userRisk);
     const osSupported = readOsSupported(signal, options.minimumOsVersions);
     subjects.push({
       identity: {
         externalRef: signal.subjectId,
         displayName: signal.subjectId,
-        state: signal.identityStatus,
+        state: people.get(signal.subjectId) ?? "unknown",
         assignedRole: "unassigned",
       },
       device: {

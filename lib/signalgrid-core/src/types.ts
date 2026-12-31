@@ -104,8 +104,8 @@ export interface Device {
   osPlatform: string;
   osVersion: string;
   ownerType: OwnerType;
-  /** Set only while `ownerType` is unknown because its source went silent: what it said last. */
-  lastKnownOwnerType?: OwnerType;
+  /** Owners a rule must see beside `ownerType`: what other rows of the same listing say and, while it is unknown, what its source said last. */
+  otherOwnerTypes?: readonly OwnerType[];
   managementAgent: ManagementAgent;
 }
 

@@ -380,14 +380,20 @@ async function main(): Promise<void> {
   const RANK = ["allow", "step_up", "restrict", "deny"];
   const plain = { id: "d1", userId: "u1", complianceState: "compliant", managementState: "managed", lastSyncDateTime: CLOCK_ISO,
     managedDeviceOwnerType: "company", isEncrypted: true, operatingSystem: "iOS", osVersion: "18.0", jailBroken: "False" };
-  const answers = async (devices: Record<string, unknown>[], refresh: boolean) => {
+  const answers = async (devices: Record<string, unknown>[], refresh: boolean, against?: PolicyRuleSpec["match"][number]) => {
     const graph = new GraphPostureConnector({ accessToken: "t" }, createMockGraphTransport({ users: [{ id: "u1", accountEnabled: true }], devices: devices as unknown as GraphManagedDeviceRaw[], riskyUsers: [], expectedToken: "t" }));
     const map = async (g: GraphPostureConnector) => toEstateSubjects(await g.fetchPosture(CLOCK_ISO), { minimumOsVersions: parseMinimumOsVersions("ios=18.0") ?? undefined, sharedEnrollmentProfiles: ["ward"] }).subjects;
     const subjects = await map(graph);
     const start = refresh ? await map(new GraphPostureConnector({ accessToken: "t" }, createMockGraphTransport({ users: [{ id: "u1", accountEnabled: true }],
       devices: [{ ...plain, enrollmentProfileName: "" }] as unknown as GraphManagedDeviceRaw[], riskyUsers: [], expectedToken: "t" }))) : subjects;
     const estate = SignalGridCore.fromEstate(fixedClock(CLOCK_ISO), { ...spec(start, "fixture"), shiftContextSource: "none" });
-    if (refresh) estate.refreshEstatePosture(subjects.map((s) => ({ ...s.posture, identityRef: s.identity.externalRef, deviceRef: s.device.externalRef, ownerType: s.device.ownerType, identityState: s.identity.state })));
+    if (refresh) estate.refreshEstatePosture(subjects.map((s) => ({ ...s.posture, identityRef: s.identity.externalRef, deviceRef: s.device.externalRef, ownerType: s.device.ownerType, otherOwnerTypes: s.device.otherOwnerTypes, identityState: s.identity.state })));
+    if (against !== undefined) {
+      const policy = estate.listPolicies(OWNER)[0]!;
+      const active = estate.listPolicyVersions(OWNER, policy.id).find((v) => v.id === policy.activeVersionId)!;
+      const rule = { id: "customer-rule", description: "A customer's own rule.", match: [against], outcome: "deny", reasonCode: "CUSTOMER_DENIED", severity: "high" };
+      estate.activatePolicyVersion(OWNER, policy.id, estate.createPolicyDraft(OWNER, policy.id, [...active.rules, rule]).id);
+    }
     return ["shared-device-session", "med-admin"].map((workflowKey) => estate.evaluate(OPERATOR, { identityRef: "u1", deviceRef: "d1", workflowKey }).outcome);
   };
   const good = { ...plain, enrollmentProfileName: "" };
@@ -407,6 +413,23 @@ async function main(): Promise<void> {
       const got = await Promise.all(orders.map((rows) => answers(rows, refresh)));
       ok(`a device listed again ${name} gets one answer in every order${refresh ? " after a refresh" : ""}, never softer than that row alone and never allow`,
         got.every((g) => g.join() === got[0]!.join() && g.every((o, i) => o !== "allow" && RANK.indexOf(o) >= RANK.indexOf(alone[i]!))), `alone ${alone.join()} | ${got.map((g) => g.join()).join(" | ")}`);
+    }
+  }
+  // Whatever one of the rows says, a customer's own rule against it still fires: each pair of rows is never milder than either row alone.
+  const worlds: [string, Record<string, unknown>][] = [["company", good], ["personal", { ...good, managedDeviceOwnerType: "personal" }], ["shared", { ...good, enrollmentProfileName: "ward" }],
+    ["no owner", { ...good, managedDeviceOwnerType: "" }], ["non-compliant", { ...good, complianceState: "noncompliant" }], ["compliance unread", { ...good, complianceState: "unknown" }],
+    ["unmanaged", { ...good, managementState: "unmanaged" }], ["old version", { ...good, osVersion: "17.0" }], ["version unread", { ...good, osVersion: "x" }], ["not encrypted", { ...good, isEncrypted: false }]];
+  const rules: [string, PolicyRuleSpec["match"][number] | undefined][] = [["the shipped rules alone", undefined],
+    ...(["corporate", "personal", "shared", "unknown"] as const).map((o): [string, PolicyRuleSpec["match"][number]] => [`a customer's rule against ${o} owners`, { field: "ownerType", in: [o] }])];
+  for (const [ruleName, against] of rules) {
+    for (const refresh of [false, true]) {
+      const alone = new Map(await Promise.all(worlds.map(async ([name, row]) => [name, await answers([row], refresh, against)] as const)));
+      const milder: string[] = [];
+      for (const [a, rowA] of worlds) for (const [b, rowB] of worlds) {
+        const got = await answers([rowA, rowB], refresh, against);
+        if (got.some((o, i) => RANK.indexOf(o) < Math.max(RANK.indexOf(alone.get(a)![i]!), RANK.indexOf(alone.get(b)![i]!)))) milder.push(`${a}+${b}: ${got.join()}`);
+      }
+      ok(`with ${ruleName}, a device listed twice is never answered milder than one of its rows alone${refresh ? ", after a refresh too" : ""}`, milder.length === 0, milder.slice(0, 6).join(" | "));
     }
   }
   const enabledRow = { id: "u1", accountEnabled: true };

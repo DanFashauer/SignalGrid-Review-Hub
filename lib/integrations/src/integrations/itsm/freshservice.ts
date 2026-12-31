@@ -93,14 +93,14 @@ export class FreshserviceAdapter implements ITSMAdapter {
     const data = await response.json() as {
       ticket: {
         id: number;
-        display_id: string;
+        display_id?: string;
         status: number;
         created_at: string;
       };
     };
 
     return {
-      ticketId: String(data.ticket.display_id),
+      ticketId: String(data.ticket.display_id ?? data.ticket.id),
       // ENCODED. The id came off the vendor's wire and this link is what an operator
       // clicks; interpolated raw, a value containing `?`, `#` or `..` builds a link to
       // somewhere other than the ticket. Same rule as the request paths.

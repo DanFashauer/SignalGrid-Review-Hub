@@ -1,7 +1,8 @@
 /**
  * iphone-way.sh with real sockets: https with the test authority works; no trust,
- * plain http and a wrong name are refused; nothing listens on all addresses; and
- * after Ctrl-C, TERM or the time limit nothing listens and the folder is gone.
+ * plain http and a wrong name are refused; the one test phone signs in and its work
+ * is decided by our server; nothing listens on all addresses; and after Ctrl-C, TERM
+ * or the time limit nothing listens and the folder is gone.
  *
  *   node scripts/mac/iphone-way-proof.mjs      (builds the api-server first)
  *
@@ -9,7 +10,7 @@
  */
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
-import { X509Certificate } from "node:crypto";
+import { X509Certificate, randomUUID } from "node:crypto";
 import { existsSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, statSync } from "node:fs";
 import http from "node:http";
 import https from "node:https";
@@ -63,8 +64,25 @@ async function start(extra = {}) {
     setTimeout(() => reject(new Error(`not ready: ${out}`)), 30_000).unref();
   });
   const profile = /profile for the iPhone: (.+)/.exec(out)[1];
-  return { child, exit: within(exit), port, apiPort: Number(/server on 127\.0\.0\.1:(\d+)/.exec(out)[1]), dir: dirname(profile), profile, out: () => out };
+  return { child, exit: within(exit), port, apiPort: () => Number(/server on 127\.0\.0\.1:(\d+)/.exec(out)?.[1]), dir: dirname(profile), profile, out: () => out };
 }
+
+/** What the app sends: a question as JSON, with this run's token and its own device number. */
+const ask = (run, path, body, { device, token = readFileSync(join(run.dir, "token"), "utf8").trim() } = {}) =>
+  new Promise((done, reject) => {
+    const req = https.request({
+      host: ADDRESS, port: run.port, ca: readFileSync(join(run.dir, "ca.pem")), servername: NAME, agent: false, timeout: 30_000,
+      path: `/api/v1/${path}`, method: body ? "POST" : "GET",
+      headers: { authorization: `Bearer ${token}`, "content-type": "application/json", ...(device ? { "x-device-id": device } : {}) },
+    }, (res) => {
+      let text = "";
+      res.setEncoding("utf8").on("data", (d) => (text += d)).on("end", () => done({ status: res.statusCode, json: text ? JSON.parse(text) : null }));
+    });
+    req.on("timeout", () => req.destroy(new Error("timeout"))).on("error", reject).end(body && JSON.stringify(body));
+  });
+const PERSON = "badge:MANUAL-OVERRIDE";
+const WORK = "clinical-session";
+const question = (deviceRef, identityRef = PERSON) => ({ identityRef, deviceRef, workflowKey: WORK });
 
 const get = (lib, options) =>
   new Promise((done) => {
@@ -97,7 +115,7 @@ const hex = (ip) => Buffer.from(ip.split(".").map(Number).reverse()).toString("h
 
 async function gone(run, how) {
   assert.equal(await connects(ADDRESS, run.port), false, `${how}: front still listening`);
-  assert.equal(await connects("127.0.0.1", run.apiPort), false, `${how}: server still listening`);
+  if (run.apiPort()) assert.equal(await connects("127.0.0.1", run.apiPort()), false, `${how}: server still listening`);
   assert.equal(existsSync(run.dir), false, `${how}: folder still there`);
   assert.deepEqual(readdirSync(tmp), [], `${how}: something left in TMPDIR`);
 }
@@ -113,11 +131,29 @@ try {
   assert.deepEqual(await get(https, { ...trusted, servername: undefined }), { status: 200 });
   ok("https with the authority works, by name and by address");
 
+  const phone = randomUUID().toUpperCase(); // as iOS writes it
   const api = { ...trusted, path: "/api/v1/decisions" };
-  assert.deepEqual(await get(https, { ...api, ...bearer(token) }), { status: 200 });
   assert.deepEqual(await get(https, api), { status: 401 });
   assert.deepEqual(await get(https, { ...api, ...bearer("sgk_demo_northwind_operator") }), { status: 401 });
-  ok("only this run's token is accepted, not even the sample key behind it");
+  assert.equal((await ask(run, "sessions/start", question(phone), { device: phone, token: "x" })).status, 401);
+  assert.equal((await ask(run, "sessions/start", question(phone))).status, 409);
+  assert.equal((await ask(run, "sessions/start", question("a"), { device: "a" })).status, 409);
+  assert.ok(!run.apiPort(), "the server started for a caller that is not the phone");
+  ok("only this run's token is accepted, and no server starts before a phone asks with it");
+
+  const [first, again] = await Promise.all([1, 2].map(() => ask(run, "sessions/start", question(phone), { device: phone })));
+  for (const r of [first, again]) assert.deepEqual([r.status, r.json.decision?.outcome, r.json.session?.identityRef], [200, "allow", PERSON]);
+  const work = await ask(run, "authorize", question(phone)); // the app sends no device number here
+  assert.deepEqual([work.status, work.json.assist], [200, "allow"]);
+  const record = await ask(run, `decisions/${work.json.decisionId}`);
+  assert.deepEqual([record.status, record.json.decision.outcome], [200, "allow"]);
+  ok("the phone signs in, its work gets allow, and the server has that decision under the same number");
+
+  const other = randomUUID().toUpperCase();
+  assert.equal((await ask(run, "sessions/start", question(other), { device: other })).status, 403);
+  assert.equal((await ask(run, "authorize", question(other))).status, 404);
+  assert.equal((await ask(run, "authorize", question(phone, "badge:12345678"))).status, 404);
+  ok("a second phone, an unknown device and an unknown person get nothing");
 
   assert.match((await get(https, { ...trusted, ca: undefined })).error ?? "", /UNABLE_TO_VERIFY|SELF_SIGNED|UNABLE_TO_GET_ISSUER/);
   ok("without the authority it is refused");
@@ -130,10 +166,10 @@ try {
   ok("plain http is refused");
 
   assert.equal(await connects("127.0.0.1", run.port), false, "front answers on loopback too");
-  assert.equal(await connects(ADDRESS, run.apiPort), false, "server answers on the network");
+  assert.equal(await connects(ADDRESS, run.apiPort()), false, "server answers on the network");
   if (existsSync("/proc/net/tcp")) {
     assert.deepEqual(listeners(run.port), [hex(ADDRESS)]);
-    assert.deepEqual(listeners(run.apiPort), [hex("127.0.0.1")]);
+    assert.deepEqual(listeners(run.apiPort()), [hex("127.0.0.1")]);
   }
   ok("front on the one address, server on loopback, nothing on all addresses");
 
@@ -172,7 +208,10 @@ try {
   await gone(run, "Ctrl-C");
   ok("Ctrl-C: nothing listens, keys, token and profile gone");
 
-  const second = await start();
+  const second = await start({ SG_PHONE_ANSWER: "deny" });
+  const denied = await ask(second, "sessions/start", question(phone), { device: phone });
+  assert.deepEqual([denied.status, denied.json.decision.outcome], [200, "deny"]);
+  ok("SG_PHONE_ANSWER=deny: the same phone and person are denied");
   second.child.kill("SIGTERM"); // the script alone: it has to stop its own children
   assert.equal(await second.exit, 143);
   await gone(second, "TERM");
@@ -190,6 +229,14 @@ try {
     assert.deepEqual(readdirSync(tmp), []);
   }
   ok("all addresses, loopback, a public address and no address are refused");
+
+  const killed = await start();
+  await ask(killed, "sessions/start", question(phone), { device: phone });
+  process.kill(-killed.child.pid, "SIGKILL");
+  await killed.exit;
+  for (let i = 0; i < 50 && (await connects("127.0.0.1", killed.apiPort())); i++) await new Promise((r) => setTimeout(r, 100));
+  assert.equal(await connects("127.0.0.1", killed.apiPort()), false, "the server outlived a killed script");
+  ok("killed outright: the server ends by itself");
 
   console.log(`iphone-way: ${passed} checks passed`);
 } finally {

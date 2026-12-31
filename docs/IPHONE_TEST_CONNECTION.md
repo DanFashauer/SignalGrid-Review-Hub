@@ -10,10 +10,14 @@ Proven on Linux with real sockets (`scripts/mac/iphone-way-proof.mjs`), also wit
 bash 3.2.57 and LibreSSL 3.3.6 on Linux: https with the test authority works;
 without it, over plain http or under a wrong name it is refused; nothing listens
 on all addresses; after the script ends nothing listens and the folder is gone.
+A caller that sends what the app sends signs in, gets a decision for its work, and
+the server holds that decision under the same number. A second phone, an unknown
+device and an unknown person get nothing.
 
 **Not proven:** it has not run on a Mac, an iPhone or the iOS simulator. The taps
-below come from Apple's pages and have not been tried. The script also does not put
-the server's address or the token into the app; this page does not cover that step.
+below come from Apple's pages and have not been tried. Handing the address and the
+token to the app (below) has not been tried either. On a real iPhone the app's work
+screen does not get an answer from the server yet; the sign-in does not depend on that.
 
 ## Run it on the Mac
 
@@ -22,8 +26,15 @@ pnpm --filter @workspace/api-server run build
 bash scripts/mac/iphone-way.sh      # Ctrl-C stops it and removes everything
 ```
 
-It prints the https address, the profile file and the token file. The server holds
-sample data only. It stops by itself after 120 minutes (`SG_PHONE_MINUTES`).
+It prints the https address, the profile file and the token file. It stops by itself
+after 120 minutes (`SG_PHONE_MINUTES`).
+
+The server starts when the phone first asks. It is started the way a customer would,
+and reads its people and devices from a stand-in for Microsoft Graph on this Mac. The
+stand-in holds this phone and one made-up person, nothing else; no real tenant is
+read. `SG_PHONE_ANSWER` (`allow`, `step_up`, `restrict`, `deny`; default `allow`) says
+how the stand-in describes the phone, so each answer can be seen once.
+
 `SG_PHONE_ADDRESS`, `SG_PHONE_NAME` and `SG_PHONE_PORT` override what it detects.
 If macOS asks whether `node` may accept incoming connections, allow it.
 
@@ -72,7 +83,34 @@ should be a short reply and no certificate warning.
 
 If iOS asks whether the app may find devices on your local network, tap **Allow**.
 
-**Remove both, afterwards:**
+## Hand the address and the token to the app
+
+The app must be installed from Xcode. Both values go to this one start of the app;
+opened from the home screen it has no server and signs nobody in.
+
+First with the address only. The lock screen must then name the Mac under "Backend":
+
+```bash
+DEVICECTL_CHILD_BACKEND_BASE_URL="https://<Mac name>.local:8443" \
+  xcrun devicectl device process launch --terminate-existing --device "<iPhone name>" com.enterprise.shell
+```
+
+Only when that worked, the same with the token. It is read from its file and is never
+part of the command line:
+
+```bash
+DEVICECTL_CHILD_BACKEND_BASE_URL="https://<Mac name>.local:8443" \
+DEVICECTL_CHILD_BACKEND_BEARER_TOKEN="$(cat "<token file>")" \
+  xcrun devicectl device process launch --terminate-existing --device "<iPhone name>" com.enterprise.shell
+```
+
+If the lock screen names no backend, stop there: do not put the token anywhere else.
+
+On the iPhone, once: **Settings > Enterprise Shell**, turn on **Allow local sign-in on
+this unmanaged device**. Then tap **Manual login** in the app. That signs in the
+made-up person.
+
+## Remove the profile and the trust, afterwards
 
 7. **Settings > General > About > Certificate Trust Settings**: turn
    **SignalGrid test** off.

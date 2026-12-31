@@ -3,14 +3,17 @@
 # for as long as this script runs. See docs/IPHONE_TEST_CONNECTION.md.
 #
 # Each run: a new test authority and server certificate in a private temporary
-# folder, a profile holding the authority's certificate only, the api-server on
-# loopback with sample data, and an https front on ONE local network address.
-# Ctrl-C (or the time limit) stops both and removes the folder.
+# folder, a profile holding the authority's certificate only, and an https front on
+# ONE local network address. When the phone first asks, the front starts the
+# api-server on loopback, the way a customer would, with a stand-in for Microsoft
+# Graph that knows this phone and one made-up person.
+# Ctrl-C (or the time limit) stops everything and removes the folder.
 #
 #   bash scripts/mac/iphone-way.sh
 #
 # Optional: SG_PHONE_ADDRESS, SG_PHONE_NAME (<name>.local), SG_PHONE_PORT (8443),
-# SG_PHONE_MINUTES (120). Stock bash 3.2 and openssl; Linux needs the first two.
+# SG_PHONE_MINUTES (120), SG_PHONE_ANSWER (allow; or step_up, restrict, deny: how the
+# stand-in describes the phone). Stock bash 3.2 and openssl; Linux needs the first two.
 set -eu
 umask 077
 
@@ -22,6 +25,7 @@ MINUTES="${SG_PHONE_MINUTES:-120}"
 DAYS=3
 ADDRESS="${SG_PHONE_ADDRESS:-}"
 NAME="${SG_PHONE_NAME:-}"
+ANSWER="${SG_PHONE_ANSWER:-allow}"
 
 die() { echo "iphone-way: $*" >&2; exit 1; }
 
@@ -41,18 +45,15 @@ case "$ADDRESS" in
   *) die "$ADDRESS is not a local network address" ;;
 esac
 echo "$NAME" | grep -Eq '^[A-Za-z0-9-]+\.local$' || die "name must look like <name>.local (set SG_PHONE_NAME)"
+case "$ANSWER" in allow|step_up|restrict|deny) ;; *) die "SG_PHONE_ANSWER must be allow, step_up, restrict or deny" ;; esac
 [ -f "$SERVER" ] || die "build the server first: pnpm --filter @workspace/api-server run build"
 
 DIR=""
-API_PID=""
 FRONT_PID=""
 cleanup() {
   trap '' INT TERM HUP
   set +e
-  for pid in $FRONT_PID $API_PID; do
-    kill "$pid" 2>/dev/null
-    wait "$pid" 2>/dev/null
-  done
+  [ -z "$FRONT_PID" ] || { kill "$FRONT_PID" 2>/dev/null; wait "$FRONT_PID" 2>/dev/null; }
   if [ -n "$DIR" ]; then
     rm -rf "$DIR"
     echo "iphone-way: stopped. Keys, token and profile removed from this Mac."
@@ -134,26 +135,19 @@ XML
 # The token the phone presents. Read it from the file; it is never printed.
 openssl rand -hex 32 > "$DIR/token"
 
-API_PORT="$(node -e 'const s=require("net").createServer().listen(0,"127.0.0.1",()=>{console.log(s.address().port);s.close()})')"
-# A clean environment: no database or credential of yours reaches this server.
-env -i PATH="$PATH" HOME="${HOME:-$DIR}" PORT="$API_PORT" \
-  node --import "$HERE/iphone-way-loopback.mjs" "$SERVER" >"$DIR/server.log" 2>&1 &
-API_PID=$!
-node "$HERE/iphone-way-front.mjs" "$DIR" "$ADDRESS" "$PORT" "$API_PORT" "$MINUTES" &
+node "$HERE/iphone-way-front.mjs" "$DIR" "$ADDRESS" "$PORT" "$MINUTES" "$ANSWER" &
 FRONT_PID=$!
 
 for _ in $(seq 1 100); do
   [ -f "$DIR/ready" ] && break
-  kill -0 "$FRONT_PID" 2>/dev/null && kill -0 "$API_PID" 2>/dev/null || break
+  kill -0 "$FRONT_PID" 2>/dev/null || break
   sleep 0.2
 done
-[ -f "$DIR/ready" ] || die "the server did not come up"
+[ -f "$DIR/ready" ] || die "the https front did not come up"
 
-echo "iphone-way: listening on https://$NAME:$PORT (address $ADDRESS), server on 127.0.0.1:$API_PORT, sample data only"
+echo "iphone-way: listening on https://$NAME:$PORT (address $ADDRESS), sample data only"
 echo "iphone-way: profile for the iPhone: $PROFILE"
 echo "iphone-way: token file:             $DIR/token"
 echo "iphone-way: stops after $MINUTES minutes, or press Ctrl-C"
 
-while kill -0 "$API_PID" 2>/dev/null && kill -0 "$FRONT_PID" 2>/dev/null; do sleep 1; done
-kill -0 "$API_PID" 2>/dev/null || die "the server stopped"
 wait "$FRONT_PID" || die "the https front stopped"

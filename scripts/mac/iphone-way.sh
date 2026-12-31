@@ -32,7 +32,7 @@ die() { echo "iphone-way: $*" >&2; exit 1; }
 if [ "$(uname -s)" = "Darwin" ]; then
   if [ -z "$ADDRESS" ]; then
     IFACE="$(route -n get default 2>/dev/null | awk '/interface:/{print $2}')"
-    ADDRESS="$(ipconfig getifaddr "${IFACE:-en0}" || true)"
+    ADDRESS="$(ipconfig getifaddr "${IFACE:-en0}")" || die "no local network address on ${IFACE:-en0} (set SG_PHONE_ADDRESS)"
   fi
   [ -n "$NAME" ] || NAME="$(scutil --get LocalHostName).local"
 fi

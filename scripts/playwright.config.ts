@@ -215,9 +215,10 @@ export default defineConfig({
     },
     {
       // Admin console built for the gateway profile, in its own folder: the review-demo
-      // build above is still being served from dist/public.
+      // build above is still being served from dist/public. Vite refuses a second preview of
+      // one app in one mode, so this one is served under a mode name of its own.
       command:
-        "pnpm --filter @workspace/signalgrid-app run build --outDir dist/gateway && pnpm --filter @workspace/signalgrid-app run serve --outDir dist/gateway",
+        "pnpm --filter @workspace/signalgrid-app run build --outDir dist/gateway && pnpm --filter @workspace/signalgrid-app run serve --outDir dist/gateway --mode gateway",
       cwd: repoRoot,
       env: {
         PORT: String(PORTS.gateway),

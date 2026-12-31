@@ -4,7 +4,7 @@ import { Card, CardHeader, CardTitle, CardContent } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { AssuranceBadge } from "@/components/AssuranceBadge";
 import { formatDate } from "@/lib/format";
-import { getContextV1, listConnectorsV1, listSyncRunsV1, triggerSyncV1 } from "@/lib/v1";
+import { getContextV1, listConnectorsV1, listSyncRunsV1, REVIEW_DEMO_BUILD, triggerSyncV1 } from "@/lib/v1";
 
 /**
  * Microsoft connector setup & health (launch wireframe screen 2): the screen
@@ -178,7 +178,7 @@ export function ConnectorSetup() {
             </button>
             <span className="text-xs text-muted-foreground">
               {canSync
-                ? "runs with the demo owner key (connector:sync — the operator role deliberately lacks it); it reads synthetic fixture records, not a source system"
+                ? `${REVIEW_DEMO_BUILD ? "runs with the demo owner key (connector:sync — the operator role deliberately lacks it)" : "needs a token that may run a sync (connector:sync)"}; it reads synthetic fixture records, not a source system`
                 : primary
                 ? `Not available in ${primary.mode || "unknown"} mode: a manual sync does not read the source.`
                 : null}

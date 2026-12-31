@@ -1,3 +1,4 @@
+import { randomBytes } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -36,7 +37,14 @@ const PORTS = {
   admin: Number(process.env.E2E_ADMIN_PORT ?? 4614),
   desktop: Number(process.env.E2E_DESKTOP_PORT ?? 4615),
   pwa: Number(process.env.E2E_PWA_PORT ?? 4616),
+  estateApi: Number(process.env.E2E_ESTATE_API_PORT ?? 4617),
+  gateway: Number(process.env.E2E_GATEWAY_PORT ?? 4618),
 };
+
+// The estate server's tokens, new for every run and never printed. The workers load this
+// file again but inherit this environment, so gateway-connect.spec.ts reads the same two.
+process.env.E2E_ESTATE_OWNER_TOKEN ??= randomBytes(24).toString("hex");
+process.env.E2E_ESTATE_OPERATOR_TOKEN ??= randomBytes(24).toString("hex");
 
 // Browser resolution, in order: explicit override → the runner's preinstalled
 // Chromium symlink → Playwright's own registry lookup. The preinstalled
@@ -54,6 +62,18 @@ const chromiumPath =
 // started must make the run fail on the busy port, never stand in for this tree's build, whether
 // the port was picked freshly or pinned by the caller.
 export const REUSE_SERVERS = !process.env.CI && !process.env.E2E_FRESH_SERVERS;
+
+// Playwright gives a server every setting of the computer it runs on. A real system's address
+// and key among them would make a test server read that system, or write to that database. The
+// server knows well over a hundred settings, so this names what a program needs to start and
+// takes everything else away (undefined does that); a list of the dangerous ones would miss some.
+const NEEDED_TO_START = new Set(["PATH", "HOME", "TMPDIR", "SHELL", "USER", "LANG"]);
+export const madeUpDataOnly = (computer: NodeJS.ProcessEnv): NodeJS.ProcessEnv => ({
+  ...Object.fromEntries(Object.keys(computer).filter((name) => !NEEDED_TO_START.has(name)).map((name) => [name, undefined])),
+  SIGNALGRID_TIER: "dev",
+  SIGNALGRID_LIVE_INTEGRATIONS: "false",
+});
+const MADE_UP_DATA_ONLY = madeUpDataOnly(process.env);
 
 export default defineConfig({
   testDir: "./src/e2e",
@@ -110,6 +130,7 @@ export default defineConfig({
       // proxied here, so clientDataJSON.origin is the console origin. rpId
       // "localhost" is a valid registrable suffix of localhost:<port>.
       env: {
+        ...MADE_UP_DATA_ONLY,
         PORT: String(PORTS.api),
         WEBAUTHN_RP_ID: "localhost",
         WEBAUTHN_ORIGIN: `http://localhost:${PORTS.admin}`,
@@ -165,6 +186,45 @@ export default defineConfig({
         API_PROXY_TARGET: `http://localhost:${PORTS.api}`,
       },
       url: `http://localhost:${PORTS.pwa}/`,
+      reuseExistingServer: REUSE_SERVERS,
+      timeout: 180_000,
+      stdout: "ignore",
+      stderr: "pipe",
+    },
+    {
+      // The same built api-server (servers start in order, so it exists by now) around a
+      // deployment's own tenant instead of the demo seed. It decides on the committed
+      // synthetic posture fixtures. The product profile stays the default: on the gateway
+      // profile the server takes only tokens from an identity provider, and none runs here.
+      command: "pnpm --filter @workspace/api-server run start",
+      cwd: repoRoot,
+      env: {
+        ...MADE_UP_DATA_ONLY,
+        PORT: String(PORTS.estateApi),
+        SIGNALGRID_CORE: "estate",
+        SIGNALGRID_ESTATE_TENANT: "e2e-estate",
+        SIGNALGRID_ESTATE_OWNER_TOKEN: process.env.E2E_ESTATE_OWNER_TOKEN,
+        SIGNALGRID_ESTATE_OPERATOR_TOKEN: process.env.E2E_ESTATE_OPERATOR_TOKEN,
+      },
+      url: `http://localhost:${PORTS.estateApi}/api/healthz`,
+      // Never reused: a server from another run has other tokens.
+      reuseExistingServer: false,
+      timeout: 60_000,
+      stdout: "ignore",
+      stderr: "pipe",
+    },
+    {
+      // Admin console built for the gateway profile, in its own folder: the review-demo
+      // build above is still being served from dist/public.
+      command:
+        "pnpm --filter @workspace/signalgrid-app run build --outDir dist/gateway && pnpm --filter @workspace/signalgrid-app run serve --outDir dist/gateway",
+      cwd: repoRoot,
+      env: {
+        PORT: String(PORTS.gateway),
+        API_PROXY_TARGET: `http://localhost:${PORTS.estateApi}`,
+        VITE_SIGNALGRID_PRODUCT_PROFILE: "shared-device-gateway",
+      },
+      url: `http://localhost:${PORTS.gateway}/`,
       reuseExistingServer: REUSE_SERVERS,
       timeout: 180_000,
       stdout: "ignore",

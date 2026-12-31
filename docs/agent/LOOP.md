@@ -2226,7 +2226,7 @@ BLOCKED ON:   16 open hands (`pnpm run hands`, read 2026-10-16 06:19Z in the doc
                 2026-09-25-policy-ts-v1-stays-silent-on-an-emitted-present- - the doctrine call on an emitted out-of-domain reading
                 2026-09-23-signalgrid-mcp-14-15-merge - merge signalgrid-mcp #14 and #15
                 2026-09-23-pr1005-secret-scan-false-positive - allowlist legacy_125khz in .gitleaks.toml, then merge #1005
-                2026-09-23-build-mac-hygiene - the build Mac's posture: firewall, Time Machine, display sleep, Fleet enrolment
+                2026-09-23-build-mac-hygiene - the build Mac's posture (the detail is kept privately)
               MAC LANE clears 2 (a Mac session, which the cloud cannot start):
                 2026-10-15-five-cloud-to-mac-mails-are-unread-6-2-7-0-days- - ack the five mails (pnpm run lane:inbox), then re-mint live
                   evidence (minted 2026-10-02T16:07Z, e78a7ae1) [superseded: re-minted 2026-10-15T16:33:53Z via #1522, mintedAt]

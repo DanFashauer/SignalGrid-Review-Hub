@@ -64,52 +64,7 @@ func testLockoutTriggersAfterRateLimit() {
 }
 ```
 
-### 1.3 Request Signing
-
-```swift
-// Test: Request is properly signed
-func testRequestSigning() {
-    var request = URLRequest(url: URL(string: "https://api.example.com/session/start")!)
-    request.httpMethod = "POST"
-    request.httpBody = "{\"badge\":{\"raw\":\"A1234567\"}}".data(using: .utf8)
-    
-    SecurityManager.shared.signRequest(&request)
-    
-    XCTAssertNotNil(request.value(forHTTPHeaderField: "X-Request-Timestamp"))
-    XCTAssertNotNil(request.value(forHTTPHeaderField: "X-Request-Nonce"))
-    XCTAssertNotNil(request.value(forHTTPHeaderField: "X-Request-Signature"))
-    XCTAssertNotNil(request.value(forHTTPHeaderField: "X-Device-Binding"))
-}
-
-// Test: Signature verification succeeds with correct key
-func testSignatureVerificationSucceeds() {
-    let result = SecurityManager.shared.verifySignature(
-        signature: "abc123...", // valid signature
-        timestamp: String(Int(Date().timeIntervalSince1970)),
-        nonce: UUID().uuidString,
-        method: "POST",
-        url: "https://api.example.com/session/start",
-        body: "{\"badge\":{\"raw\":\"A1234567\"}}".data(using: .utf8)
-    )
-    XCTAssertTrue(result)
-}
-
-// Test: Signature verification fails with wrong key
-func testSignatureVerificationFailsWithWrongKey() {
-    // Use a different signing secret
-    let result = SecurityManager.shared.verifySignature(
-        signature: "wrong_signature",
-        timestamp: String(Int(Date().timeIntervalSince1970)),
-        nonce: UUID().uuidString,
-        method: "POST",
-        url: "https://api.example.com/session/start",
-        body: "{\"badge\":{\"raw\":\"A1234567\"}}".data(using: .utf8)
-    )
-    XCTAssertFalse(result)
-}
-```
-
-### 1.4 BLE Provider
+### 1.3 BLE Provider
 
 ```swift
 // Test: BLE provider initializes correctly

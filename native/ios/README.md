@@ -526,7 +526,7 @@ What the shell uses, and what the server does and does not serve (checked
 | Audit upload | none — `/v1/audit` is a GET. `AuditLogger` keeps a bounded on-device queue (500 in memory, drop-oldest and counted; 1000 on disk) and never re-queues for the network | **no** |
 | Badge enrollment | none — no `/badges` route. `EnrollingViewController` says so and returns to the lock screen | **no** |
 | OIDC token exchange / logout / MDM session (`/api/auth/*`) | none | **no** |
-| Request-signing headers `SecurityManager.signRequest` adds to every call (`X-Request-Signature`, `X-Request-Timestamp`, `X-Request-Nonce`, `X-Device-Binding`) | none READS them — no source under `artifacts/api-server` names any of the four (checked 2026-09-02). Additive until a server-side verifier exists; that verifier is the cloud lane's wire contract. `X-Device-Binding` carries SHA-256 of the device-binding key, never the key (it carried the key itself until 2026-09-02) | **not read** |
+| Request signature | none, and the app sends none | **no** |
 
 The served contract carries no persona or app catalog; a control-plane session
 opens an honest, app-less workspace naming the decision, not invented apps.

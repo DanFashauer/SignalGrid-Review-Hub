@@ -17,7 +17,7 @@
 //   • Supervision-aware — only a SUPERVISED host can actually be kiosked /
 //     restricted / made non-removable, so that is surfaced as `enforceable`.
 
-import type { BaselineState, ComplianceState, Freshness } from "@workspace/signalgrid-core";
+import type { BaselineState, ComplianceState, EstateSubject, Freshness } from "@workspace/signalgrid-core";
 import { parseObservedInstant } from "@workspace/signalgrid-core";
 import type { AccessOutcome } from "./client";
 
@@ -177,6 +177,89 @@ export function normalizeFleetReport(report: FleetHostReport, nowIso: string): F
 /** Normalize a batch of Fleet reports. Deterministic; input order preserved. */
 export function normalizeFleetReports(reports: FleetHostReport[], nowIso: string): FleetSignal[] {
   return reports.map((r) => normalizeFleetReport(r, nowIso));
+}
+
+/** The caller's explicit person/device binding; Fleet does not report account state. */
+export interface FleetEstateAssignment {
+  hostRef: string;
+  subjectId: string;
+  identityEnabled?: boolean;
+}
+
+export interface FleetEstateMapping {
+  subjects: EstateSubject[];
+  /** Reported hosts with no assignment; no synthetic person is invented. */
+  skippedUnassigned: number;
+  /** Assignments for hosts absent from this read, counted independently. */
+  skippedUnknownHosts: number;
+}
+
+/**
+ * Pure Fleet-to-estate mapping. Shared hosts may have multiple explicit assignees.
+ * Unknown account state never enables an identity. Missing evidence stays absent;
+ * the normalizer supplies compliance, and the original check-in is never renewed.
+ * Ambiguous host reports or conflicting account states are refused, not selected
+ * by input order. This neither reads Fleet nor configures a served connector.
+ */
+export function toFleetEstateSubjects(
+  reports: readonly FleetHostReport[],
+  nowIso: string,
+  assignments: readonly FleetEstateAssignment[],
+): FleetEstateMapping {
+  const hosts = new Map<string, FleetHostReport>();
+  for (const report of reports) {
+    if (!report.hostRef.trim() || hosts.has(report.hostRef)) {
+      throw new Error("Fleet estate mapping requires distinct, nonblank host references.");
+    }
+    hosts.set(report.hostRef, report);
+  }
+  const assignedHosts = new Set<string>();
+  const identityStates = new Map<string, EstateSubject["identity"]["state"]>();
+  const subjects: EstateSubject[] = [];
+  let skippedUnknownHosts = 0;
+  for (const assignment of assignments) {
+    if (!assignment.hostRef.trim() || !assignment.subjectId.trim()) {
+      throw new Error("Fleet estate assignments require nonblank host and subject references.");
+    }
+    const report = hosts.get(assignment.hostRef);
+    if (!report) {
+      skippedUnknownHosts += 1;
+      continue;
+    }
+    const state = assignment.identityEnabled === true ? "enabled"
+      : assignment.identityEnabled === false ? "disabled" : "unknown";
+    const previousState = identityStates.get(assignment.subjectId);
+    if (previousState !== undefined && previousState !== state) {
+      throw new Error("Fleet estate assignments contain conflicting account states.");
+    }
+    identityStates.set(assignment.subjectId, state);
+    assignedHosts.add(report.hostRef);
+    const signal = normalizeFleetReport(report, nowIso);
+    subjects.push({
+      identity: {
+        externalRef: assignment.subjectId,
+        displayName: assignment.subjectId,
+        state,
+        assignedRole: "unassigned",
+      },
+      device: {
+        externalRef: report.hostRef,
+        name: report.hostRef,
+        osPlatform: "unknown",
+        osVersion: "unknown",
+        ownerType: "unknown",
+        managementAgent: "unknown",
+      },
+      posture: {
+        identityEnabled: state === "enabled",
+        managed: signal.deviceManaged,
+        compliance: signal.deviceCompliance,
+        lastSyncAt: report.lastSeenAt,
+        sourceReference: signal.sourceReference,
+      },
+    });
+  }
+  return { subjects, skippedUnassigned: hosts.size - assignedHosts.size, skippedUnknownHosts };
 }
 
 export interface FleetSummary {

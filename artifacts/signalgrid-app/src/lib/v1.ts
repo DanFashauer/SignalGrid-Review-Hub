@@ -31,6 +31,14 @@ export function resolveV1Profile(raw: string | undefined): V1Profile {
   return raw.trim().toLowerCase() === "review-demo" ? "review-demo" : "shared-device-gateway";
 }
 
+/**
+ * True when this build may hold the demo keys. vite.config.ts sets the constant, so
+ * a build for any other profile has them removed, not only unused. Plain Node (the
+ * unit tests) has no such constant and reads the review-demo default.
+ */
+export const REVIEW_DEMO_BUILD: boolean =
+  typeof __REVIEW_DEMO_BUILD__ === "undefined" ? true : __REVIEW_DEMO_BUILD__;
+
 // Plain Node (the unit tests) has no `import.meta.env`, hence the optional chaining.
 let profile: V1Profile = resolveV1Profile(import.meta.env?.VITE_SIGNALGRID_PRODUCT_PROFILE);
 
@@ -42,11 +50,24 @@ export function setV1Profile(next: V1Profile): void {
 /** Returns the signed-in session's bearer, or null when nobody is signed in. */
 export type V1TokenSource = () => string | null;
 
-let tokenSource: V1TokenSource | null = null;
+/** The signed-in session a call belongs to. */
+export interface V1Session {
+  /** Aborted when the session ends: its calls stop, and a late answer is dropped. */
+  signal: AbortSignal;
+  /** The server answered 401 or 403 to a call of this session. */
+  refused: (status: 401 | 403) => void;
+}
 
-/** Register the sign-in flow's token source; `null` unregisters it. Read on every call. */
-export function setV1TokenSource(source: V1TokenSource | null): void {
+let tokenSource: V1TokenSource | null = null;
+let session: V1Session | null = null;
+
+/**
+ * Register the sign-in flow's token source; `null` unregisters it. Read on every
+ * call. `held` is the session those calls belong to, when the flow has one to end.
+ */
+export function setV1TokenSource(source: V1TokenSource | null, held: V1Session | null = null): void {
   tokenSource = source;
+  session = held;
 }
 
 /** A `/v1` call was refused locally: no token source and no review-demo branch. */
@@ -69,7 +90,7 @@ function bearerFor(role: V1Role): string {
     if (token) return token;
     throw new V1NotSignedInError();
   }
-  if (profile === "review-demo") {
+  if (REVIEW_DEMO_BUILD && profile === "review-demo") {
     // The review-demo branch, the only place the public-safe demo keys appear.
     // The audit read uses the AUDITOR key and the sync trigger the OWNER key,
     // because the operator role deliberately lacks `audit:read` and
@@ -93,7 +114,34 @@ function bearerFor(role: V1Role): string {
 
 // Mirror main.tsx: relative in dev (Vite proxies /api) and same-origin deploys;
 // prefixed when a hosted build points at a remote api-server.
-const BASE = import.meta.env?.VITE_API_BASE_URL?.trim().replace(/\/+$/, "") ?? "";
+export const V1_BASE = import.meta.env?.VITE_API_BASE_URL?.trim().replace(/\/+$/, "") ?? "";
+
+/** Every `/v1` request with a bearer goes out here. Returns the body of a good answer. */
+async function send(path: string, init: RequestInit, token: string, failure: (detail: string) => string): Promise<unknown> {
+  const held = session;
+  const res = await fetch(`${V1_BASE}${path}`, {
+    ...init,
+    headers: { ...(init.headers ?? {}), authorization: `Bearer ${token}` },
+    // A redirect could carry the bearer to a place nobody chose.
+    ...(held ? { signal: held.signal, redirect: "error" as const } : {}),
+  });
+  held?.signal.throwIfAborted();
+  if (!res.ok) {
+    if (held && (res.status === 401 || res.status === 403)) held.refused(res.status);
+    let detail = `HTTP ${res.status}`;
+    try {
+      const body = await res.json();
+      detail = body.detail || body.message || body.title || detail;
+    } catch {
+      /* non-JSON error body */
+    }
+    // A server or proxy that repeats the request in its answer must not put the bearer on a page.
+    throw new Error(failure(String(detail).replaceAll(token, "[token]")));
+  }
+  const body: unknown = await res.json();
+  held?.signal.throwIfAborted();
+  return body;
+}
 
 export interface V1MatchedRule {
   ruleId: string;
@@ -127,28 +175,12 @@ export interface V1EvaluateRequest {
 
 /** Evaluate one decision against the live `/v1` core. */
 export async function evaluateV1(req: V1EvaluateRequest): Promise<V1Decision> {
-  const token = bearerFor("operator");
-  const res = await fetch(`${BASE}/api/v1/decisions/evaluate`, {
-    method: "POST",
-    headers: {
-      "content-type": "application/json",
-      authorization: `Bearer ${token}`,
-    },
-    body: JSON.stringify(req),
-  });
-
-  if (!res.ok) {
-    let detail = `HTTP ${res.status}`;
-    try {
-      const body = await res.json();
-      detail = body.detail || body.message || body.title || detail;
-    } catch {
-      /* non-JSON error body */
-    }
-    throw new Error(`/v1 evaluate failed — ${detail}`);
-  }
-
-  const json = (await res.json()) as { decision: V1Decision };
+  const json = (await send(
+    `/api/v1/decisions/evaluate`,
+    { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(req) },
+    bearerFor("operator"),
+    (detail) => `/v1 evaluate failed — ${detail}`,
+  )) as { decision: V1Decision };
   return json.decision;
 }
 
@@ -453,16 +485,7 @@ export interface V1AppSessionPlan {
 // for evaluateAppWorkflow, the explicit token its caller passes.
 async function v1<T>(path: string, init: RequestInit, auth: V1Role | { token: string }): Promise<T> {
   const token = typeof auth === "string" ? bearerFor(auth) : auth.token;
-  const res = await fetch(`${BASE}${path}`, {
-    ...init,
-    headers: { ...(init.headers ?? {}), authorization: `Bearer ${token}` },
-  });
-  if (!res.ok) {
-    let detail = `HTTP ${res.status}`;
-    try { const b = await res.json(); detail = b.detail || b.message || b.title || detail; } catch { /* */ }
-    throw new Error(`${path} — ${detail}`);
-  }
-  return (await res.json()) as T;
+  return (await send(path, init, token, (detail) => `${path} — ${detail}`)) as T;
 }
 
 export async function listAppWorkflowIntegrations(): Promise<V1AppIntegration[]> {

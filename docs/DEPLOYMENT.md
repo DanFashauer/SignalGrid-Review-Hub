@@ -114,6 +114,8 @@ part an attacker writes.
 | `PERIPHERAL_ACCESS_TOKEN` | Read-only token for the removable-media/peripheral-control connector. | unset (fixture mode) |
 | `DLP_ACCESS_TOKEN` | Read-only token for the data-protection/DLP posture connector. | unset (fixture mode) |
 
+**The operator console has its own profile, fixed when it is built.** `VITE_SIGNALGRID_PRODUCT_PROFILE` is read by `artifacts/signalgrid-app/vite.config.ts`, not by the server. Unset builds the review-demo console. `shared-device-gateway` builds one without the demo keys: it opens on "Connect to your server" and shows its pages only after the server accepted an access token. The token stays in the tab's memory and is gone after a reload or Disconnect. This is for setup and test; the console has no company sign-in yet. The server decides which tokens it takes: an estate owner or operator token on its default profile, and only a token from the configured identity provider when `SIGNALGRID_PRODUCT_PROFILE=shared-device-gateway`. `Dockerfile.web` sets no profile, so its console is the review-demo one.
+
 **`GRAPH_ACCESS_TOKEN` is now one of the served decision path's inputs; the other nine `*_ACCESS_TOKEN` rows are still library surfaces.** The sentence here used to say the server imported `@workspace/integrations` at all — measured 2026-09-06, and true then. It stopped being true on 2026-09-18: `artifacts/api-server/src/lib/core.ts` imports `@workspace/integrations/graph` and `SIGNALGRID_CORE=estate` reads posture through `resolveGraphPostureConnector`, at boot and on every `SIGNALGRID_ESTATE_REFRESH_SECONDS` pass. Re-measured 2026-09-18:
 
 ```

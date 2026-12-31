@@ -21,6 +21,8 @@ import type { GraphPostureSignal } from "./types";
  *   - only `managed` reads as managed; `retire_pending` and `unknown` do not;
  *   - a device listed more than once keeps the strictest of its rows, whatever their order: managed only
  *     when every row says so, the worst compliance, the oldest sync, and none when one row's is unreadable;
+ *     personal when any row says so, and an unknown owner when the rows disagree in another way; a
+ *     supported OS only when every row's version reads as supported;
  *   - encryption is handed on only when Graph says exactly `true` for a device whose
  *     owner is known and that is listed once. Anything else, a reported `false` included,
  *     stays absent: the core evaluates absent as "unknown", and allow refuses it for every workflow tier;
@@ -108,6 +110,19 @@ function oldestSync(rows: readonly GraphPostureSignal[]): string | null {
   return oldest;
 }
 
+/** Personal when any row says so; else the one owner all rows name; else unknown. */
+function strictestOwner(owners: readonly OwnerType[]): OwnerType {
+  if (owners.includes("personal")) return "personal";
+  const first = owners[0] ?? "unknown";
+  return owners.every((owner) => owner === first) ? first : "unknown";
+}
+
+/** False when any row is too old, true only when every row is supported, else unread. */
+function allSupported(readings: readonly (boolean | undefined)[]): boolean | undefined {
+  if (readings.includes(false)) return false;
+  return readings.every((reading) => reading === true) ? true : undefined;
+}
+
 /** Unread, hidden, medium, high: none of these is low. */
 function isLowRisk(risk: GraphPostureSignal["userRisk"]): boolean {
   return risk === "none" || risk === "low";
@@ -135,9 +150,9 @@ export function toEstateSubjects(
     }
     const listed = rows.get(deviceKey(signal)) ?? [signal];
     const managed = listed.every((row) => row.deviceManagementState === "managed");
-    const ownerType = ownerOf(signal, options.sharedEnrollmentProfiles ?? []);
+    const ownerType = strictestOwner(listed.map((row) => ownerOf(row, options.sharedEnrollmentProfiles ?? [])));
     const encrypted = signal.encrypted === true && ownerType !== "unknown" && listed.length === 1;
-    const osSupported = readOsSupported(signal, options.minimumOsVersions);
+    const osSupported = allSupported(listed.map((row) => readOsSupported(row, options.minimumOsVersions)));
     subjects.push({
       identity: {
         externalRef: signal.subjectId,

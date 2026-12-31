@@ -216,7 +216,7 @@
     "proof:sse-egress": "pnpm --filter @workspace/scripts run proof:sse-egress",
     "proof:sso-session": "pnpm --filter @workspace/scripts run proof:sso-session",
     "proof:task-exception": "pnpm --filter @workspace/scripts run proof:task-exception",
-    "proof:iphone-way": "node scripts/mac/iphone-way-proof.mjs",
+    "test:iphone-way": "node scripts/mac/iphone-way-proof.mjs",
     "proof:telemetry-up": "pnpm --filter @workspace/scripts run proof:telemetry-up",
     "proof:token-binding": "pnpm --filter @workspace/scripts run proof:token-binding",
     "proof:uem": "pnpm --filter @workspace/scripts run proof:uem",

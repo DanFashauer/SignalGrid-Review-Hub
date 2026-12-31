@@ -1,4 +1,4 @@
-import { lazy, Suspense, type ComponentType } from "react";
+import { lazy, Suspense, useEffect, useState, type ComponentType } from "react";
 import { Switch, Route, Router as WouterRouter } from "wouter";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { Toaster } from "@/components/ui/toaster";
@@ -6,6 +6,8 @@ import { TooltipProvider } from "@/components/ui/tooltip";
 import NotFound from "@/pages/not-found";
 import { AppLayout, LAUNCH_NAV } from "@/components/layout/AppLayout";
 import { ErrorBoundary } from "@/components/ErrorBoundary";
+import { ConnectionGate } from "@/components/ConnectionGate";
+import { REVIEW_DEMO_BUILD } from "@/lib/v1";
 
 // Route-level code splitting: each page (and its heavy deps, e.g. the charting
 // library on the dashboard) loads on demand instead of in one monolithic bundle.
@@ -36,8 +38,6 @@ const GridConfig = named(() => import("@/pages/GridConfig"), "GridConfig");
 const GridOverview = named(() => import("@/pages/GridOverview"), "GridOverview");
 const SystemHealth = named(() => import("@/pages/SystemHealth"), "SystemHealth");
 const FacilityGraph = named(() => import("@/pages/FacilityGraph"), "FacilityGraph");
-
-const queryClient = new QueryClient();
 
 /**
  * The console IA law (P0 #239), enforced at the route table: the launch
@@ -153,17 +153,27 @@ function Router() {
   );
 }
 
+// Each mount has its own cache. On the gateway profile a mount is one connection, so
+// what was read with a token goes when that token does.
+function Console() {
+  const [queryClient] = useState(() => new QueryClient());
+  useEffect(() => () => queryClient.clear(), [queryClient]);
+  return (
+    <QueryClientProvider client={queryClient}>
+      <TooltipProvider>
+        <WouterRouter base={import.meta.env.BASE_URL.replace(/\/$/, "")}>
+          <Router />
+        </WouterRouter>
+        <Toaster />
+      </TooltipProvider>
+    </QueryClientProvider>
+  );
+}
+
 function App() {
   return (
     <ErrorBoundary>
-      <QueryClientProvider client={queryClient}>
-        <TooltipProvider>
-          <WouterRouter base={import.meta.env.BASE_URL.replace(/\/$/, "")}>
-            <Router />
-          </WouterRouter>
-          <Toaster />
-        </TooltipProvider>
-      </QueryClientProvider>
+      {REVIEW_DEMO_BUILD ? <Console /> : <ConnectionGate><Console /></ConnectionGate>}
     </ErrorBoundary>
   );
 }

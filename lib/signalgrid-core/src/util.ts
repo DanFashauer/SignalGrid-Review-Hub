@@ -362,3 +362,7 @@ export function classifyFreshness(
   }
   return "expired";
 }
+
+// The validated instant uses milliseconds; retain any finer precision for ties.
+export const subMillisecondDigits = (stamp: string): string =>
+  /\.\d{3}(\d*[1-9])/.exec(stamp)?.[1] ?? "";

@@ -357,6 +357,7 @@ public struct DecisionEvidence: Codable, Hashable, Sendable {
     public let baselineCompliance: String
     public let badgeBinding: String
     public let criticalSignalsPresent: Bool
+    public let badgeEscalation: BadgeEscalationEvidence?
 }
 
 public struct NormalizedSignal: Codable, Hashable, Identifiable, Sendable {

@@ -1,5 +1,5 @@
 import type { MemoryStore } from "./store";
-import { classifyFreshness, deterministicId, parseObservedInstant } from "./util";
+import { classifyFreshness, deterministicId, parseObservedInstant, subMillisecondDigits } from "./util";
 import type { Clock } from "./util";
 import type { AttachState } from "./attach";
 import {
@@ -19,9 +19,6 @@ import {
 export const CUSTODY_FRESH_WINDOW_HOURS = 6;
 export const CUSTODY_STALE_WINDOW_HOURS = 24;
 
-// The validated instant uses milliseconds; retain any finer precision for ties.
-const subMillisecondDigits = (stamp: string): string =>
-  (/\.(\d+)/.exec(stamp)?.[1] ?? "").slice(3).replace(/0+$/, "");
 
 /**
  * A fixture dock/custody event. This is the shape a DockBridge connector would
@@ -132,6 +129,9 @@ export function runDockSync(
         "device",
         device.id,
         pair.category,
+        // Badge attempts need durable observations. The same source reading
+        // re-synced has the same id; later reads and tied conflicts survive.
+        ...(pair.category === "badge_binding" ? [record.observedAt, String(pair.value), record.sourceReference] : []),
       ),
       tenantId: connector.tenantId,
       connectorId: connector.id,
@@ -157,6 +157,12 @@ export function runDockSync(
       );
     });
     if (outOfOrder) {
+      // The one exception to the rule above. An older badge read is still history: dropping it would let a newest-first
+      // batch count fewer failed reads. Latest state does not move, and the run still counts the record as skipped only.
+      for (const signal of signals) {
+        if (signal.category !== "badge_binding" || !Number.isFinite(observedAt)) continue;
+        store.putSignal(signal);
+      }
       recordsSkipped += 1;
       continue;
     }

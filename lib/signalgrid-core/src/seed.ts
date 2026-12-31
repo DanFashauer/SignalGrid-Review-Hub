@@ -9,6 +9,7 @@ import {
   SHARED_DEVICE_RULES_V3,
   SHARED_DEVICE_RULES_V4,
   SHARED_DEVICE_RULES_V5,
+  SHARED_DEVICE_RULES_V6,
 } from "./policy";
 import { MemoryStore } from "./store";
 import type { Clock } from "./util";
@@ -408,10 +409,12 @@ export function seedPolicy(
   // Row 17c (DR-075): the labor-graded successors. V4 = V1 + labor plane, V5 = V3 + labor
   // plane. One becomes active by the same badge-feed test that chose V1 or V3 before; the
   // other is a draft. V1, V2 and V3 are stored unchanged for replay.
+  // #265 (DR-079): badge-feed tenants run V6, the escalation ladder; V5 is superseded.
   const laborVersionId = `${policyId}_v4`;
   const badgeLaborVersionId = `${policyId}_v5`;
-  const activeVersionId = badgeFeedConfigured ? badgeLaborVersionId : laborVersionId;
-  const activeVersionNumber = badgeFeedConfigured ? 5 : 4;
+  const ladderVersionId = `${policyId}_v6`;
+  const activeVersionId = badgeFeedConfigured ? ladderVersionId : laborVersionId;
+  const activeVersionNumber = badgeFeedConfigured ? 6 : 4;
   const version: PolicyVersion = {
     id: versionId,
     tenantId,
@@ -478,10 +481,20 @@ export function seedPolicy(
     tenantId,
     policyId,
     version: 5,
-    status: badgeFeedConfigured ? "active" : "draft",
+    status: badgeFeedConfigured ? "superseded" : "draft",
     rules: SHARED_DEVICE_RULES_V5,
     createdAt,
     digest: ruleSetDigest(SHARED_DEVICE_RULES_V5),
+  });
+  store.putPolicyVersion({
+    id: ladderVersionId,
+    tenantId,
+    policyId,
+    version: 6,
+    status: badgeFeedConfigured ? "active" : "draft",
+    rules: SHARED_DEVICE_RULES_V6,
+    createdAt,
+    digest: ruleSetDigest(SHARED_DEVICE_RULES_V6),
   });
 
   store.putPolicy(policy);
@@ -553,8 +566,8 @@ function seedPolicyTests(
     { name: "local authority withheld → restrict (the control plane revoked this device's authority to act locally)", evidence: { ...base, localAuthorityState: "withheld" }, expectedOutcome: "restrict", expectedReasonCode: "LOCAL_AUTHORITY_WITHHELD" },
     { name: "local authority unverified → still allow (day-one-quiet: only the affirmative withhold fires)", evidence: { ...base, localAuthorityState: "unverified" }, expectedOutcome: "allow", expectedReasonCode: "TRUST_ESTABLISHED" },
     { name: "badge forced removal → deny", evidence: { ...base, badgeBinding: "forced" }, expectedOutcome: "deny", expectedReasonCode: "BADGE_FORCED_REMOVAL" },
-    { name: `badge missing/unknown → ${badgeFeedConfigured ? "step-up" : "allow without a badge feed"} (#263, DR-071)`, evidence: { ...base, badgeBinding: "unknown" }, expectedOutcome: badgeFeedConfigured ? "step_up" : "allow", expectedReasonCode: badgeFeedConfigured ? "BADGE_NOT_PRESENT" : "TRUST_ESTABLISHED" },
-    { name: `badge absent → ${badgeFeedConfigured ? "step-up" : "allow without a badge feed"} (#263, DR-071)`, evidence: { ...base, badgeBinding: "absent" }, expectedOutcome: badgeFeedConfigured ? "step_up" : "allow", expectedReasonCode: badgeFeedConfigured ? "BADGE_NOT_PRESENT" : "TRUST_ESTABLISHED" },
+    { name: `badge missing/unknown → ${badgeFeedConfigured ? "retry" : "allow without a badge feed"} (#265, DR-079)`, evidence: { ...base, badgeBinding: "unknown" }, expectedOutcome: badgeFeedConfigured ? "step_up" : "allow", expectedReasonCode: badgeFeedConfigured ? "BADGE_NOT_PRESENT" : "TRUST_ESTABLISHED" },
+    { name: `badge absent → ${badgeFeedConfigured ? "retry" : "allow without a badge feed"} (#265, DR-079)`, evidence: { ...base, badgeBinding: "absent" }, expectedOutcome: badgeFeedConfigured ? "step_up" : "allow", expectedReasonCode: badgeFeedConfigured ? "BADGE_NOT_PRESENT" : "TRUST_ESTABLISHED" },
     { name: "custody maintenance → restrict", evidence: { ...base, custodyState: "maintenance" }, expectedOutcome: "restrict", expectedReasonCode: "CUSTODY_MAINTENANCE" },
     { name: "SmartDock faulted → restrict", evidence: { ...base, dockState: "faulted" }, expectedOutcome: "restrict", expectedReasonCode: "DOCK_FAULTED" },
     { name: "SmartDock offline → step-up", evidence: { ...base, dockState: "offline" }, expectedOutcome: "step_up", expectedReasonCode: "DOCK_OFFLINE" },

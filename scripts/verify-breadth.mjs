@@ -121,6 +121,7 @@ const STEPS = [
   { name: "Proof: task-exception (WMS/task-plane exceptions, gated)", cmd: ["pnpm", "run", "proof:task-exception"] },
   { name: "Estate server walk, self-check (the five checks can fail, against a pretend server)", cmd: ["node", "scripts/estate-server-walk.mjs", "--self-check"] },
   { name: "Proof: telemetry-up", cmd: ["pnpm", "run", "proof:telemetry-up"] },
+  { name: "Proof: iphone-way (https with the test authority works; no trust, plain http and a wrong name are refused; nothing is left listening)", cmd: ["pnpm", "run", "proof:iphone-way"] },
 ];
 
 // ── Membership enforcement, before anything runs ────────────────────────────

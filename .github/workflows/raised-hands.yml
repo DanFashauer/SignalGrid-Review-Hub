@@ -207,7 +207,7 @@ jobs:
         id: routines
         if: ${{ !cancelled() && github.event_name == 'schedule' }}
         run: node scripts/check-scheduled-routines.mjs > "$RUNNER_TEMP/routines.txt" 2>&1
-      - name: One comment when a job falls silent, one when that is over
+      - name: One comment when the owner's machine falls silent, one when that is over
         if: ${{ !cancelled() && github.event_name == 'schedule' }}
         uses: actions/github-script@v9
         env:
@@ -219,9 +219,9 @@ jobs:
             try {
               output = fs.readFileSync(`${process.env.RUNNER_TEMP}/routines.txt`, "utf8");
             } catch {
-              core.warning("The age check left no output; that counts as silent.");
+              core.warning("The age check left no output; the run is red.");
             }
             core.info(output);
             const { runAlarm } = await import(`${process.env.GITHUB_WORKSPACE}/scripts/routine-silence-alarm.mjs`);
-            const { verdict } = await runAlarm({ github, context, outcome: process.env.ROUTINES_OUTCOME, output });
-            if (verdict === "silent") core.setFailed("A scheduled job is silent, or the age check could not say.");
+            const { red } = await runAlarm({ github, context, outcome: process.env.ROUTINES_OUTCOME, output });
+            if (red) core.setFailed("A scheduled job is silent, or the age check could not say.");

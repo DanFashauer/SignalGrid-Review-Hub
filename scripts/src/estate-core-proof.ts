@@ -30,7 +30,8 @@
 //   7. A Graph-read device can be allowed only when it is healthy and fresh, its
 //      owner is known, Graph says it is encrypted, AND its version meets the line the operator
 //      declared for its system. Without either fact it steps up, on every workflow tier;
-//      so does a standard workflow when the owner is unknown.
+//      so does a standard workflow when the owner is unknown. Neither fact counts for a
+//      user whose risk is not read as none or low, or a device not reported "not jailbroken".
 //
 // --self-test plants two loosenings in the Graph→estate mapping (unknown
 // compliance read as compliant, unknown ownership read as corporate) and passes
@@ -247,13 +248,13 @@ async function main(): Promise<void> {
   ok("a missing profile name never reads as shared", sharedIds([{ ...base, enrollmentProfileName: null }, { ...base, enrollmentProfileName: undefined }], ["Shared ward profile"]).length === 0);
 
   // 7. raw Graph record -> connector -> mapping -> core: allow needs encryption and a version at the declared line
-  const decide = async (raw: Record<string, unknown>, declaredOs = "ios=18.0,android=14", again?: Record<string, unknown>) => {
+  const decide = async (raw: Record<string, unknown>, declaredOs = "ios=18.0,android=14", again?: Record<string, unknown>, riskyUsers: { id: string; riskLevel: string; riskState: string }[] | null = []) => {
     const healthy = {
       id: "d1", userId: "u1", complianceState: "compliant", managementState: "managed", lastSyncDateTime: CLOCK_ISO,
-      managedDeviceOwnerType: "company", isEncrypted: true, operatingSystem: "iOS", osVersion: "18.0",
+      managedDeviceOwnerType: "company", isEncrypted: true, operatingSystem: "iOS", osVersion: "18.0", jailBroken: "False",
     };
     const devices = [{ ...healthy, ...raw }, ...(again ? [{ ...healthy, ...again }] : [])] as GraphManagedDeviceRaw[];
-    const graph = new GraphPostureConnector({ accessToken: "t" }, createMockGraphTransport({ users: [{ id: "u1", accountEnabled: true }], devices, expectedToken: "t" }));
+    const graph = new GraphPostureConnector({ accessToken: "t" }, createMockGraphTransport({ users: [{ id: "u1", accountEnabled: true }], devices, riskyUsers: riskyUsers ?? undefined, expectedToken: "t" }));
     const { subjects } = toEstateSubjects(await graph.fetchPosture(CLOCK_ISO), { minimumOsVersions: parseMinimumOsVersions(declaredOs) ?? undefined });
     const estate = SignalGridCore.fromEstate(fixedClock(CLOCK_ISO), { ...spec(subjects, "fixture"), shiftContextSource: "none" });
     return ["shared-device-session", "med-admin"].map((workflowKey) => estate.evaluate(OPERATOR, { identityRef: "u1", deviceRef: "d1", workflowKey }).outcome).join();
@@ -266,7 +267,7 @@ async function main(): Promise<void> {
     const got = await decide(raw);
     ok(`a healthy, encrypted company device ${name} is allowed`, got === "allow,allow", got);
   }
-  for (const [name, raw, declaredOs, again] of [
+  for (const [name, raw, declaredOs, again, risky] of [
     ["reported unencrypted", { isEncrypted: false }],
     ["with no encryption fact", { isEncrypted: undefined }],
     ["with encryption as the text \"true\"", { isEncrypted: "true" }],
@@ -276,14 +277,26 @@ async function main(): Promise<void> {
     ["on iPadOS when only iOS is declared", { operatingSystem: "iPadOS" }],
     ["with no declared version at all", {}, ""],
     ["listed again without encryption", {}, undefined, { isEncrypted: false }],
+    ["reported jailbroken", { jailBroken: "True" }],
+    ["with jailbreak state Unknown", { jailBroken: "Unknown" }],
+    ["with an empty jailbreak state", { jailBroken: "" }],
+    ["with no jailbreak state", { jailBroken: undefined }],
+    ["for a high-risk user", {}, undefined, undefined, [{ id: "u1", riskLevel: "high", riskState: "atRisk" }]],
+    ["for a medium-risk user", {}, undefined, undefined, [{ id: "u1", riskLevel: "medium", riskState: "atRisk" }]],
+    ["for a user whose risk is hidden", {}, undefined, undefined, [{ id: "u1", riskLevel: "hidden", riskState: "none" }]],
+    ["for a user confirmed compromised", {}, undefined, undefined, [{ id: "u1", riskLevel: "none", riskState: "confirmedCompromised" }]],
+    ["when Graph refuses the risk read (403)", {}, undefined, undefined, null],
   ] as const) {
-    const got = await decide(raw, declaredOs, again);
+    const got = await decide(raw, declaredOs, again, risky && [...risky]);
     ok(`the same device ${name} steps up`, got === "step_up,step_up", got);
   }
   const noOwner = await decide({ managedDeviceOwnerType: undefined });
   ok("a healthy, encrypted device whose owner is unknown steps up on a standard workflow and is denied on a critical one", noOwner === "step_up,deny", noOwner);
+  const lowRisk = await decide({}, undefined, undefined, [{ id: "u1", riskLevel: "low", riskState: "atRisk" }]);
+  ok("a low-risk user keeps allow", lowRisk === "allow,allow", lowRisk);
+  const personalDevice = await decide({ managedDeviceOwnerType: "personal" });
+  ok("a healthy personal device is allowed on a standard workflow and denied on a critical one", personalDevice === "allow,deny", personalDevice);
   for (const [name, raw] of [
-    ["personal", { managedDeviceOwnerType: "personal" }],
     ["non-compliant", { complianceState: "noncompliant" }],
     ["stale", { lastSyncDateTime: "2026-05-01T08:00:00.000Z" }],
   ] as const) {

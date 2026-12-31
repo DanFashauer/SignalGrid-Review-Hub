@@ -27,7 +27,7 @@
 //      `refreshEstateCustody`: a removed badge restricts, a forced removal denies,
 //      a stale read never allows, an estate with no custody connector (and a demo
 //      core) refuses (403), and two runs on one clock mint the same decision ids.
-//   7. Encryption and OS support mapped from a Graph signal move the verdict both ways:
+//   7. Encryption, OS support, jailbreak state and user risk mapped from a Graph signal move the verdict both ways:
 //      losing either, or no longer reading it, ends allow; reading it again restores it.
 //
 // --self-test plants the loosening claim 3 exists to catch: a refresh that reads an
@@ -400,7 +400,7 @@ function main(): void {
       sourceSystem: "microsoft-graph", correlationId: "u:d", observedAt: graphClock.now().toISOString(), subjectId: "graph-user",
       identityStatus: "enabled", userRisk: "none", deviceId: "graph-device", deviceComplianceState: "compliant", deviceManagementState: "managed",
       deviceRegistrationState: "registered", deviceLastSeenAt: graphClock.now().toISOString(), ownership: "corporate",
-      encrypted: true, operatingSystem: "iOS", osVersion: "18.0", ...fields,
+      encrypted: true, operatingSystem: "iOS", osVersion: "18.0", jailBroken: false, ...fields,
     }], { minimumOsVersions: parseMinimumOsVersions(declaredOs) ?? undefined }).subjects;
   const graphCore = SignalGridCore.fromEstate(graphClock, spec(mapGraph({ encrypted: null })));
   const graphVerdict = (): string =>
@@ -419,6 +419,10 @@ function main(): void {
     ["has an unreadable version", { osVersion: "unknown" }],
     ["reports a system nobody declared", { operatingSystem: "iPadOS" }],
     ["has no declared version", {}, ""],
+    ["is reported jailbroken", { jailBroken: true }],
+    ["no longer has a jailbreak state", { jailBroken: null }],
+    ["has a high-risk user", { userRisk: "high" }],
+    ["has a user whose risk is no longer read", { userRisk: "unknown" }],
   ] as const) {
     const restored = refreshGraph({});
     ok(`a refresh with both facts allows, before the device ${name}`, restored === "allow", restored);

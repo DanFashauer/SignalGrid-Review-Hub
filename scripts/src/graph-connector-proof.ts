@@ -454,9 +454,10 @@ checkLiveGateIsolated({
 // Strings, and OS support is the operator's declared line, never a Graph fact. Fail-closed: a value that is not exactly
 // readable, or has no declared line, is absent from the mapped posture, and no reading but `true` counts as encrypted.
 {
-  const read = async (raw: Record<string, unknown>): Promise<GraphPostureSignal> =>
+  const read = async (raw: Record<string, unknown>, riskyUsers: unknown[] | undefined = []): Promise<GraphPostureSignal> =>
     (await new GraphPostureConnector({ accessToken: "t", baseUrl: BASE_URL }, createMockGraphTransport({
-      users: [{ id: "u1", accountEnabled: true }], devices: [{ id: "d1", userId: "u1", ...raw } as GraphManagedDeviceRaw], expectedToken: "t", baseUrl: BASE_URL,
+      users: [{ id: "u1", accountEnabled: true }], devices: [{ id: "d1", userId: "u1", jailBroken: "False", ...raw } as GraphManagedDeviceRaw],
+      riskyUsers: riskyUsers as GraphRiskyUserRaw[] | undefined, expectedToken: "t", baseUrl: BASE_URL,
     })).fetchPosture(OBSERVED_AT))[0]!;
   const minimums = parseMinimumOsVersions("ios=18.9,Android=14,macOS=10.15.3");
   const posture = (signal: GraphPostureSignal, minimumOsVersions = minimums ?? undefined) =>
@@ -483,6 +484,28 @@ checkLiveGateIsolated({
     const p = posture(await read({ operatingSystem, osVersion, complianceState: "compliant" }));
     check(`OS support: ${JSON.stringify(operatingSystem) ?? "no system"} ${JSON.stringify(osVersion)?.slice(0, 20) ?? "no version"} maps to ${want ?? "absent"}`,
       p.osSupported === want && "osSupported" in p === (want !== undefined));
+  }
+  for (const [value, signal] of [
+    ["False", false], ["false", false], ["FALSE", false], ["True", true], ["Unknown", null], ["", null], ["False ", null], ["No", null],
+    [undefined, null], [null, null], [false, null], [0, null],
+  ] as const) {
+    const s = await read({ jailBroken: value, operatingSystem: "iOS", osVersion: "26.0" });
+    check(`jailbreak: ${JSON.stringify(value) ?? "missing"} reads ${signal} and ${signal === false ? "keeps" : "withholds"} OS support`,
+      s.jailBroken === signal && posture(s).osSupported === (signal === false ? true : undefined));
+  }
+  for (const [riskyUsers, risk] of [
+    [[], "none"], [[{ id: "u2", riskLevel: "high", riskState: "atRisk" }], "none"],
+    [[{ id: "u1", riskLevel: "none", riskState: "remediated" }], "none"], [[{ id: "u1", riskLevel: "low", riskState: "atRisk" }], "low"],
+    [[{ id: "u1", riskLevel: "medium", riskState: "atRisk" }], "medium"], [[{ id: "u1", riskLevel: "high", riskState: "atRisk" }], "high"],
+    [[{ id: "u1", riskLevel: "none", riskState: "confirmedCompromised" }], "high"],
+    [[{ id: "u1", riskLevel: "hidden", riskState: "atRisk" }], "unknown"], [[{ id: "u1", riskLevel: "unknownFutureValue", riskState: "atRisk" }], "unknown"],
+    [[{ id: "u1", riskState: "atRisk" }], "unknown"], [[{ id: "u1", riskLevel: "low", riskState: "unknownFutureValue" }], "unknown"], [[{ id: "u1", riskLevel: "none" }], "unknown"],
+    [[{ id: "u1", riskLevel: "high", riskState: "atRisk" }, { id: "u1", riskLevel: "none", riskState: "none" }], "unknown"],
+  ] as const) {
+    const s = await read({ isEncrypted: true, managedDeviceOwnerType: "company" }, [...riskyUsers]);
+    const passes = risk === "none" || risk === "low";
+    check(`user risk: ${JSON.stringify(riskyUsers)} reads ${risk} and ${passes ? "keeps" : "withholds"} encryption`,
+      s.userRisk === risk && posture(s).encrypted === (passes ? true : undefined));
   }
   const compliant = await read({ operatingSystem: "iOS", osVersion: "26.0", complianceState: "compliant", isEncrypted: true, managedDeviceOwnerType: "personal" });
   check("encryption: a device with a known owner, listed once, carries it", posture(compliant).encrypted === true);

@@ -193,6 +193,12 @@ async function buildCore(): Promise<{ core: SignalGridCore; estate: EstateRead |
     { mode: resolution.mode, tenant: base.tenant.slug, subjects: mapped.subjects.length, skippedOwnerless: mapped.skippedOwnerless },
     "estate core: posture read at boot",
   );
+  if (base.shiftContextSource !== "none") {
+    logger.warn(
+      { shiftContextSource: base.shiftContextSource ?? "undeclared" },
+      "estate core: no shift reading is connected; no decision can be allow until one is connected. Set SIGNALGRID_ESTATE_SHIFT_CONTEXT_SOURCE=none only if this estate has no shift system; do not use none when a shift system needs checking.",
+    );
+  }
   try {
     const estateCore = SignalGridCore.fromEstate(
       clock,

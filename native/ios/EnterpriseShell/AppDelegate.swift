@@ -7,6 +7,8 @@ class AppDelegate: UIResponder, UIApplicationDelegate {
         _ application: UIApplication,
         didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?
     ) -> Bool {
+        // Before anything can ask for a decision.
+        DecisionTrace.write = AuditLogger.writeTrace
         // Initialize core services
         _ = SessionStateManager.shared
         _ = KeychainService.shared

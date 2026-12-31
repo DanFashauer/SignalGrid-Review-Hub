@@ -80,7 +80,8 @@ a new one until it is named here.
   `scripts/lab/`), `scripts/fixture-idp.mjs` and its compose file,
   `scripts/playwright.config.ts` (builds and serves the web surfaces for the
   browser tests), `scripts/mac/mcp-up.sh` (builds and starts the MCP server),
-  `scripts/mac/desktop-window-smoke.sh`, `scripts/mac/ios-shell-repair.sh`, and
+  `scripts/mac/desktop-window-smoke.sh`, `scripts/mac/ios-shell-repair.sh`,
+  `scripts/mac/ios-decision-walk.sh` with its `.mjs`, and
   `scripts/verify-breadth.mjs`, whose steps are product proofs and one design
   check.
 - **Read by the product's own code:** `scripts/launch-profile.mjs`. The MCP server

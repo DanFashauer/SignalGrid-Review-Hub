@@ -6,12 +6,8 @@ import CoreFoundation // Darwin's Foundation re-exports this; swift-corelibs-fou
 // Transcribed 2026-09-26 from `native/android/core/src/main/kotlin/com/signalgrid/assist/
 // core/AssistOutcome.kt` and `AssistWire.kt` (the Rust twin is `native/desktop/core`), and
 // held to the SAME shared cases as both: `native/shared/assist-wire-conformance.json`,
-// replayed by `EnterpriseShellTests/AssistWireConformanceTests.swift`. Until then iOS was
-// carved out of those vectors (BUILD_BACKLOG / plan row 48) because the shell ports the
-// decision engine instead of consuming `/v1/authorize`. It still does not CALL that route
-// — its live wire is `POST /v1/app-workflows/evaluate` (`DecisionService.swift`) — so this
-// is a conformant client with no caller yet; wiring the shell to the Assist wire is a
-// product change (DR-007 / DR-023 territory), stated here rather than implied done.
+// replayed by `EnterpriseShellTests/AssistWireConformanceTests.swift`. Its caller is
+// `RemoteDecisionService` in `DecisionService.swift`, which posts to `/api/v1/authorize`.
 //
 // THIS FILE DOES NOT DECIDE ANYTHING. It parses a decision the server already made and
 // shapes it for display. The failure that matters is not a crash — a crash is loud and

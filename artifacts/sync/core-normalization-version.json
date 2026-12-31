@@ -1,7 +1,7 @@
 {
   "schema": "signalgrid.core-normalization-version/1",
-  "version": 45,
-  "sourcesDigest": "27ed5f18cf418b4ef03c1d48e611abaeec05011f713de7b127c9ad0a37cd90d0",
+  "version": 47,
+  "sourcesDigest": "b987605603fdcff99568ae7b16f233a1bdfa3fef034be17263442960efb65ca8",
   "sources": [
     {
       "path": "lib/signalgrid-core/src/attach.ts",
@@ -37,7 +37,7 @@
     },
     {
       "path": "lib/signalgrid-core/src/shift.ts",
-      "sha256": "69cdb4fd9297e878de4c3570a2b7fc24128f12a86527b37938848fa52f1f5ed3"
+      "sha256": "5ef6646b62ec6b39fa6ec753aa15ebba3ce52541f60a2ab490189bb8eb3dd2c7"
     },
     {
       "path": "lib/signalgrid-core/src/store.ts",
@@ -45,7 +45,7 @@
     },
     {
       "path": "lib/signalgrid-core/src/types.ts",
-      "sha256": "0b8f221ca7baf5e31216ccb1ad935fa0185fb0d6977872fe07b652d0c73f1ffd"
+      "sha256": "b6455d38a3ef8ccb107e2dd99d4856d9e4ad2dd0cbb26447b7bee667013d3879"
     },
     {
       "path": "lib/signalgrid-core/src/util.ts",

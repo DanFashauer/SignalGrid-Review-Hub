@@ -109,7 +109,7 @@ router.post("/v1/decisions/evaluate", async (req: Request, res: Response, next: 
  *
  * WHY A SECOND ROUTE AND NOT A SECOND FIELD. A host app on a shared device obeys
  * ONE word — allow / step_up / restrict / deny — and must fail closed on anything
- * else. The 75 shared conformance vectors (native/shared/assist-wire-conformance.json)
+ * else. The 82 shared conformance vectors (native/shared/assist-wire-conformance.json)
  * bind exactly that contract: top-level `assist`, the four-word vocabulary, unknown
  * fields tolerated, any non-2xx read as deny. EvaluateResult carries policy ids,
  * matched rules and an evidence reference a host app never needs and must not
@@ -121,7 +121,9 @@ router.post("/v1/decisions/evaluate", async (req: Request, res: Response, next: 
  * strings by construction (lib/signalgrid-core/src/types.ts), so no mapping table
  * can drift. `reasons` is the engine's reasonCodes verbatim. The standard envelope
  * fields (requestId, timestamp) ride along at top level; the vectors prove every
- * client tolerates unknown top-level fields.
+ * client tolerates unknown top-level fields. `basis` says what the device facts rest on
+ * (live / sample / unknown, `core.decisionBasis`): a client may only ever use it to keep
+ * a check of its own, never to read `assist` as more than it says.
  */
 router.post("/v1/authorize", async (req: Request, res: Response, next: NextFunction) => {
   try {
@@ -141,6 +143,7 @@ router.post("/v1/authorize", async (req: Request, res: Response, next: NextFunct
         assist: result.outcome,
         decisionId: result.decisionId,
         reasons: result.reasonCodes,
+        basis: core.decisionBasis(token(req), result.decisionId),
       }),
     );
   } catch (err) {

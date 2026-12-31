@@ -13,8 +13,9 @@ export function CopyDecisionNumber({ id }: { id: string }) {
       toast({ variant: "destructive", title: "Decision number not copied", description: "Select the number and copy it by hand." });
     }
   }
+  // Its click ends here: the button also stands in a row that opens on a click.
   return (
-    <Button type="button" variant="ghost" size="icon" className="h-7 w-7 shrink-0" aria-label={`Copy decision number ${id}`} onClick={copy}>
+    <Button type="button" variant="ghost" size="icon" className="h-7 w-7 shrink-0" aria-label={`Copy decision number ${id}`} onClick={(e) => { e.stopPropagation(); void copy(); }}>
       <Copy aria-hidden="true" />
     </Button>
   );

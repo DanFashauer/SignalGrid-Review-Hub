@@ -1,4 +1,5 @@
 import type { EstateSubject, IdentityState, OwnerType } from "@workspace/signalgrid-core";
+import { strictestIdentity } from "./posture-connector";
 import type { GraphPostureSignal } from "./types";
 
 /**
@@ -18,6 +19,8 @@ import type { GraphPostureSignal } from "./types";
  *   - `in_grace_period`, `missing` and `unknown` compliance never read as
  *     compliant; only `compliant` does, and only `unknown`/`missing` stay unknown;
  *   - only `managed` reads as managed; `retire_pending` and `unknown` do not;
+ *   - a device listed more than once keeps the strictest of its rows, whatever their order: managed only
+ *     when every row says so, the worst compliance, the oldest sync, and none when one row's is unreadable;
  *   - encryption is handed on only when Graph says exactly `true` for a device whose
  *     owner is known and that is listed once. Anything else, a reported `false` included,
  *     stays absent: the core evaluates absent as "unknown", and allow refuses it for every workflow tier;
@@ -63,18 +66,40 @@ export function parseMinimumOsVersions(text: string): MinimumOsVersions | null {
 /**
  * True or false only when the device is reported not jailbroken, the operator declared this
  * exact `operatingSystem` name and the version reads; else undefined. `iPadOS` is its own name: an `ios` line never covers it.
- * Intune adds the build to macOS versions (`10.15.3 (19D2064)`); only that suffix is dropped.
+ * Intune adds the build to macOS versions (`10.15.3 (19D2064)`); only a release build after a macOS version is dropped.
+ * A beta build ends in a small letter and, like any suffix on another system, leaves the version unread.
  */
 function readOsSupported(signal: GraphPostureSignal, minimums: MinimumOsVersions | undefined): boolean | undefined {
   if (signal.jailBroken !== false) return undefined;
-  const minimum = minimums?.get((signal.operatingSystem ?? "").toLowerCase());
-  const actual = versionComponents((signal.osVersion ?? "").replace(/ \([0-9A-Za-z]+\)$/, ""));
+  const system = (signal.operatingSystem ?? "").toLowerCase();
+  const minimum = minimums?.get(system);
+  const reported = signal.osVersion ?? "";
+  const actual = versionComponents(system === "macos" ? reported.replace(/ \(\d{1,3}[A-Z]\d{1,6}\)$/, "") : reported);
   if (minimum === undefined || actual === null) return undefined;
   for (let i = 0; i < Math.max(minimum.length, actual.length); i += 1) {
     const difference = (actual[i] ?? 0) - (minimum[i] ?? 0);
     if (difference !== 0) return difference > 0;
   }
   return true;
+}
+
+/** Device ids that differ only in letter case are one device. */
+function deviceKey(signal: GraphPostureSignal): string {
+  return String(signal.deviceId).toLowerCase();
+}
+
+function worstCompliance(rows: readonly GraphPostureSignal[]): "compliant" | "non_compliant" | "unknown" {
+  const states = rows.map((row) => row.deviceComplianceState);
+  if (states.some((state) => state === "non_compliant" || state === "in_grace_period")) return "non_compliant";
+  return states.every((state) => state === "compliant") ? "compliant" : "unknown";
+}
+
+/** One row: its own time, as reported. Several: the oldest, or none when one of them cannot be read. */
+function oldestSync(rows: readonly GraphPostureSignal[]): string | null {
+  const times = rows.map((row) => row.deviceLastSeenAt);
+  if (times.length === 1) return times[0] ?? null;
+  const readable = times.filter((time): time is string => typeof time === "string" && !Number.isNaN(Date.parse(time)));
+  return readable.length === times.length ? readable.reduce((a, b) => (Date.parse(b) < Date.parse(a) ? b : a)) : null;
 }
 
 /** Unread, hidden, medium, high: none of these is low. */
@@ -88,28 +113,24 @@ export function toEstateSubjects(
 ): GraphEstateMapping {
   const subjects: EstateSubject[] = [];
   let skippedOwnerless = 0;
-  const rows = new Map<string, number>();
+  const rows = new Map<string, GraphPostureSignal[]>();
   const people = new Map<string, IdentityState>();
-  for (const { deviceId, subjectId, identityStatus, userRisk } of signals) {
-    rows.set(deviceId, (rows.get(deviceId) ?? 0) + 1);
+  for (const signal of signals) {
+    const { subjectId, identityStatus, userRisk } = signal;
+    rows.set(deviceKey(signal), [...(rows.get(deviceKey(signal)) ?? []), signal]);
     if (subjectId === null) continue;
     const vouched = identityStatus === "enabled" && !isLowRisk(userRisk) ? "unknown" : identityStatus;
-    const states = [people.get(subjectId) ?? "enabled", vouched];
-    people.set(subjectId, states.includes("disabled") ? "disabled" : states.includes("unknown") ? "unknown" : "enabled");
+    people.set(subjectId, strictestIdentity([people.get(subjectId) ?? "enabled", vouched]));
   }
   for (const signal of signals) {
     if (signal.subjectId === null) {
       skippedOwnerless += 1;
       continue;
     }
-    const compliance =
-      signal.deviceComplianceState === "compliant"
-        ? "compliant"
-        : signal.deviceComplianceState === "non_compliant" || signal.deviceComplianceState === "in_grace_period"
-          ? "non_compliant"
-          : "unknown";
+    const listed = rows.get(deviceKey(signal)) ?? [signal];
+    const managed = listed.every((row) => row.deviceManagementState === "managed");
     const ownerType = ownerOf(signal, options.sharedEnrollmentProfiles ?? []);
-    const encrypted = signal.encrypted === true && ownerType !== "unknown" && rows.get(signal.deviceId) === 1;
+    const encrypted = signal.encrypted === true && ownerType !== "unknown" && listed.length === 1;
     const osSupported = readOsSupported(signal, options.minimumOsVersions);
     subjects.push({
       identity: {
@@ -124,15 +145,15 @@ export function toEstateSubjects(
         osPlatform: "unknown",
         osVersion: "unknown",
         ownerType,
-        managementAgent: signal.deviceManagementState === "managed" ? "intune" : "unknown",
+        managementAgent: managed ? "intune" : "unknown",
       },
       posture: {
         identityEnabled: signal.identityStatus === "enabled",
-        managed: signal.deviceManagementState === "managed",
-        compliance,
+        managed,
+        compliance: worstCompliance(listed),
         ...(encrypted ? { encrypted } : {}),
         ...(osSupported === undefined ? {} : { osSupported }),
-        lastSyncAt: signal.deviceLastSeenAt,
+        lastSyncAt: oldestSync(listed),
         sourceReference: `${signal.sourceSystem}:managedDevices#${signal.deviceId}`,
       },
     });

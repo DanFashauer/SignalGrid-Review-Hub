@@ -563,6 +563,50 @@ checkLiveGateIsolated({
     check(`user risk: ${JSON.stringify(riskyUsers)} reads ${risk}, leaves the person ${passes ? "enabled" : "unknown"} and the device's encryption alone`,
       s.userRisk === risk && toEstateSubjects([s]).subjects[0]!.identity.state === (passes ? "enabled" : "unknown") && posture(s).encrypted === true);
   }
+  // Only a macOS release build is dropped; every other suffix leaves the version unread.
+  for (const [operatingSystem, osVersion, want] of [
+    ["iOS", "18.9 (22A5282m)", undefined], ["iOS", "19.0 (beta)", undefined], ["iOS", "19.0 (23A341)", undefined], ["Android", "14 (UP1A)", undefined],
+    ["macOS", "10.15.3 (19D2064a)", undefined], ["macOS", "10.15.3 (beta)", undefined], ["macOS", "10.15.3 (19D2064) (19D2064)", undefined],
+    ["macOS", "10.15.4 (19E266)", true],
+  ] as const) {
+    const p = posture(await read({ operatingSystem, osVersion }));
+    check(`OS support: the suffix in ${operatingSystem} ${osVersion} maps to ${want ?? "absent"}`, p.osSupported === want && "osSupported" in p === (want !== undefined));
+  }
+  // A risk row that names nobody may be anybody's: whoever has no row of their own reads unknown.
+  const highRow = { riskLevel: "high", riskState: "atRisk" };
+  for (const id of [undefined, null, 7, "", " ", " u1", {}]) {
+    const own = { id: "u1", riskLevel: "low", riskState: "atRisk" };
+    const [alone, first, last] = [await read({}, [{ ...highRow, id }]), await read({}, [{ ...highRow, id }, own]), await read({}, [own, { ...highRow, id }])];
+    check(`user risk: a high-risk row with id ${JSON.stringify(id) ?? "missing"} makes a person without a row unknown, never none`,
+      alone.userRisk === "unknown" && first.userRisk === "low" && last.userRisk === "low");
+  }
+  check("user risk: an id in other letter case is the same person", (await read({}, [{ ...highRow, id: "U1" }])).userRisk === "high");
+  // The directory: whichever order its rows come in, a conflict keeps the strictest reading.
+  const person = async (users: unknown[], device: Record<string, unknown> = { userId: "u1" }): Promise<string> => {
+    const seen = await Promise.all([users, [...users].reverse()].map(async (rows) =>
+      (await new GraphPostureConnector({ accessToken: "t", baseUrl: BASE_URL }, createMockGraphTransport({
+        users: rows as GraphUserRaw[], devices: [{ id: "d1", ...device } as GraphManagedDeviceRaw], riskyUsers: [], expectedToken: "t", baseUrl: BASE_URL,
+      })).fetchPosture(OBSERVED_AT))[0]!));
+    return seen.map((s) => `${s.identityStatus}/${s.userRisk}`).join();
+  };
+  const on = { id: "u1", accountEnabled: true };
+  const upn = { userPrincipalName: "a@example.test" };
+  for (const [name, users, device, want] of [
+    ["listed once", [on], undefined, "enabled/none"],
+    ["listed twice, both enabled", [on, on], undefined, "enabled/none"],
+    ["listed enabled and disabled", [on, { id: "u1", accountEnabled: false }], undefined, "disabled/none"],
+    ["listed enabled and unstated", [on, { id: "u1" }], undefined, "unknown/none"],
+    ["listed enabled, and disabled in other letter case", [on, { id: "U1", accountEnabled: false }], undefined, "disabled/none"],
+    ["listed beside a disabled row without an id", [on, { accountEnabled: false }], undefined, "unknown/none"],
+    ["found by a sign-in name that two people carry", [{ ...on, ...upn }, { id: "u2", accountEnabled: true, ...upn }], upn, "unknown/unknown"],
+    ["found by a sign-in name that a disabled person also carries", [{ ...on, ...upn }, { id: "u2", accountEnabled: false, ...upn }], upn, "disabled/unknown"],
+    ["whose id and sign-in name point at two people", [on, { id: "u2", accountEnabled: true, ...upn }], { userId: "u1", ...upn }, "unknown/unknown"],
+    ["found by sign-in name and disabled in a second row of the same id", [{ ...on, ...upn }, { id: "u1", accountEnabled: false }], upn, "disabled/none"],
+    ["nowhere in the directory", [{ id: "u2", accountEnabled: true }], undefined, "unknown/unknown"],
+  ] as const) {
+    const got = await person([...users], device);
+    check(`directory: a person ${name} reads ${want} in either order (got ${got})`, got === `${want},${want}`);
+  }
   const compliant = await read({ operatingSystem: "iOS", osVersion: "26.0", complianceState: "compliant", isEncrypted: true, managedDeviceOwnerType: "personal" });
   check("encryption: a device with a known owner, listed once, carries it", posture(compliant).encrypted === true);
   check("encryption: a device whose owner is unknown or unstated maps to absent",

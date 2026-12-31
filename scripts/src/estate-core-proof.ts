@@ -341,6 +341,56 @@ async function main(): Promise<void> {
     const { outcome, reasonCodes } = estate.evaluate(OPERATOR, { identityRef: asks, deviceRef: on, workflowKey: "shared-device-session" });
     return `${outcome} ${reasonCodes.join()}`;
   };
+  // 9. the same faults from the raw answer to the decision: a conflicting directory, a nameless risk row, a beta version
+  const straight = async (users: unknown[], riskyUsers: unknown[], osVersion = "18.0", operatingSystem = "iOS") => {
+    const devices = [{ id: "d1", userId: "u1", complianceState: "compliant", managementState: "managed", lastSyncDateTime: CLOCK_ISO,
+      managedDeviceOwnerType: "company", isEncrypted: true, operatingSystem, osVersion, jailBroken: "False" }] as GraphManagedDeviceRaw[];
+    const graph = new GraphPostureConnector({ accessToken: "t" }, createMockGraphTransport({ users, devices, riskyUsers, expectedToken: "t" } as Parameters<typeof createMockGraphTransport>[0]));
+    const { subjects } = toEstateSubjects(await graph.fetchPosture(CLOCK_ISO), { minimumOsVersions: parseMinimumOsVersions("ios=18.0,macos=10.15.3") ?? undefined });
+    const estate = SignalGridCore.fromEstate(fixedClock(CLOCK_ISO), { ...spec(subjects, "fixture"), shiftContextSource: "none" });
+    const { outcome, reasonCodes } = estate.evaluate(OPERATOR, { identityRef: "u1", deviceRef: "d1", workflowKey: "shared-device-session" });
+    return `${outcome} ${reasonCodes.join()}`;
+  };
+  // A device listed twice: one good row, one worse. The order of the rows never softens the answer.
+  const twice = async (worse: Record<string, unknown>, worseFirst: boolean) => {
+    const row = { id: "d1", userId: "u1", complianceState: "compliant", managementState: "managed", lastSyncDateTime: CLOCK_ISO,
+      managedDeviceOwnerType: "company", isEncrypted: true, operatingSystem: "iOS", osVersion: "18.0", jailBroken: "False" };
+    const devices = (worseFirst ? [{ ...row, ...worse }, row] : [row, { ...row, ...worse }]) as GraphManagedDeviceRaw[];
+    const graph = new GraphPostureConnector({ accessToken: "t" }, createMockGraphTransport({ users: [{ id: "u1", accountEnabled: true }], devices, riskyUsers: [], expectedToken: "t" }));
+    const { subjects } = toEstateSubjects(await graph.fetchPosture(CLOCK_ISO), { minimumOsVersions: parseMinimumOsVersions("ios=18.0") ?? undefined });
+    const estate = SignalGridCore.fromEstate(fixedClock(CLOCK_ISO), { ...spec(subjects, "fixture"), shiftContextSource: "none" });
+    const { outcome, reasonCodes } = estate.evaluate(OPERATOR, { identityRef: "u1", deviceRef: "d1", workflowKey: "shared-device-session" });
+    return `${outcome} ${reasonCodes.join()}`;
+  };
+  for (const [name, worse, want] of [
+    ["unmanaged", { managementState: "unmanaged" }, "restrict DEVICE_UNMANAGED"],
+    ["of unknown management", { managementState: undefined }, "restrict DEVICE_UNMANAGED"],
+    ["never synced", { lastSyncDateTime: undefined }, "restrict POSTURE_MISSING"],
+    ["with an unreadable sync time", { lastSyncDateTime: "x" }, "restrict POSTURE_MISSING"],
+    ["synced a month ago", { lastSyncDateTime: "2026-05-01T08:00:00.000Z" }, null],
+    ["non-compliant", { complianceState: "noncompliant" }, null],
+    ["of unknown compliance", { complianceState: "unknown" }, null],
+  ] as const) {
+    const [first, last] = [await twice(worse, true), await twice(worse, false)];
+    ok(`a device listed twice, once ${name}, gets the same answer in either order and no allow`,
+      first === last && !first.startsWith("allow") && (want === null || first === want), `${first} | ${last}`);
+  }
+  const enabledRow = { id: "u1", accountEnabled: true };
+  const disabledRow = { id: "u1", accountEnabled: false };
+  for (const [name, answer, want] of [
+    ["a person listed once", straight([enabledRow], []), "allow TRUST_ESTABLISHED"],
+    ["a person listed enabled, then disabled", straight([enabledRow, disabledRow], []), "deny IDENTITY_DISABLED"],
+    ["a person listed disabled, then enabled", straight([disabledRow, enabledRow], []), "deny IDENTITY_DISABLED"],
+    ["a high-risk row without an id", straight([enabledRow], [{ riskLevel: "high", riskState: "atRisk" }]), "step_up IDENTITY_STATE_UNKNOWN"],
+    ["a high-risk row with a number as id", straight([enabledRow], [{ id: 1, riskLevel: "high", riskState: "atRisk" }]), "step_up IDENTITY_STATE_UNKNOWN"],
+    ["a person flagged high and none in two rows", straight([enabledRow], [{ id: "u1", riskLevel: "high", riskState: "atRisk" }, { id: "u1", riskLevel: "none", riskState: "none" }]), "step_up IDENTITY_STATE_UNKNOWN"],
+    ["a macOS release build", straight([enabledRow], [], "10.15.3 (19D2064)", "macOS"), "allow TRUST_ESTABLISHED"],
+  ] as const) {
+    const got = await answer;
+    ok(`${name}: ${want}`, got === want, got);
+  }
+  const beta = await straight([enabledRow], [], "18.0 (22A5282m)");
+  ok("an iOS version with a suffix is not read as supported and does not allow", !beta.startsWith("allow"), beta);
   const flagged = (riskLevel: string) => [{ id: "u2", riskLevel, riskState: "atRisk" }];
   for (const [name, risky, want] of [
     ["with no risk", [], "allow TRUST_ESTABLISHED"],

@@ -1,12 +1,6 @@
 import { CoreError, RISK_TIERS, SignalGridCore, singleFlightTick, type Clock, type EstateSpec } from "@workspace/signalgrid-core";
-import {
-  parseMinimumOsVersions,
-  resolveGraphPostureConnector,
-  toEstateSubjects,
-  type GraphPostureConnector,
-  type GraphPostureSignal,
-  type MinimumOsVersions,
-} from "@workspace/integrations/graph";
+import { parseMinimumOsVersions, resolveGraphPostureConnector, toEstateSubjects } from "@workspace/integrations/graph";
+import type { GraphPostureConnector, GraphPostureSignal, MinimumOsVersions } from "@workspace/integrations/graph";
 import { readSecret, outboundSecret, secretInventory } from "@workspace/secrets";
 import { logger } from "./logger";
 

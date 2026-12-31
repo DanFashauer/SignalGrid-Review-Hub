@@ -66,11 +66,12 @@ run_backup() {
   local folder repo before name new="" new_count=0 rc stamp tmp good
   [ -n "${1:-}" ] || refuse "name the folder for the backups: backup.sh <folder>"
   [ -n "${DATABASE_URL:-}" ] || refuse "DATABASE_URL is not set"
-  [ -d "$1" ] || refuse "the folder $1 does not exist"
-  [ -w "$1" ] || refuse "the folder $1 cannot be written"
+  # Not repeated in the message: it may be the database address, given in the wrong place.
+  [ -d "$1" ] || refuse "the folder that was named does not exist"
+  [ -w "$1" ] || refuse "the folder that was named cannot be written"
   command -v pnpm >/dev/null 2>&1 || refuse "pnpm is not on the PATH"
   # pnpm runs the tools from scripts/, so a relative folder would land there.
-  folder=$(cd -- "$1" && pwd -P) || refuse "the folder $1 cannot be opened"
+  folder=$(cd -- "$1" 2>/dev/null && pwd -P) || refuse "the folder that was named cannot be opened"
   repo=$(cd -- "$(dirname -- "$0")/../.." && pwd -P) || refuse "the repository was not found"
 
   { exec 9>>"$folder/.backup.lock"; } 2>/dev/null || refuse "the folder $folder cannot be written"
@@ -113,6 +114,10 @@ EOF
 
   good=$folder/last-good-backup.txt
   tmp=$good.new # only one run at a time gets here
+  # mv would put the record inside a directory of that name and end with 0.
+  if [ -e "$good" ] && [ ! -f "$good" ]; then
+    failed "3, write last-good-backup.txt (that name is taken by something that is not a file; the backup $new itself is good)"
+  fi
   if ! { stamp=$(date -u +%Y-%m-%dT%H:%M:%SZ) && printf '%s %s\n' "$stamp" "$new" > "$tmp" && mv -f -- "$tmp" "$good"; }; then
     failed "3, write last-good-backup.txt (the backup $new itself is good)"
   fi
@@ -208,6 +213,9 @@ $unit|db:verify-backup|$part/signalgrid-stand-in-1.dump|" ]
   try good "$url" "$fx/none"
   [ "$rc" -eq 2 ] && says "does not exist" && [ ! -e "$fx/none" ]
   ok "a folder that does not exist: refused, and not created"
+  try good "$url" "$url"
+  [ "$rc" -eq 2 ] && says "does not exist" && ! says "$url" && [ ! -s "$fx/calls" ]
+  ok "the database address given as the folder: refused, and not repeated"
   if [ "$(id -u)" -eq 0 ]; then
     # Root may write anywhere; a lock file that cannot be opened stands for a read-only folder.
     mkdir -p "$fx/closed/.backup.lock"
@@ -236,6 +244,11 @@ $unit|db:verify-backup|$part/signalgrid-stand-in-1.dump|" ]
   try good "$url" "$dir"
   [ "$rc" -eq 0 ]
   ok "the next run is not blocked by the one before"
+
+  mkdir -p "$fx/taken/last-good-backup.txt"
+  try good "$url" "$fx/taken"
+  [ "$rc" -eq 1 ] && says "FAILED at step 3" && ! says "backup: good" && [ ! -e "$fx/taken/last-good-backup.txt/last-good-backup.txt.new" ]
+  ok "last-good-backup.txt is a directory: ends with 1, nothing is called good"
 
   out=$(cat "$fx/all-output")
   rc=0

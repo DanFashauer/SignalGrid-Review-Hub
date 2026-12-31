@@ -9,6 +9,7 @@
 // keeps, and grades its coherence. SignalGrid punches nobody in or out, edits no
 // schedule, computes no hours, and touches nothing payroll-adjacent.
 
+import { trimTrailingSlashes } from "../../utils/trimTrailingSlashes";
 import {
   ShiftContextConnector,
   type ShiftContextConnectorConfig,
@@ -61,7 +62,7 @@ export function resolveShiftContextConnector(
 
 /** Build a live WFM transport bound to a specific base URL (honors config). */
 export function makeDefaultShiftContextTransport(baseUrl: string): ShiftContextTransport {
-  const root = baseUrl.replace(/\/+$/, "");
+  const root = trimTrailingSlashes(baseUrl);
   return async ({ workerRef, token }) => {
     const res = await fetch(`${root}/${encodeURIComponent(workerRef)}`, {
       method: "GET",

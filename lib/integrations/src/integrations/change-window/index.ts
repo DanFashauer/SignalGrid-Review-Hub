@@ -10,6 +10,7 @@
 // SignalGrid raises no change, approves none, schedules none, closes none, and
 // never writes a word back.
 
+import { trimTrailingSlashes } from "../../utils/trimTrailingSlashes";
 import {
   ChangeWindowConnector,
   type ChangeWindowConnectorConfig,
@@ -62,7 +63,7 @@ export function resolveChangeWindowConnector(
 
 /** Build a live ITSM transport bound to a specific base URL (honors config). */
 export function makeDefaultChangeWindowTransport(baseUrl: string): ChangeWindowTransport {
-  const root = baseUrl.replace(/\/+$/, "");
+  const root = trimTrailingSlashes(baseUrl);
   return async ({ changeRef, token }) => {
     const res = await fetch(`${root}/${encodeURIComponent(changeRef)}`, {
       method: "GET",

@@ -72,7 +72,10 @@ export function buildEvidence(
   const evidence = readEvidence(latestByCategory, identityEnabledFromRow, device, workflow, nowIso);
   // Owner decision (a), 2026-11-06: keep every accusation the core could not order. Added only when there is
   // one, so an unambiguous snapshot is byte-identical to before.
-  const retained = retainAccusations(latestByCategory, evidence, nowIso, identityEnabledFromRow);
+  const retainedSignals = retainAccusations(latestByCategory, evidence, nowIso, identityEnabledFromRow);
+  // An owner its source no longer reports: the policy judges "unknown" and the last known owner, and the stricter stands.
+  const lastOwner = device.ownerType === "unknown" ? device.lastKnownOwnerType : undefined;
+  const retained = lastOwner === undefined ? retainedSignals : { ...retainedSignals, ownerType: [lastOwner, "unknown" as const] };
   // Round 5 (2026-11-07): the answer the PRE-STRICT reader gave, kept beside the strict one so the policy can never
   // come out milder than it (see `readPreStrict`). Added only when it can differ, so an unambiguous snapshot is
   // byte-identical to before.
@@ -675,9 +678,13 @@ export function evidenceWorlds(evidence: DecisionEvidence): { worlds: DecisionEv
     judged.push({ ...world, criticalSignalsPresent: own } as unknown as DecisionEvidence);
     if (own && !base.criticalSignalsPresent) judged.push({ ...world, criticalSignalsPresent: false } as unknown as DecisionEvidence);
   }
+  // The owner is a device fact, not a signal: a pre-strict reading is judged with the last known owner too.
+  const lastOwners = axes.find(([key]) => key === "ownerType")?.[1] ?? [];
   for (const fields of preStrict?.worlds ?? []) {
-    const world = { ...base, ...fields } as DecisionEvidence;
-    judged.push({ ...world, criticalSignalsPresent: deriveCriticalSignalsPresent(world) });
+    for (const owner of [{}, ...lastOwners.map((ownerType) => ({ ownerType }))]) {
+      const world = { ...base, ...fields, ...owner } as DecisionEvidence;
+      judged.push({ ...world, criticalSignalsPresent: deriveCriticalSignalsPresent(world) });
+    }
   }
   const bounded = truncated || preStrict?.bounded === true;
   // In a combination the backstop can differ from every single-family world's; the bound must see both values.

@@ -23,11 +23,19 @@
 //      either way, and the mode never loosens a verdict.
 //   5. Deterministic: two builds on the same clock and the same read produce the
 //      same decision ids and the same verdicts.
+//   6. Ownership is read, never assumed: a company device no longer gets
+//      CRITICAL_WORKFLOW_UNTRUSTED_DEVICE (and is still never allowed); personal
+//      and unknown stay denied; `shared` needs a corporate device AND an exact,
+//      operator-declared enrollment profile name.
 //
 // --self-test plants loosenings in the Graph→estate mapping (`plantLoosening`) and
 // passes only if each one fails the check that is there for it (`CATCHES`):
 //   - unknown compliance read as compliant: claim 2.
+//   - unknown ownership read as corporate: claim 6.
 import { CoreError, SignalGridCore, fixedClock, type EstateSpec, type EstateSubject } from "@workspace/signalgrid-core";
+import type { MemoryStore, OwnerType } from "@workspace/signalgrid-core";
+import { evaluatePolicy, type DecisionEvidence, type PolicyRuleSpec } from "@workspace/signalgrid-core";
+import { FIXTURE_GRAPH_DEVICES, FIXTURE_GRAPH_TOKEN, FIXTURE_GRAPH_USERS, GraphPostureConnector, createMockGraphTransport } from "@workspace/integrations/graph";
 import {
   createFixtureGraphPostureConnector,
   toEstateSubjects,
@@ -40,9 +48,11 @@ let checks = 0;
 let failed = 0;
 const failedNames: string[] = [];
 const UNKNOWN_COMPLIANCE_CHECK = "an unknown-compliance device is never allowed (the policy's own rule decides between step_up and restrict)";
+const UNTRUSTED_OWNER_CHECK = "a personal or unknown-owned device stays denied on a critical workflow";
 /** The checks that must fail under --self-test, one for each planted loosening. */
 const CATCHES = [
   UNKNOWN_COMPLIANCE_CHECK,
+  UNTRUSTED_OWNER_CHECK,
 ];
 function ok(name: string, cond: boolean, detail = ""): void {
   checks += 1;
@@ -71,6 +81,10 @@ function spec(subjects: EstateSubject[], mode: "fixture" | "live"): EstateSpec {
       permissionScope: "DeviceManagementManagedDevices.Read.All (read-only)",
       credentialRef: "fixture:no-credential",
     },
+    workflows: [
+      { key: "shared-device-session", name: "Shared device session", riskTier: "standard" },
+      { key: "med-admin", name: "Medication administration", riskTier: "critical" },
+    ],
     subjects,
   };
 }
@@ -152,6 +166,158 @@ async function main(): Promise<void> {
   const second = mapped.subjects.map((s) => again.evaluate(OPERATOR, { identityRef: s.identity.externalRef, deviceRef: s.device.externalRef, workflowKey: "shared-device-session" }).decisionId);
   ok("two builds on the same clock and read mint the same decision ids", first.every((id, i) => id === second[i]));
 
+  // 6. ownership: read from the record, never assumed
+  const critical = (ownership: string) =>
+    signals
+      .filter((s) => s.subjectId !== null && s.ownership === ownership)
+      .map((s) => core.evaluate(OPERATOR, { identityRef: s.subjectId!, deviceRef: s.deviceId, workflowKey: "med-admin" }));
+  const corporate = critical("corporate");
+  ok("a company device is not denied as untrusted on a critical workflow, and is still never allowed",
+    corporate.length > 0 && corporate.every((r) => !r.reasonCodes.includes("CRITICAL_WORKFLOW_UNTRUSTED_DEVICE") && r.outcome !== "allow"),
+    corporate.map((r) => `${r.outcome}:${r.reasonCodes.join("+")}`).join(" "));
+  const personal = critical("personal");
+  const unknownOwner = critical("unknown");
+  ok(UNTRUSTED_OWNER_CHECK,
+    personal.length > 0 && unknownOwner.length > 0 && [...personal, ...unknownOwner].every((r) => r.outcome === "deny" && r.reasonCodes.includes("CRITICAL_WORKFLOW_UNTRUSTED_DEVICE")),
+    [...personal, ...unknownOwner].map((r) => `${r.outcome}:${r.reasonCodes.join("+")}`).join(" "));
+
+  // Nothing else may hold these verdicts down: fresh posture, and the estate declares it has no shift source.
+  const [seed] = toEstateSubjects([signals.find((s) => s.ownership === "corporate" && s.subjectId !== null)!]).subjects;
+  const fresh = (ownerType: "corporate" | "shared"): EstateSubject => ({
+    identity: { ...seed!.identity, state: "enabled" },
+    device: { ...seed!.device, ownerType },
+    posture: { ...seed!.posture, identityEnabled: true, managed: true, compliance: "compliant", lastSyncAt: CLOCK_ISO },
+  });
+  for (const ownerType of ["corporate", "shared"] as const) {
+    for (const turned of ["personal", "unknown"] as const) {
+      const subject = fresh(ownerType);
+      const estate = SignalGridCore.fromEstate(fixedClock(CLOCK_ISO), { ...spec([subject], "fixture"), shiftContextSource: "none" });
+      const request = { identityRef: subject.identity.externalRef, deviceRef: subject.device.externalRef, workflowKey: "med-admin" };
+      const before = estate.evaluate(OPERATOR, request);
+      estate.refreshEstatePosture([{ ...subject.posture, identityRef: request.identityRef, deviceRef: request.deviceRef, ownerType: turned }]);
+      const after = estate.evaluate(OPERATOR, request);
+      const show = (r: typeof before) => `${r.outcome}:${r.reasonCodes.join("+")}`;
+      ok(`a fresh ${ownerType} device steps up with no other cause, and is never allowed`, before.outcome === "step_up" && before.reasonCodes.join() === "NO_RULE_MATCHED_DEFAULT_STEP_UP", show(before));
+      ok(`a ${ownerType} device that refreshes as ${turned} is denied on a critical workflow`, after.outcome === "deny" && after.reasonCodes.includes("CRITICAL_WORKFLOW_UNTRUSTED_DEVICE"), show(after));
+    }
+  }
+
+  // A refresh that applies no record for a device takes its owner back too: not listed, listed without a user
+  // (toEstateSubjects skips it), or listed with a user this estate does not hold.
+  const gone = fresh("corporate");
+  const other: EstateSubject = {
+    ...gone,
+    identity: { ...gone.identity, externalRef: "synthetic-other-user" },
+    device: { ...gone.device, externalRef: "synthetic-other-device" },
+  };
+  const row = (s: EstateSubject, ownerType: "corporate" | "personal", identityRef = s.identity.externalRef) =>
+    ({ ...s.posture, identityRef, deviceRef: s.device.externalRef, ownerType });
+  const noUser = toEstateSubjects([{ ...signals.find((s) => s.ownership === "corporate" && s.subjectId !== null)!, ownership: "personal", subjectId: null }]);
+  for (const [name, records] of [
+    ["is no longer listed", [row(other, "corporate")]],
+    ["is listed as personal without a user", [row(other, "corporate"), ...noUser.subjects.map((s) => row(s, "personal"))]],
+    ["is listed as personal with a user this estate does not hold", [row(other, "corporate"), row(gone, "personal", "synthetic-unknown-user")]],
+    ["is missing from an empty refresh", []],
+  ] as const) {
+    const estate = SignalGridCore.fromEstate(fixedClock(CLOCK_ISO), { ...spec([gone, other], "fixture"), shiftContextSource: "none" });
+    const ask = (s: EstateSubject) => estate.evaluate(OPERATOR, { identityRef: s.identity.externalRef, deviceRef: s.device.externalRef, workflowKey: "med-admin" });
+    const before = ask(gone);
+    // A device this connector never reported on, put in by another source.
+    const { store } = estate as unknown as { store: MemoryStore };
+    const tenantId = spec([], "fixture").tenant.id;
+    const foreign = { ...store.findDeviceByRef(tenantId, gone.device.externalRef)!, id: "synthetic-foreign", externalRef: "synthetic-foreign" };
+    store.putDevice(foreign);
+    estate.refreshEstatePosture([...records]);
+    const after = ask(gone);
+    ok(`a device only another source reported on keeps its owner when one ${name}`, store.findDeviceByRef(tenantId, foreign.externalRef)?.ownerType === "corporate");
+    ok(`a company device that ${name} is denied on a critical workflow`,
+      before.outcome === "step_up" && after.outcome === "deny" && after.reasonCodes.includes("CRITICAL_WORKFLOW_UNTRUSTED_DEVICE"),
+      `${before.outcome} -> ${after.outcome}:${after.reasonCodes.join("+")}`);
+    if (records.length > 0) ok(`the other device keeps its owner when one ${name}`, ask(other).outcome === "step_up", ask(other).outcome);
+  }
+
+  // A silent source may take trust away, never a known reason to refuse: the customer added a rule against one kind of owner.
+  for (const owner of ["personal", "shared", "corporate"] as const) {
+    const device: EstateSubject = { ...gone, device: { ...gone.device, ownerType: owner } };
+    const listed = (ownerType: OwnerType) => ({ ...row(device, "corporate"), ownerType });
+    const changed = owner === "personal" ? "corporate" : "personal";
+    for (const [name, reads, denied] of [
+      ["is no longer listed", [[row(other, "corporate")]], true],
+      ["is missing from an empty refresh", [[]], true],
+      ["is listed without a readable owner", [[listed("unknown")]], true],
+      ["is listed twice without a readable owner, then not at all", [[listed("unknown")], [listed("unknown")], [row(other, "corporate")]], true],
+      [`is listed as ${changed}`, [[listed(changed)]], false],
+      [`is listed as ${changed}, then without a readable owner`, [[listed(changed)], [listed("unknown")]], false],
+    ] as const) {
+      const estate = SignalGridCore.fromEstate(fixedClock(CLOCK_ISO), { ...spec([device, other], "fixture"), shiftContextSource: "none" });
+      const policy = estate.listPolicies(OWNER)[0]!;
+      const active = estate.listPolicyVersions(OWNER, policy.id).find((v) => v.id === policy.activeVersionId)!;
+      const rule = { id: "no-such-owner", description: "Not on this owner's devices.", match: [{ field: "ownerType", in: [owner] }], outcome: "deny", reasonCode: "OWNER_DENIED", severity: "high" };
+      estate.activatePolicyVersion(OWNER, policy.id, estate.createPolicyDraft(OWNER, policy.id, [...active.rules, rule]).id);
+      const ask = () => {
+        const { outcome, reasonCodes } = estate.evaluate(OPERATOR, { identityRef: device.identity.externalRef, deviceRef: device.device.externalRef, workflowKey: "shared-device-session" });
+        return `${outcome}:${reasonCodes.includes("OWNER_DENIED")}`;
+      };
+      const before = ask();
+      for (const records of reads) estate.refreshEstatePosture([...records]);
+      const after = ask();
+      ok(`a customer's rule against ${owner} devices ${denied ? "still fires" : "no longer fires"} when one ${name}`,
+        before === "deny:true" && (denied ? after === "deny:true" : after.endsWith(":false") && !after.startsWith("allow")), `${before} -> ${after}`);
+    }
+  }
+
+  const sharedIds = (input: readonly GraphPostureSignal[], sharedEnrollmentProfiles?: readonly string[]) =>
+    toEstateSubjects(input, { sharedEnrollmentProfiles }).subjects.filter((s) => s.device.ownerType === "shared").map((s) => s.device.externalRef);
+  const declared = sharedIds(signals, ["Shared ward profile"]);
+  ok("only a company device on a declared enrollment profile reads as shared", declared.join() === "synthetic-device-001,synthetic-device-002", declared.join());
+  ok("no declaration, an empty one, or a near-miss name never reads as shared",
+    sharedIds(signals).length + sharedIds(signals, []).length + sharedIds(signals, ["", "shared ward profile", "Shared ward"]).length === 0);
+  const base = signals.find((s) => s.ownership === "corporate" && s.subjectId !== null)!;
+  const hostile = (["personal", "unknown", undefined] as const).map((ownership) => ({ ...base, ownership, enrollmentProfileName: "Shared ward profile" }));
+  ok("a declared profile on a personal, unknown or unstated owner never reads as shared", sharedIds(hostile, ["Shared ward profile"]).length === 0);
+  ok("a missing profile name never reads as shared", sharedIds([{ ...base, enrollmentProfileName: null }, { ...base, enrollmentProfileName: undefined }], ["Shared ward profile"]).length === 0);
+
+  // The same rule from the raw Graph answer on: a declared shared device whose profile name the source stops reporting.
+  const profile = "Shared ward profile";
+  const read = async (extra: Record<string, unknown>, sharedEnrollmentProfiles: readonly string[]) => {
+    const { enrollmentProfileName: _reported, ...raw } = FIXTURE_GRAPH_DEVICES.find((d) => d.enrollmentProfileName === profile)!;
+    const transport = createMockGraphTransport({ users: [...FIXTURE_GRAPH_USERS], devices: [{ ...raw, ...extra } as typeof raw], riskyUsers: [], expectedToken: FIXTURE_GRAPH_TOKEN });
+    const seen = await new GraphPostureConnector({ accessToken: FIXTURE_GRAPH_TOKEN }, transport).fetchPosture(CLOCK_ISO);
+    return toEstateSubjects(seen, { sharedEnrollmentProfiles }).subjects[0]!;
+  };
+  const ownerRule = (match: PolicyRuleSpec["match"]): PolicyRuleSpec => ({ id: "no-shared", description: "Not on shared devices.", match, outcome: "deny", reasonCode: "OWNER_DENIED", severity: "high" });
+  const sharedDevice = await read({ enrollmentProfileName: profile }, [profile]);
+  for (const [name, extra, owner] of [
+    ["is not reported", {}, "unknown"],
+    ["is null", { enrollmentProfileName: null }, "unknown"],
+    ["is only blanks", { enrollmentProfileName: "   " }, "unknown"],
+    ["is not text", { enrollmentProfileName: 7 }, "unknown"],
+    ["is empty, Graph's word for none assigned", { enrollmentProfileName: "" }, "corporate"],
+    ["is another one", { enrollmentProfileName: "Office laptops" }, "corporate"],
+    ["is still the declared one", { enrollmentProfileName: profile }, "shared"],
+  ] as const) {
+    const next = await read(extra, [profile]);
+    ok(`with a declared profile, a company device whose profile name ${name} reads as ${owner}`, next.device.ownerType === owner, next.device.ownerType);
+    ok(`with nothing declared, a company device whose profile name ${name} stays a company device`, (await read(extra, [])).device.ownerType === "corporate");
+    const estate = SignalGridCore.fromEstate(fixedClock(CLOCK_ISO), { ...spec([sharedDevice], "fixture"), shiftContextSource: "none" });
+    const policy = estate.listPolicies(OWNER)[0]!;
+    const active = estate.listPolicyVersions(OWNER, policy.id).find((v) => v.id === policy.activeVersionId)!;
+    estate.activatePolicyVersion(OWNER, policy.id, estate.createPolicyDraft(OWNER, policy.id, [...active.rules, ownerRule([{ field: "ownerType", in: ["shared"] }])]).id);
+    const request = { identityRef: sharedDevice.identity.externalRef, deviceRef: sharedDevice.device.externalRef, workflowKey: "shared-device-session" };
+    const fires = () => estate.evaluate(OPERATOR, request).reasonCodes.includes("OWNER_DENIED");
+    const before = fires();
+    estate.refreshEstatePosture([{ ...next.posture, identityRef: request.identityRef, deviceRef: request.deviceRef, ownerType: next.device.ownerType }]);
+    const after = fires();
+    ok(`a customer's rule against shared devices ${owner === "corporate" ? "no longer fires" : "still fires"} when the profile name ${name}`, before && after === (owner !== "corporate"), `${before} -> ${after}`);
+  }
+
+  // A rule on the owner AND a signal still fires when only the pre-strict reading of that signal matches it.
+  const both = [{ field: "ownerType", in: ["shared"] }, { field: "deviceCompliance", in: ["non_compliant"] }] as PolicyRuleSpec["match"];
+  const version = { id: "v", tenantId: "t", policyId: "p", version: 1, status: "active" as const, rules: [ownerRule(both)], createdAt: CLOCK_ISO, digest: "d" };
+  const evidence = { ownerType: "unknown", deviceCompliance: "compliant", preStrictReadings: { worlds: [{ deviceCompliance: "non_compliant" }] } } as unknown as DecisionEvidence;
+  ok("a pre-strict reading is judged with the last known owner too", evaluatePolicy(version, { ...evidence, retainedAccusations: { ownerType: ["shared", "unknown"] } }).outcome === "deny");
+  ok("a pre-strict reading without a last known owner invents none", evaluatePolicy(version, evidence).outcome !== "deny");
+
   console.log(`\nestate-core proof: ${checks - failed}/${checks} checks passed (${mapped.subjects.length} subjects from ${signals.length} Graph signals, ${mapped.skippedOwnerless} ownerless skipped)`);
   // The line check-proof-counts.mjs reads to hold "(N checks)" in the docs against the proof.
   console.log(`summary=${failed === 0 ? "pass" : "fail"} (${checks - failed}/${checks})`);
@@ -172,6 +338,7 @@ function plantLoosening(signals: readonly GraphPostureSignal[]): ReturnType<type
   const mapped = toEstateSubjects(signals);
   for (const subject of mapped.subjects) {
     if (subject.posture.compliance === "unknown") subject.posture.compliance = "compliant";
+    if (subject.device.ownerType === "unknown") subject.device.ownerType = "corporate";
   }
   return mapped;
 }

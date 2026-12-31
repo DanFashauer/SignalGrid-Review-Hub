@@ -7,10 +7,12 @@ import {
   type LocalAuthorityGrantState,
   type ManagementHealthState,
   type Connector,
+  type Device,
   type ConnectorSyncRun,
   type NormalizedSignal,
   type SignalCategory,
   type SubjectType,
+  type OwnerType,
 } from "./types";
 
 /** Freshness windows (hours) applied when normalizing posture signals. */
@@ -27,6 +29,8 @@ export interface FixturePostureRecord {
   identityRef: string;
   identityEnabled: boolean;
   managed: boolean;
+  /** Who the source says owns the device. Present, it replaces the stored owner; an estate refresh must state it. */
+  ownerType?: OwnerType;
   compliance: "compliant" | "non_compliant" | "unknown";
   /**
    * Optional: a source that did not read encryption (Graph's managedDevices list
@@ -126,6 +130,7 @@ export function runPostureSync(
       recordsSkipped += 1;
       continue;
     }
+    if (record.ownerType !== undefined) store.putDevice(withOwner(device, record.ownerType));
 
     const postureFreshness = classifyFreshness(
       record.lastSyncAt,
@@ -214,9 +219,16 @@ export function runPostureSync(
   if (isRefresh) {
     for (const device of store.listDevices(connector.tenantId)) {
       const emitted = emittedByDevice.get(device.id) ?? new Set<SignalCategory>();
-      const prior = store
+      const reported = store
         .listSignalsForSubject(connector.tenantId, "device", device.id)
-        .filter((s) => s.connectorId === connector.id && s.value !== null && !emitted.has(s.category));
+        .filter((s) => s.connectorId === connector.id);
+      // The owner is a reported fact too: a device this connector covers and applied no record for
+      // reads as unknown. A device only another source reported on keeps its owner.
+      if (reported.length > 0 && !emittedByDevice.has(device.id) && device.ownerType !== "unknown") {
+        store.putDevice(withOwner(device, "unknown"));
+        retracted += 1;
+      }
+      const prior = reported.filter((s) => s.value !== null && !emitted.has(s.category));
       for (const s of prior) {
         store.putSignal(buildSignal(connector, "device", device.id, s.category, null, nowIso, "unknown", s.sourceReference));
         retracted += 1;
@@ -254,6 +266,13 @@ export function runPostureSync(
   });
 
   return run;
+}
+
+/** The owner as read now. When it can no longer be read, the last one stays beside it, so a rule against it still fires. */
+function withOwner(device: Device, read: OwnerType): Device {
+  const { lastKnownOwnerType, ...rest } = device;
+  const last = device.ownerType === "unknown" ? lastKnownOwnerType : device.ownerType;
+  return { ...rest, ownerType: read, ...(read === "unknown" && last !== undefined ? { lastKnownOwnerType: last } : {}) };
 }
 
 function buildSignal(

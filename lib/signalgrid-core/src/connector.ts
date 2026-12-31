@@ -39,6 +39,8 @@ export interface FixturePostureRecord {
   identityState?: IdentityState;
   /** Who the source says owns the device. Present, it replaces the stored owner; an estate refresh must state it. */
   ownerType?: OwnerType;
+  /** What other rows of the same listing say about the owner, when they disagree. A rule against one of these fires too. */
+  otherOwnerTypes?: readonly OwnerType[];
   compliance: "compliant" | "non_compliant" | "unknown";
   /**
    * Optional: a source that did not read encryption (Graph's managedDevices list
@@ -139,7 +141,7 @@ export function runPostureSync(
       recordsSkipped += 1;
       continue;
     }
-    if (record.ownerType !== undefined) store.putDevice(withOwner(device, record.ownerType));
+    if (record.ownerType !== undefined) store.putDevice(withOwner(device, record.ownerType, record.otherOwnerTypes));
     if (record.identityState !== undefined) {
       store.putIdentity({ ...identity, state: record.identityState });
       statedPeople.add(identity.id);
@@ -292,11 +294,12 @@ export function runPostureSync(
   return run;
 }
 
-/** The owner as read now. When it can no longer be read, the last one stays beside it, so a rule against it still fires. */
-function withOwner(device: Device, read: OwnerType): Device {
-  const { lastKnownOwnerType, ...rest } = device;
-  const last = device.ownerType === "unknown" ? lastKnownOwnerType : device.ownerType;
-  return { ...rest, ownerType: read, ...(read === "unknown" && last !== undefined ? { lastKnownOwnerType: last } : {}) };
+/** The owner as read now, beside it what other rows say. When it, or one of those rows, cannot be read, the last ones stay beside it too, so a rule against them still fires. */
+function withOwner(device: Device, read: OwnerType, others: readonly OwnerType[] = []): Device {
+  const { otherOwnerTypes = [], ...rest } = device;
+  const last = [read, ...others].includes("unknown") ? [device.ownerType, ...otherOwnerTypes] : [];
+  const beside = [...new Set([...others, ...last])].filter((owner) => owner !== read).sort();
+  return { ...rest, ownerType: read, ...(beside.length > 0 ? { otherOwnerTypes: beside } : {}) };
 }
 
 function buildSignal(

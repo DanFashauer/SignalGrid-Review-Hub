@@ -17,9 +17,8 @@ import type { GraphPostureSignal } from "./types";
  *     compliant; only `compliant` does, and only `unknown`/`missing` stay unknown;
  *   - only `managed` reads as managed; `retire_pending` and `unknown` do not;
  *   - encryption is handed on only when Graph says exactly `true` for a device whose
- *     owner is known, that is listed once, and whose user's risk reads `none` or `low`.
- *     Anything else, a reported `false` included, stays absent: the core evaluates
- *     absent as "unknown", and allow refuses it for every workflow tier;
+ *     owner is known and that is listed once. Anything else, a reported `false` included,
+ *     stays absent: the core evaluates absent as "unknown", and allow refuses it for every workflow tier;
  *   - a person is `enabled` only when every row that names them says enabled AND reads their
  *     risk as `none` or `low`. A flagged or unread risk makes the PERSON unknown, so it stops
  *     an allow on every device, a colleague's or a shared one included, not only on their own;
@@ -112,7 +111,7 @@ export function toEstateSubjects(
       ownership === "corporate" &&
       !!signal.enrollmentProfileName &&
       (options.sharedEnrollmentProfiles?.includes(signal.enrollmentProfileName) ?? false);
-    const encrypted = signal.encrypted === true && ownership !== "unknown" && rows.get(signal.deviceId) === 1 && isLowRisk(signal.userRisk);
+    const encrypted = signal.encrypted === true && ownership !== "unknown" && rows.get(signal.deviceId) === 1;
     const osSupported = readOsSupported(signal, options.minimumOsVersions);
     subjects.push({
       identity: {

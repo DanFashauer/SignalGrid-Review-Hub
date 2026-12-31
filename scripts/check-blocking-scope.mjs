@@ -49,6 +49,11 @@ export function auditWiring({ preflight, rhYml, live, ci, routines, bench }) {
   check(Boolean(silence) && /^ +if: \$\{\{ !cancelled\(\) && github\.event_name == 'schedule' \}\} *$/m.test(silence) && !/continue-on-error/.test(silence),
     "raised-hands.yml runs check-scheduled-routines.mjs on its schedule (a silent job is red hourly)",
     "raised-hands.yml needs a step, guarded by `!cancelled() && github.event_name == 'schedule'`, that runs `node scripts/check-scheduled-routines.mjs` with its exit code kept");
+  // The comment step is the only thing that reaches a person, so it is held the same way (#1564).
+  const alarm = rh.split(/^ {6}- /m).find((b) => /^ +const \{ red \} = await runAlarm\(\{ github, context, outcome: process\.env\.ROUTINES_OUTCOME, output \}\);$/m.test(b));
+  check(Boolean(alarm) && /^ +if: \$\{\{ !cancelled\(\) && github\.event_name == 'schedule' \}\} *$/m.test(alarm) && /^ +if \(red\) core\.setFailed\(/m.test(alarm) && !/continue-on-error/.test(alarm),
+    "raised-hands.yml comments when the owner's machine falls silent, and stays red for any other failure",
+    "raised-hands.yml needs a step, guarded by `!cancelled() && github.event_name == 'schedule'`, that awaits runAlarm and calls core.setFailed when it says red");
   check(/export function darkSweepBlocks\(/.test(live) && /darkSweepBlocks\(process\.env\)/.test(live),
     "check-ci-liveness.mjs scopes its clock verdicts with darkSweepBlocks(process.env)",
     "check-ci-liveness.mjs must export darkSweepBlocks and apply it to process.env");
@@ -99,6 +104,9 @@ if (process.argv.includes("--self-test")) {
     ["planted: strict gate excluding GitHub checks fails", bad({ ...real, rhYml: real.rhYml.replace("--check --github", "--check") }) === 1],
     ["planted: raised-hands.yml without the scheduled-routines step fails", bad({ ...real, rhYml: real.rhYml.replace(/^ +run: node scripts\/check-scheduled-routines\.mjs.*\n/m, "") }) === 1],
     ["planted: raised-hands.yml scheduled-routines step only in a comment fails", bad({ ...real, rhYml: real.rhYml.replace(/(run: node scripts\/check-scheduled-routines\.mjs)/, "# $1") }) === 1],
+    ["planted: raised-hands.yml without the runAlarm line fails", bad({ ...real, rhYml: real.rhYml.replace(/^.*await runAlarm\(.*\n/m, "") }) === 1],
+    ["planted: raised-hands.yml runAlarm only in a comment fails", bad({ ...real, rhYml: real.rhYml.replace("const { red } = await runAlarm", "// const { red } = await runAlarm") }) === 1],
+    ["planted: raised-hands.yml that ignores the red answer fails", bad({ ...real, rhYml: real.rhYml.replace("if (red) core.setFailed", "if (red) core.warning") }) === 1],
     ["planted: ci-liveness without darkSweepBlocks(process.env) fails", bad({ ...real, live: real.live.replaceAll("darkSweepBlocks(process.env)", "false") }) === 1],
     ["planted: scheduled-routines main path without scopeClockFindings fails", bad({ ...real, routines: real.routines.replace("scopeClockFindings(auditScheduledRoutines(registry, heartbeats, rosterText), process.env)", "auditScheduledRoutines(registry, heartbeats, rosterText)") }) === 1],
     ["planted: bench deciding host-starved by a raw string compare (bypassing starvedDisposition) fails", bad({ ...real, bench: real.bench.replace('starvedDisposition(verdict.reason, hostStarvedMode) === "report"', 'verdict.reason === "host-starved"') }) === 1],

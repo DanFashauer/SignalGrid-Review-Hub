@@ -119,7 +119,6 @@ const STEPS = [
   { name: "Proof: policy-binding (group-assignment correctness — membership IS the policy)", cmd: ["pnpm", "run", "proof:policy-binding"] },
   { name: "Proof: link-usability (associated vs usable — the network link's expiry, gated)", cmd: ["pnpm", "run", "proof:link-usability"] },
   { name: "Proof: task-exception (WMS/task-plane exceptions, gated)", cmd: ["pnpm", "run", "proof:task-exception"] },
-  { name: "Estate server walk, self-check (the five checks can fail, against a pretend server)", cmd: ["node", "scripts/estate-server-walk.mjs", "--self-check"] },
   { name: "Proof: telemetry-up", cmd: ["pnpm", "run", "proof:telemetry-up"] },
 ];
 

@@ -98,8 +98,9 @@ function subject(ref: string, posture: Partial<EstateSubject["posture"]> = {}): 
   };
 }
 
-function record(s: EstateSubject, posture: Partial<EstateSubject["posture"]> = {}): FixturePostureRecord {
+function record(s: EstateSubject, posture: Partial<EstateSubject["posture"]> = {}) {
   return {
+    ownerType: s.device.ownerType,
     deviceRef: s.device.externalRef,
     identityRef: s.identity.externalRef,
     ...s.posture,
@@ -126,7 +127,7 @@ function spec(subjects: EstateSubject[]): EstateSpec {
 }
 
 /** Self-test mutation: the refresh reads an unknown compliance state as compliant. */
-function plant(records: FixturePostureRecord[]): FixturePostureRecord[] {
+function plant<T extends FixturePostureRecord>(records: T[]): T[] {
   if (!SELF_TEST) return records;
   return records.map((r) => (r.compliance === "unknown" ? { ...r, compliance: "compliant" as const } : r));
 }

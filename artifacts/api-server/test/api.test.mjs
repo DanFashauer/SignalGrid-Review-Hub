@@ -50,6 +50,11 @@ const PORT = await freePort();
 const BASE = `http://localhost:${PORT}/api`;
 const here = dirname(fileURLToPath(import.meta.url));
 const serverEntry = resolve(here, "../dist/index.mjs");
+const shiftContextWarningMessage = "estate core: no shift reading is connected; no decision can be allow until one is connected. Set SIGNALGRID_ESTATE_SHIFT_CONTEXT_SOURCE=none only if this estate has no shift system; do not use none when a shift system needs checking.";
+const jsonLogLines = (output) => output.split("\n").slice(0, -1)
+  .filter((line) => line.trim() !== "")
+  .map((line) => JSON.parse(line));
+const shiftContextWarnings = (output) => jsonLogLines(output).filter((entry) => entry.msg === shiftContextWarningMessage);
 
 const KEYS = {
   owner: "sgk_demo_northwind_owner",
@@ -3013,10 +3018,10 @@ async function run() {
   // protection left, so the limit must STAY. Asserting only the exempt half would
   // pass just as well against an unconditional skip, which is the unsafe version.
   // Poll a short-lived server until /healthz answers (shared by every spawned server below).
-  const waitReady = async (port) => {
+  const waitReady = async (port, bootLogged = () => true) => {
     const start = Date.now();
     while (Date.now() - start < 15000) {
-      try { if ((await fetch(`http://localhost:${port}/api/healthz`)).ok) return true; } catch { /* not up yet */ }
+      try { if ((await fetch(`http://localhost:${port}/api/healthz`)).ok && bootLogged()) return true; } catch { /* not up yet */ }
       await new Promise((r) => setTimeout(r, 250));
     }
     return false;
@@ -3345,9 +3350,11 @@ async function run() {
   {
     const PORT11 = await freePort();
     const seedServer = spawn("node", [serverEntry], {
-      env: { ...process.env, PORT: String(PORT11), NODE_ENV: "production", LOG_LEVEL: "info" },
+      env: { ...process.env, PORT: String(PORT11), NODE_ENV: "production", LOG_LEVEL: "info",
+        SIGNALGRID_CORE: "demo", SIGNALGRID_ESTATE_SHIFT_CONTEXT_SOURCE: "configured" },
       stdio: ["ignore", "pipe", "inherit"],
     });
+    const seedClosed = new Promise((r) => seedServer.once("close", r));
     let bootLog = "";
     seedServer.stdout.on("data", (chunk) => { bootLog += String(chunk); });
     try {
@@ -3360,7 +3367,10 @@ async function run() {
         seedJson?.total > 0 && seedJson?.minted === seedJson?.total && seedJson?.failed === 0);
     } finally {
       seedServer.kill("SIGTERM");
+      await seedClosed;
     }
+    check("estate shift-context: demo mode with SOURCE=configured emits no missing-shift warning through close",
+      shiftContextWarnings(bootLog).length === 0);
   }
 
   // ── Twelfth short-lived server: the ESTATE core and its posture refresh loop ──
@@ -3730,10 +3740,24 @@ async function run() {
     // `configured` and UNSET (undeclared) step up with SHIFT_CONTEXT_UNVERIFIED because no
     // labor reading exists; anything else refuses at boot with the fixed message.
     const shiftSourceDecision = async (value) => {
-      const extra = value === undefined ? {} : { SIGNALGRID_ESTATE_SHIFT_CONTEXT_SOURCE: value };
-      const child = spawn("node", [serverEntry], { env: estateEnv(extra), stdio: ["ignore", "ignore", "ignore"] });
+      const env = estateEnv({ SIGNALGRID_TIER: "dev", SIGNALGRID_LIVE_INTEGRATIONS: "false" });
+      if (value === undefined) delete env.SIGNALGRID_ESTATE_SHIFT_CONTEXT_SOURCE;
+      else env.SIGNALGRID_ESTATE_SHIFT_CONTEXT_SOURCE = value;
+      const child = spawn("node", [serverEntry], { env, stdio: ["ignore", "pipe", "inherit"] });
+      const closed = new Promise((r) => child.once("close", r));
+      let bootLog = "";
+      child.stdout.on("data", (chunk) => { bootLog += String(chunk); });
+      const label = value === undefined ? "unset" : JSON.stringify(value);
+      const expectedCount = value === "none" ? 0 : 1;
       try {
-        if (!(await waitReady(PORT12))) return null;
+        // The listening log follows the boot warning on the same stream; a health
+        // response alone does not guarantee stdout has reached this parent yet.
+        if (!(await waitReady(PORT12, () => jsonLogLines(bootLog).some((entry) => entry.msg === "Server listening")))) return null;
+        const warnings = shiftContextWarnings(bootLog);
+        check(`estate shift-context: SOURCE=${label} has ${expectedCount} missing-shift warning before evaluation, with the exact message, warning level and declaration state`,
+          warnings.length === expectedCount && warnings.every((entry) =>
+            entry.msg === shiftContextWarningMessage && entry.level === 40 &&
+            entry.shiftContextSource === (value === "configured" ? "configured" : "undeclared")));
         const res = await fetch(`${BASE12}/v1/decisions/evaluate`, {
           method: "POST",
           headers: { authorization: `Bearer ${ESTATE_OWNER}`, "content-type": "application/json" },
@@ -3742,7 +3766,9 @@ async function run() {
         return (await res.json().catch(() => null))?.decision ?? null;
       } finally {
         child.kill("SIGTERM");
-        await exitOf(child);
+        await closed;
+        check(`estate shift-context: SOURCE=${label} emits exactly ${expectedCount} missing-shift warning through close`,
+          shiftContextWarnings(bootLog).length === expectedCount);
       }
     };
     const declNone = await shiftSourceDecision("none");
@@ -3754,6 +3780,9 @@ async function run() {
     const declUnset = await shiftSourceDecision(undefined);
     check(`estate shift-context: SOURCE unset (undeclared) → step_up SHIFT_CONTEXT_UNVERIFIED — unknown never reads as none (got ${declUnset?.outcome} [${declUnset?.reasonCodes}])`,
       declUnset !== null && declUnset.outcome === "step_up" && declUnset.reasonCodes.includes("SHIFT_CONTEXT_UNVERIFIED"));
+    const declEmpty = await shiftSourceDecision("");
+    check(`estate shift-context: SOURCE empty (undeclared) → step_up SHIFT_CONTEXT_UNVERIFIED (got ${declEmpty?.outcome} [${declEmpty?.reasonCodes}])`,
+      declEmpty !== null && declEmpty.outcome === "step_up" && declEmpty.reasonCodes.includes("SHIFT_CONTEXT_UNVERIFIED"));
     for (const bad of ["None", "NONE", "maybe", " none", "true"]) {
       const badChild = spawn("node", [serverEntry], {
         env: estateEnv({ SIGNALGRID_ESTATE_SHIFT_CONTEXT_SOURCE: bad }),

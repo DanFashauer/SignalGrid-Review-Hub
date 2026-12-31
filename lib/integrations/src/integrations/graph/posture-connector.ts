@@ -44,7 +44,7 @@ export interface GraphConnectorConfig {
   accessToken: string;
   /** Graph base URL. Default the v1.0 endpoint. */
   baseUrl?: string;
-  /** Hard cap on pages followed via `@odata.nextLink` (loop/DoS guard). Default 50. */
+  /** Hard cap on pages followed via `@odata.nextLink` (loop/DoS guard). Default 500. */
   pageLimit?: number;
 }
 
@@ -62,7 +62,7 @@ export class GraphPostureConnector {
   constructor(config: GraphConnectorConfig, transport: GraphTransport) {
     this.accessToken = config.accessToken;
     this.baseUrl = (config.baseUrl ?? "https://graph.microsoft.com/v1.0").replace(/\/$/, "");
-    this.pageLimit = Math.max(1, config.pageLimit ?? 50);
+    this.pageLimit = Math.max(1, config.pageLimit ?? 500);
     this.transport = transport;
   }
 

@@ -34,6 +34,8 @@
 //   - unknown ownership read as corporate: claim 6.
 import { CoreError, SignalGridCore, fixedClock, type EstateSpec, type EstateSubject } from "@workspace/signalgrid-core";
 import type { MemoryStore, OwnerType } from "@workspace/signalgrid-core";
+import { evaluatePolicy, type DecisionEvidence, type PolicyRuleSpec } from "@workspace/signalgrid-core";
+import { FIXTURE_GRAPH_DEVICES, FIXTURE_GRAPH_TOKEN, FIXTURE_GRAPH_USERS, GraphPostureConnector, createMockGraphTransport } from "@workspace/integrations/graph";
 import {
   createFixtureGraphPostureConnector,
   toEstateSubjects,
@@ -274,6 +276,47 @@ async function main(): Promise<void> {
   const hostile = (["personal", "unknown", undefined] as const).map((ownership) => ({ ...base, ownership, enrollmentProfileName: "Shared ward profile" }));
   ok("a declared profile on a personal, unknown or unstated owner never reads as shared", sharedIds(hostile, ["Shared ward profile"]).length === 0);
   ok("a missing profile name never reads as shared", sharedIds([{ ...base, enrollmentProfileName: null }, { ...base, enrollmentProfileName: undefined }], ["Shared ward profile"]).length === 0);
+
+  // The same rule from the raw Graph answer on: a declared shared device whose profile name the source stops reporting.
+  const profile = "Shared ward profile";
+  const read = async (extra: Record<string, unknown>, sharedEnrollmentProfiles: readonly string[]) => {
+    const { enrollmentProfileName: _reported, ...raw } = FIXTURE_GRAPH_DEVICES.find((d) => d.enrollmentProfileName === profile)!;
+    const transport = createMockGraphTransport({ users: [...FIXTURE_GRAPH_USERS], devices: [{ ...raw, ...extra } as typeof raw], riskyUsers: [], expectedToken: FIXTURE_GRAPH_TOKEN });
+    const seen = await new GraphPostureConnector({ accessToken: FIXTURE_GRAPH_TOKEN }, transport).fetchPosture(CLOCK_ISO);
+    return toEstateSubjects(seen, { sharedEnrollmentProfiles }).subjects[0]!;
+  };
+  const ownerRule = (match: PolicyRuleSpec["match"]): PolicyRuleSpec => ({ id: "no-shared", description: "Not on shared devices.", match, outcome: "deny", reasonCode: "OWNER_DENIED", severity: "high" });
+  const sharedDevice = await read({ enrollmentProfileName: profile }, [profile]);
+  for (const [name, extra, owner] of [
+    ["is not reported", {}, "unknown"],
+    ["is null", { enrollmentProfileName: null }, "unknown"],
+    ["is only blanks", { enrollmentProfileName: "   " }, "unknown"],
+    ["is not text", { enrollmentProfileName: 7 }, "unknown"],
+    ["is empty, Graph's word for none assigned", { enrollmentProfileName: "" }, "corporate"],
+    ["is another one", { enrollmentProfileName: "Office laptops" }, "corporate"],
+    ["is still the declared one", { enrollmentProfileName: profile }, "shared"],
+  ] as const) {
+    const next = await read(extra, [profile]);
+    ok(`with a declared profile, a company device whose profile name ${name} reads as ${owner}`, next.device.ownerType === owner, next.device.ownerType);
+    ok(`with nothing declared, a company device whose profile name ${name} stays a company device`, (await read(extra, [])).device.ownerType === "corporate");
+    const estate = SignalGridCore.fromEstate(fixedClock(CLOCK_ISO), { ...spec([sharedDevice], "fixture"), shiftContextSource: "none" });
+    const policy = estate.listPolicies(OWNER)[0]!;
+    const active = estate.listPolicyVersions(OWNER, policy.id).find((v) => v.id === policy.activeVersionId)!;
+    estate.activatePolicyVersion(OWNER, policy.id, estate.createPolicyDraft(OWNER, policy.id, [...active.rules, ownerRule([{ field: "ownerType", in: ["shared"] }])]).id);
+    const request = { identityRef: sharedDevice.identity.externalRef, deviceRef: sharedDevice.device.externalRef, workflowKey: "shared-device-session" };
+    const fires = () => estate.evaluate(OPERATOR, request).reasonCodes.includes("OWNER_DENIED");
+    const before = fires();
+    estate.refreshEstatePosture([{ ...next.posture, identityRef: request.identityRef, deviceRef: request.deviceRef, ownerType: next.device.ownerType }]);
+    const after = fires();
+    ok(`a customer's rule against shared devices ${owner === "corporate" ? "no longer fires" : "still fires"} when the profile name ${name}`, before && after === (owner !== "corporate"), `${before} -> ${after}`);
+  }
+
+  // A rule on the owner AND a signal still fires when only the pre-strict reading of that signal matches it.
+  const both = [{ field: "ownerType", in: ["shared"] }, { field: "deviceCompliance", in: ["non_compliant"] }] as PolicyRuleSpec["match"];
+  const version = { id: "v", tenantId: "t", policyId: "p", version: 1, status: "active" as const, rules: [ownerRule(both)], createdAt: CLOCK_ISO, digest: "d" };
+  const evidence = { ownerType: "unknown", deviceCompliance: "compliant", preStrictReadings: { worlds: [{ deviceCompliance: "non_compliant" }] } } as unknown as DecisionEvidence;
+  ok("a pre-strict reading is judged with the last known owner too", evaluatePolicy(version, { ...evidence, retainedAccusations: { ownerType: ["shared", "unknown"] } }).outcome === "deny");
+  ok("a pre-strict reading without a last known owner invents none", evaluatePolicy(version, evidence).outcome !== "deny");
 
   console.log(`\nestate-core proof: ${checks - failed}/${checks} checks passed (${mapped.subjects.length} subjects from ${signals.length} Graph signals, ${mapped.skippedOwnerless} ownerless skipped)`);
   // The line check-proof-counts.mjs reads to hold "(N checks)" in the docs against the proof.

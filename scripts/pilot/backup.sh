@@ -156,8 +156,9 @@ exit 0
 STUB
   chmod +x "$stub/pnpm" || return 1
 
-  ok() { # ok <name> <0 when true>
-    if [ "$2" -eq 0 ]; then n_ok=$((n_ok + 1)); echo "  ok   - $1"
+  ok() { # ok <name>, right after the test it reports on
+    local result=$?
+    if [ "$result" -eq 0 ]; then n_ok=$((n_ok + 1)); echo "  ok   - $1"
     else n_fail=$((n_fail + 1)); echo "  FAIL - $1" >&2; fi
   }
   try() { # try <mode> <database address> [folder]; sets out and rc
@@ -174,39 +175,39 @@ STUB
 
   try good "$url" "the backups"
   [ "$rc" -eq 0 ] && says "archives in the folder: 1, together 11 bytes"
-  ok "all good: ends with 0 and reports the folder (a relative folder with a space)" $?
+  ok "all good: ends with 0 and reports the folder (a relative folder with a space)"
   part=$(cd -- "$dir" && pwd -P)
   unit=$(cd -- "$(dirname -- "$self")/../.." && pwd -P)
   [ "$(cat "$fx/calls")" = "$unit|db:backup|$part|address
 $unit|db:verify-backup|$part/signalgrid-stand-in-1.dump|" ]
-  ok "both tools ran from the repository root, the check on the new archive and without the address" $?
+  ok "both tools ran from the repository root, the check on the new archive and without the address"
   good_before=$(cat "$dir/last-good-backup.txt")
   case "$good_before" in 2*Z\ signalgrid-stand-in-1.dump) true ;; *) false ;; esac
-  ok "last-good-backup.txt holds the time and the archive's name" $?
+  ok "last-good-backup.txt holds the time and the archive's name"
 
   try backup-fails "$url" "$dir"
   [ "$rc" -eq 1 ] && says "FAILED at step 1" && same_good
-  ok "the backup fails: ends with 1, names step 1, last-good-backup.txt is unchanged" $?
+  ok "the backup fails: ends with 1, names step 1, last-good-backup.txt is unchanged"
   try no-archive "$url" "$dir"
   [ "$rc" -eq 1 ] && says "no new archive" && same_good
-  ok "no new archive appears: ends with 1, last-good-backup.txt is unchanged" $?
+  ok "no new archive appears: ends with 1, last-good-backup.txt is unchanged"
   rm -f -- "$dir"/signalgrid-stand-in-*.dump
   echo older > "$dir/signalgrid-older.dump"
   try check-fails "$url" "$dir"
   [ "$rc" -eq 1 ] && says "FAILED at step 2" && same_good
-  ok "the check fails: ends with 1, names step 2, last-good-backup.txt is unchanged" $?
+  ok "the check fails: ends with 1, names step 2, last-good-backup.txt is unchanged"
   [ -f "$dir/signalgrid-older.dump" ] && says "archives in the folder: 2,"
-  ok "no archive was deleted, also not the one that failed its check" $?
+  ok "no archive was deleted, also not the one that failed its check"
 
   try good "" "$dir"
   [ "$rc" -eq 2 ] && says "DATABASE_URL is not set" && [ ! -s "$fx/calls" ]
-  ok "no DATABASE_URL: refused, no tool was started" $?
+  ok "no DATABASE_URL: refused, no tool was started"
   try good "$url"
   [ "$rc" -eq 2 ] && says "name the folder" && [ ! -s "$fx/calls" ]
-  ok "no folder named: refused" $?
+  ok "no folder named: refused"
   try good "$url" "$fx/none"
   [ "$rc" -eq 2 ] && says "does not exist" && [ ! -e "$fx/none" ]
-  ok "a folder that does not exist: refused, and not created" $?
+  ok "a folder that does not exist: refused, and not created"
   if [ "$(id -u)" -eq 0 ]; then
     # Root may write anywhere; a lock file that cannot be opened stands for a read-only folder.
     mkdir -p "$fx/closed/.backup.lock"
@@ -215,7 +216,7 @@ $unit|db:verify-backup|$part/signalgrid-stand-in-1.dump|" ]
   fi
   try good "$url" "$fx/closed"
   [ "$rc" -eq 2 ] && says "cannot be written" && [ ! -s "$fx/calls" ]
-  ok "a folder that cannot be written: refused" $?
+  ok "a folder that cannot be written: refused"
 
   : > "$fx/calls"
   (cd "$fx" && exec env PATH="$stub:$PATH" FX="$fx" MODE=slow FAKE_URL="$url" DATABASE_URL="$url" \
@@ -225,15 +226,16 @@ $unit|db:verify-backup|$part/signalgrid-stand-in-1.dump|" ]
   while [ ! -e "$fx/started" ] && [ "$i" -lt 200 ]; do sleep 0.05; i=$((i + 1)); done
   try good "$url" "$dir"
   [ -e "$fx/started" ] && [ "$rc" -eq 2 ] && says "still going" && [ ! -s "$fx/calls" ]
-  ok "a second run at the same time: refused, no tool was started" $?
+  ok "a second run at the same time: refused, no tool was started"
   : > "$fx/go"
   wait "$first"
   rc=$?
   [ "$rc" -eq 0 ] && ! same_good
-  ok "the first run finished undisturbed" $?
+  ok "the first run finished undisturbed"
   cat "$fx/first-output" >> "$fx/all-output"
   try good "$url" "$dir"
-  ok "the next run is not blocked by the one before" "$rc"
+  [ "$rc" -eq 0 ]
+  ok "the next run is not blocked by the one before"
 
   out=$(cat "$fx/all-output")
   rc=0
@@ -241,7 +243,8 @@ $unit|db:verify-backup|$part/signalgrid-stand-in-1.dump|" ]
     if says "$part"; then rc=1; fi
   done
   [ -n "$out" ] || rc=1
-  ok "no part of the database address is in any output" "$rc"
+  [ "$rc" -eq 0 ]
+  ok "no part of the database address is in any output"
 
   echo "backup self-test: $n_ok passed, $n_fail failed"
   [ "$n_fail" -eq 0 ]

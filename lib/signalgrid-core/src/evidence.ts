@@ -72,7 +72,10 @@ export function buildEvidence(
   const evidence = readEvidence(latestByCategory, identityEnabledFromRow, device, workflow, nowIso);
   // Owner decision (a), 2026-11-06: keep every accusation the core could not order. Added only when there is
   // one, so an unambiguous snapshot is byte-identical to before.
-  const retained = retainAccusations(latestByCategory, evidence, nowIso, identityEnabledFromRow);
+  const retainedSignals = retainAccusations(latestByCategory, evidence, nowIso, identityEnabledFromRow);
+  // An owner its source no longer reports: the policy judges "unknown" and the last known owner, and the stricter stands.
+  const lastOwner = device.ownerType === "unknown" ? device.lastKnownOwnerType : undefined;
+  const retained = lastOwner === undefined ? retainedSignals : { ...retainedSignals, ownerType: [lastOwner, "unknown" as const] };
   // Round 5 (2026-11-07): the answer the PRE-STRICT reader gave, kept beside the strict one so the policy can never
   // come out milder than it (see `readPreStrict`). Added only when it can differ, so an unambiguous snapshot is
   // byte-identical to before.

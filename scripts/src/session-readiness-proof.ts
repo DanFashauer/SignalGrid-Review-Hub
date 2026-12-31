@@ -176,15 +176,15 @@ check(
   `the clean set is pinned to EXACT shapes (${cleanShapes.size} distinct), not a count`,
   [...cleanShapes].every((shape) => {
     const [origin, risk, elapsed, budget] = shape.split("|");
-    // A reconnected session may grant ONLY when the workflow is not critical — speed
-    // is not reassurance when nothing was torn down.
+    // A critical workflow may grant ONLY with a fresh session — neither a reconnect
+    // nor an unknown origin confirms whose context it carries.
     //
     // The first draft of this conjunct read `origin === "fresh" || origin === "unknown"
     // || origin === "reconnected"`, which accepts every possible value and therefore
     // constrains nothing. It looked like a check and was not one. That is the exact
     // shape of defect the mutation guard exists to find, sitting inside an assertion
     // written to prevent defects.
-    const originOk = origin !== "reconnected" || risk !== "critical";
+    const originOk = risk !== "critical" || origin === "fresh";
     // An elapsed time may grant only inside a posed budget, or with no elapsed time
     // at all. A measured time with NO posed budget is a `monitor`, never a grant.
     const budgetOk =
@@ -196,6 +196,21 @@ check(
   "a reconnected session never grants under a CRITICAL workflow — speed is not reassurance when nothing was torn down",
   !clean.some(({ state }) => state.sessionOrigin === "reconnected" && state.workflowRisk === "critical"),
 );
+
+// Isolate origin: every other input corroborates readiness. Print the actual
+// verdict so the same case is an executed counterexample on the base and the fix.
+{
+  const unknownOrigin = evaluateSessionReadiness({
+    ...SESSION_READINESS_FIXTURES["clinician-ready"]!,
+    sessionOrigin: "unknown",
+  });
+  check(
+    `critical workflow with unknown origin requires step_up / SESSION_ORIGIN_UNKNOWN / unassessed (${unknownOrigin.recommendedAction} / ${unknownOrigin.reasonCode} / ${unknownOrigin.posture})`,
+    unknownOrigin.recommendedAction === "step_up" &&
+      unknownOrigin.reasonCode === "SESSION_ORIGIN_UNKNOWN" &&
+      unknownOrigin.posture === "unassessed",
+  );
+}
 
 // ── 2. THE SAME MEASUREMENT, DIFFERENT WORKFLOW RISK ─────────────────────────
 //
@@ -353,6 +368,7 @@ check(
     APP_DEGRADED: "degraded",
     READINESS_BUDGET_UNPOSED: "degraded",
     SESSION_RECONNECTED_UNVERIFIED: "degraded",
+    SESSION_ORIGIN_UNKNOWN: "unassessed",
   };
   const observed = new Map<string, Set<string>>();
   for (const { verdict } of verdicts) {

@@ -37,6 +37,7 @@ const SPECIFICITY: Record<SessionReadinessReasonCode, number> = {
   READINESS_UNMEASURED_NOT_INSTRUMENTED: 2,
   APP_NOT_USABLE: 3,
   SESSION_RECONNECTED_UNVERIFIED: 4,
+  SESSION_ORIGIN_UNKNOWN: 4,
   READINESS_BUDGET_EXCEEDED: 5,
   APP_DEGRADED: 6,
   READINESS_UNKNOWN: 7,
@@ -200,8 +201,13 @@ export function evaluateSessionReadiness(state: NormalizedSessionReadiness): Ses
   // response: confirm who owns this session before a critical action proceeds.
   // `sso-session` owns the identity-provider side of this question; the two planes can
   // disagree, and that disagreement is a finding rather than noise.
-  if (state.sessionOrigin === "reconnected" && state.workflowRisk === "critical") {
-    candidates.push({ action: "step_up", reason: "SESSION_RECONNECTED_UNVERIFIED" });
+  // An unknown origin cannot confirm a fresh session either. Raise the same bar
+  // without claiming a reconnect was observed.
+  if (state.sessionOrigin !== "fresh" && state.workflowRisk === "critical") {
+    candidates.push({
+      action: "step_up",
+      reason: state.sessionOrigin === "reconnected" ? "SESSION_RECONNECTED_UNVERIFIED" : "SESSION_ORIGIN_UNKNOWN",
+    });
   }
 
   const winner = candidates.reduce<Candidate>(
@@ -241,6 +247,7 @@ function postureFor(winner: Candidate): SessionReadinessPosture {
     winner.reason === "READINESS_PLANE_UNREACHABLE" ||
     winner.reason === "READINESS_UNMEASURED_NOT_INSTRUMENTED" ||
     winner.reason === "READINESS_UNKNOWN" ||
+    winner.reason === "SESSION_ORIGIN_UNKNOWN" ||
     winner.reason === "REPORT_MALFORMED" ||
     winner.reason === "READINESS_BUDGET_UNREADABLE"
   ) {

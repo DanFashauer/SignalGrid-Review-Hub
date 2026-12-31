@@ -53,16 +53,29 @@ names the erased subject and the proof catches it).
   are still undesigned. That remains an open backlog row.
 - **Corrected 2026-12-30: the SQL now runs in CI, on sample data only.** As written on
   2026-09-18, this entry said that every SQL statement was unexercised. Since
-  2026-12-22, part 9 of `scripts/src/decision-store-pg-proof.ts` runs the retention,
-  erasure and export SQL of `PostgresLifecycleStore`, beside the real audit ledger, in
-  CI against a throwaway Postgres with sample data. `pnpm run proof:data-lifecycle`
-  still uses the in-memory implementation. The entry above stands: no service offers
-  deletion and nothing runs it for a customer. No real customer data was ever in it.
-- **The same proof prints 6 KNOWN GAP lines: defects today, not passes.** The two
-  deletes and the audit append are separate commits. When a statement fails part-way,
-  records can be gone without an audit record, and running the job again records zero
-  deletions, which hides the loss (ticket #1481). The proof reproduces this for
-  retention and for erasure, three lines each.
+  2026-12-22 (commit `6b290d21d`), part 9 of `scripts/src/decision-store-pg-proof.ts`
+  runs the SQL of `PostgresLifecycleStore` beside the real audit ledger: retention in
+  its section 9a, export and erasure in 9b. CI runs it against a throwaway Postgres
+  (`.github/workflows/review-hub-ci.yml`, job `durable-persistence`, step "Durable
+  decision-store proof on Postgres"), on records that the proof makes itself.
+  `pnpm run proof:data-lifecycle` still uses an in-memory store (`FakeStore` in
+  `scripts/src/data-lifecycle-proof.ts`). The entry above stands: no service offers
+  deletion and nothing runs it for a customer. No real customer data was ever in it:
+  no customer data has ever existed here (`docs/SECURITY_REVIEW_PACKAGE.md` § 7).
+- **The same proof prints 6 KNOWN GAP lines: defects today, not passes** (its section
+  9c). The two deletes (`deleteDecisions` in `lib/persistence/src/lifecycle.ts`) and
+  the audit append are separate commits. When a statement fails part-way, records can
+  be gone without an audit record (ticket #1481). The lines, as
+  `pnpm run proof:decision-store-pg` printed them on 2026-12-30:
+
+  ```text
+  KNOWN GAP (not a safe result): retention: the second DELETE fails, and the snapshot is gone while its decision is left, with no audit record
+  KNOWN GAP (not a safe result): retention: the audit append fails, and the rows are gone with no audit record
+  KNOWN GAP (not a safe result): retention: running it again records zero deletions, which hides the loss
+  KNOWN GAP (not a safe result): erasure: the second DELETE fails, and the snapshot is gone while its decision is left, with no audit record
+  KNOWN GAP (not a safe result): erasure: the audit append fails, and the rows are gone with no audit record
+  KNOWN GAP (not a safe result): erasure: running it again records zero deletions, which hides the loss
+  ```
 - **Sessions, the audit ledger itself, and the in-memory core are untouched.** The
   per-store inventory below still describes them correctly.
 - **DR-003's intended default is unchanged** and the window constants in

@@ -4,6 +4,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { expect, test, type Page } from "@playwright/test";
+import { resolveGraphPostureConnector } from "@workspace/integrations/graph";
 import { guardEgress } from "./egress-guard";
 
 /**
@@ -79,6 +80,28 @@ const placesHolding = (page: Page, token: string) =>
     const empty = ["databases", "caches", "service workers"].filter((name) => places[name] !== "[]");
     return [...empty, ...Object.keys(places).filter((name) => places[name].includes(secret))];
   }, token);
+
+test("no setting of this computer makes a test server read a real system", async () => {
+  const inherited = {
+    SIGNALGRID_TIER: "prod",
+    SIGNALGRID_LIVE_INTEGRATIONS: "true",
+    GRAPH_ACCESS_TOKEN: "made-up",
+    DATABASE_URL: "postgres://made-up",
+  };
+  const source = (env: NodeJS.ProcessEnv) => resolveGraphPostureConnector(env, () => Promise.reject(new Error("asked"))).mode;
+  expect(source(inherited), "with these settings alone the server would ask").toBe("live");
+
+  // By its address: the config lies outside this project's rootDir, so tsc must not follow it.
+  const config: { default: { webServer: { command: string; env: NodeJS.ProcessEnv }[] } } = await import(new URL("../../playwright.config.ts", import.meta.url).href);
+  const servers = config.default.webServer.filter((s) => s.command.includes("@workspace/api-server run start"));
+  expect(servers).toHaveLength(2);
+  for (const server of servers) {
+    const env: NodeJS.ProcessEnv = { ...inherited, ...server.env };
+    expect(source(env)).toBe("fixture");
+    expect(env.SIGNALGRID_LIVE_INTEGRATIONS).toBe("false"); // the switch every other connector reads
+    expect(env.DATABASE_URL).toBeUndefined();
+  }
+});
 
 test("without a token no page opens, whatever the address, and nothing is asked", async ({ page }) => {
   const asked: string[] = [];

@@ -63,6 +63,15 @@ const chromiumPath =
 // the port was picked freshly or pinned by the caller.
 export const REUSE_SERVERS = !process.env.CI && !process.env.E2E_FRESH_SERVERS;
 
+// Playwright gives a server every setting of the computer it runs on. A real system's address
+// and key among them would make a test server read that system, or write to that database.
+const MADE_UP_DATA_ONLY = {
+  SIGNALGRID_TIER: "dev",
+  SIGNALGRID_LIVE_INTEGRATIONS: "false",
+  GRAPH_ACCESS_TOKEN: undefined, // undefined takes a setting away
+  DATABASE_URL: undefined,
+};
+
 export default defineConfig({
   testDir: "./src/e2e",
   fullyParallel: true,
@@ -118,6 +127,7 @@ export default defineConfig({
       // proxied here, so clientDataJSON.origin is the console origin. rpId
       // "localhost" is a valid registrable suffix of localhost:<port>.
       env: {
+        ...MADE_UP_DATA_ONLY,
         PORT: String(PORTS.api),
         WEBAUTHN_RP_ID: "localhost",
         WEBAUTHN_ORIGIN: `http://localhost:${PORTS.admin}`,
@@ -186,6 +196,7 @@ export default defineConfig({
       command: "pnpm --filter @workspace/api-server run start",
       cwd: repoRoot,
       env: {
+        ...MADE_UP_DATA_ONLY,
         PORT: String(PORTS.estateApi),
         SIGNALGRID_CORE: "estate",
         SIGNALGRID_ESTATE_TENANT: "e2e-estate",

@@ -1,4 +1,4 @@
-import type { EstateSubject, IdentityState } from "@workspace/signalgrid-core";
+import type { EstateSubject, IdentityState, OwnerType } from "@workspace/signalgrid-core";
 import type { GraphPostureSignal } from "./types";
 
 /**
@@ -9,7 +9,9 @@ import type { GraphPostureSignal } from "./types";
  *   - ownership is the connector's reading of `managedDeviceOwnerType`; absent
  *     reads as `unknown`. `shared` needs a corporate device AND an enrollment
  *     profile name exactly matching one the operator declared (Graph has no
- *     shared-device-mode property), never enrollment type or absence;
+ *     shared-device-mode property), never enrollment type or absence. Once a
+ *     profile is declared, a corporate device whose profile name was not reported
+ *     reads as `unknown`: it may be a shared one. "None assigned" is a report;
  *   - a device with no resolvable owner is SKIPPED and counted — an ownerless
  *     device is not a subject the core can decide about, and inventing one
  *     would give every such device a shared synthetic identity;
@@ -106,12 +108,8 @@ export function toEstateSubjects(
         : signal.deviceComplianceState === "non_compliant" || signal.deviceComplianceState === "in_grace_period"
           ? "non_compliant"
           : "unknown";
-    const ownership = signal.ownership ?? "unknown";
-    const shared =
-      ownership === "corporate" &&
-      !!signal.enrollmentProfileName &&
-      (options.sharedEnrollmentProfiles?.includes(signal.enrollmentProfileName) ?? false);
-    const encrypted = signal.encrypted === true && ownership !== "unknown" && rows.get(signal.deviceId) === 1;
+    const ownerType = ownerOf(signal, options.sharedEnrollmentProfiles ?? []);
+    const encrypted = signal.encrypted === true && ownerType !== "unknown" && rows.get(signal.deviceId) === 1;
     const osSupported = readOsSupported(signal, options.minimumOsVersions);
     subjects.push({
       identity: {
@@ -125,7 +123,7 @@ export function toEstateSubjects(
         name: signal.deviceId,
         osPlatform: "unknown",
         osVersion: "unknown",
-        ownerType: shared ? "shared" : ownership,
+        ownerType,
         managementAgent: signal.deviceManagementState === "managed" ? "intune" : "unknown",
       },
       posture: {
@@ -140,4 +138,11 @@ export function toEstateSubjects(
     });
   }
   return { subjects, skippedOwnerless };
+}
+
+function ownerOf(signal: GraphPostureSignal, sharedProfiles: readonly string[]): OwnerType {
+  const ownership = signal.ownership ?? "unknown";
+  if (ownership !== "corporate" || sharedProfiles.length === 0) return ownership;
+  if (signal.enrollmentProfileName) return sharedProfiles.includes(signal.enrollmentProfileName) ? "shared" : "corporate";
+  return signal.enrollmentProfileUnassigned === true ? "corporate" : "unknown";
 }

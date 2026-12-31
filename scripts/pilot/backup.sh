@@ -51,7 +51,7 @@ EOF
 }
 
 # An exclusive kernel lock on descriptor 9. It ends with the processes that hold it, so a
-# killed run never blocks the next one. Linux has flock(1); a Mac has Perl.
+# killed run never blocks the next one. It uses flock(1) where that is installed, else Perl.
 take_lock() {
   if command -v flock >/dev/null 2>&1; then
     flock -n 9

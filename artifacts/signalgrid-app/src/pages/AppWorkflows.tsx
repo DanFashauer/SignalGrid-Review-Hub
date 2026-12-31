@@ -4,6 +4,7 @@ import { Card, CardHeader, CardTitle, CardContent } from "@/components/ui/card";
 import {
   listAppWorkflowIntegrations,
   evaluateAppWorkflow,
+  REVIEW_DEMO_BUILD,
   type AppVertical,
   type V1AppIntegration,
   type V1AppActionPlan,
@@ -21,7 +22,7 @@ const VERTICAL_LABEL: Record<AppVertical, string> = {
 };
 
 // A compliant demo actor + token per live-evaluable vertical (public-safe fixtures).
-const DEMO_ACTOR: Partial<Record<AppVertical, { token: string; identityRef: string; deviceRef: string }>> = {
+const DEMO_ACTOR: Partial<Record<AppVertical, { token: string; identityRef: string; deviceRef: string }>> = !REVIEW_DEMO_BUILD ? {} : {
   healthcare: { token: "sgk_demo_northwind_operator", identityRef: "nurse.compliant", deviceRef: "ipad-ward-01" },
   warehouse: { token: "sgk_demo_atlas_owner", identityRef: "picker.compliant", deviceRef: "handheld-01" },
   global_fleet: { token: "sgk_demo_meridian_owner", identityRef: "driver.compliant", deviceRef: "vehicle-mount-01" },

@@ -1,4 +1,4 @@
-import { CoreError, SignalGridCore, singleFlightTick, type Clock, type EstateSpec } from "@workspace/signalgrid-core";
+import { CoreError, RISK_TIERS, SignalGridCore, singleFlightTick, type Clock, type EstateSpec } from "@workspace/signalgrid-core";
 import {
   parseMinimumOsVersions,
   resolveGraphPostureConnector,
@@ -102,10 +102,12 @@ function estateSpecFromEnv(): Omit<EstateSpec, "subjects" | "connector"> {
     }
   }
   const shiftContextSource = estateShiftContextSourceFromEnv();
+  const workflows = estateWorkflowsFromEnv();
   return {
     tenant: { id: `tenant_${slug}`, slug, name: slug },
     principals,
     ...(shiftContextSource === undefined ? {} : { shiftContextSource }),
+    ...(workflows === undefined ? {} : { workflows }),
   };
 }
 
@@ -148,6 +150,33 @@ export function estateMinimumOsFromEnv(env: NodeJS.ProcessEnv = process.env): Mi
     );
   }
   return minimums;
+}
+
+/**
+ * `SIGNALGRID_ESTATE_WORKFLOWS` — the kinds of work this estate asks about, each with its risk
+ * tier: `clinical-session=elevated,pick-pack=standard`. The key is the `workflowKey` a caller sends.
+ *
+ *   - unset / empty: the one built-in kind, `shared-device-session`.
+ *   - set: exactly the listed ones. A question about any other is refused as not found.
+ *   - anything malformed REFUSES AT BOOT with the fixed message below; a tier is never guessed.
+ */
+export function estateWorkflowsFromEnv(env: NodeJS.ProcessEnv = process.env): EstateSpec["workflows"] {
+  const raw = env["SIGNALGRID_ESTATE_WORKFLOWS"];
+  if (raw === undefined || raw === "") return undefined;
+  const entries = raw.split(",");
+  const workflows = entries.flatMap((entry) => {
+    const [, key, tier] = /^([a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])?)=([a-z]+)$/.exec(entry) ?? [];
+    const riskTier = RISK_TIERS.find((known) => known === tier);
+    return key === undefined || riskTier === undefined ? [] : [{ key, name: key, riskTier }];
+  });
+  // One entry that could not be read, or a key listed twice, and none of it counts.
+  if (new Set(workflows.map((w) => w.key)).size !== entries.length) {
+    throw new Error(
+      `SIGNALGRID_ESTATE_WORKFLOWS must list key=tier pairs such as "clinical-session=elevated,pick-pack=standard" (or be unset): no spaces, ` +
+        `each key once, tier one of ${RISK_TIERS.join(", ")} — refusing to start.`,
+    );
+  }
+  return workflows;
 }
 
 /** Largest whole-second interval whose millisecond form fits Node's timer (TIMEOUT_MAX = 2^31-1). */
@@ -323,13 +352,18 @@ if (estateRefreshSeconds !== undefined && built.estate !== null) {
           "estate core: posture refreshed",
         );
       } catch (err) {
+        core.noteEstateReadMissed();
         logger.error(
           { err: err instanceof Error ? err.message : String(err) },
           "estate core: posture refresh FAILED; the last good posture still decides and no sync run was recorded",
         );
       }
     },
-    () => logger.warn("estate core: previous posture refresh still running; tick skipped"),
+    () => {
+      // Overdue: a read that hangs must not leave the answers saying "live".
+      core.noteEstateReadMissed();
+      logger.warn("estate core: previous posture refresh still running; tick skipped");
+    },
   );
   const timer = setInterval(() => {
     void tick();

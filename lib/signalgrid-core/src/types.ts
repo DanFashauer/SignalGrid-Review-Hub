@@ -416,6 +416,8 @@ export interface NormalizedSignal {
 // ── Versioned policy engine ──────────────────────────────────────────────────
 
 export type DecisionOutcome = "allow" | "step_up" | "restrict" | "deny";
+/** What the device facts under a decision rest on; see `SignalGridCore.decisionBasis`. */
+export type DecisionBasis = "live" | "sample" | "unknown";
 export type Severity = "low" | "medium" | "high" | "critical";
 
 /** Fields of the normalized decision-evidence context a rule can test. */

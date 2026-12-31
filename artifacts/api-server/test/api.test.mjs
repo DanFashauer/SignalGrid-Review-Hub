@@ -680,6 +680,66 @@ async function run() {
   const authzBad = await req("POST", "/v1/authorize", { token: KEYS.operator, body: { identityRef: "x" } });
   check("authorize with a malformed body → 400 (same validation as evaluate)", authzBad.status === 400);
 
+  // What an answer rests on (`basis`), asked of the core itself on a clock moved by hand.
+  // The estate below is the same each time; only what happened to its READ differs.
+  {
+    const { build } = await import("esbuild");
+    const { outputFiles } = await build({
+      stdin: { resolveDir: new URL("..", import.meta.url).pathname, loader: "ts", contents: `export * from "@workspace/signalgrid-core";` },
+      bundle: true, format: "esm", platform: "node", write: false,
+    });
+    const { SignalGridCore } = await import(`data:text/javascript;base64,${Buffer.from(outputFiles[0].contents).toString("base64")}`);
+    const HOUR = 3_600_000;
+    const T = "basis-owner-token-0123456789";
+    const estate = (mode, custody) => {
+      let ms = Date.parse("2026-06-16T12:00:00.000Z");
+      const clock = { now: () => new Date(ms) };
+      const posture = (extra) => ({ identityEnabled: true, managed: true, compliance: "compliant", encrypted: true, osSupported: true,
+        lastSyncAt: clock.now().toISOString(), sourceReference: "estate:managedDevices#1", ...extra });
+      const source = (m) => ({ mode: m, sourceDescription: "test", permissionScope: "read-only", credentialRef: "none" });
+      const built = SignalGridCore.fromEstate(clock, {
+        tenant: { id: "tenant_basis", slug: "basis", name: "Basis" },
+        principals: [{ role: "owner", token: T, subjectId: "user_basis" }],
+        connector: source(mode), ...(custody ? { custody: source(custody) } : {}), shiftContextSource: "none",
+        subjects: [{ identity: { externalRef: "p1", displayName: "p1", state: "enabled", assignedRole: "unassigned" },
+          device: { externalRef: "d1", name: "d1", osPlatform: "ios", osVersion: "18.0", ownerType: "corporate", managementAgent: "intune" },
+          posture: posture() }],
+      });
+      return {
+        core: built, wait: (h) => { ms += h * HOUR; },
+        read: (records) => built.refreshEstatePosture(records ?? [{ deviceRef: "d1", identityRef: "p1", ownerType: "corporate", ...posture() }]),
+        ask: () => {
+          const r = built.evaluate(T, { identityRef: "p1", deviceRef: "d1", workflowKey: "shared-device-session" });
+          return `${r.outcome}/${built.decisionBasis(T, r.decisionId)}`;
+        },
+      };
+    };
+    const cases = [
+      ["a live estate just read", "live", () => {}, "allow/live"],
+      ["the same estate from committed fixtures", "fixture", () => {}, "allow/sample"],
+      ["a live estate whose last read failed keeps deciding, and stops saying live", "live", (e) => e.core.noteEstateReadMissed(), "allow/unknown"],
+      ["a live estate that was read again after a failure", "live", (e) => { e.core.noteEstateReadMissed(); e.wait(1); e.read(); }, "allow/live"],
+      ["a live read that is 24 hours old", "live", (e) => e.wait(24), "allow/live"],
+      ["a live read that is too old", "live", (e) => e.wait(24.01), "step_up/unknown"],
+      ["an old live read, replayed by hand: a replay reads nothing", "live", (e) => {
+        e.wait(23);
+        e.core.syncConnector(T, e.core.listConnectors(T)[0].id);
+        e.wait(1.5);
+      }, "allow/unknown"],
+      ["a live estate whose last read no longer lists the device", "live", (e) => { e.wait(1); e.read([]); }, "restrict/unknown"],
+    ];
+    for (const [name, mode, act, want] of cases) {
+      const e = estate(mode);
+      act(e);
+      const got = e.ask();
+      check(`basis: ${name} answers ${want} (got ${got})`, got === want);
+    }
+    const mixed = estate("live", "fixture");
+    mixed.core.refreshEstateCustody([{ deviceRef: "d1", eventType: "check_in", batteryPercent: 80, tamper: false, observedAt: "2026-06-16T12:00:00.000Z", sourceReference: "dock#1" }]);
+    const got = mixed.ask().split("/")[1];
+    check(`basis: one sample signal under a live estate makes the answer sample (got ${got})`, got === "sample");
+  }
+
   // The strict client parse landed (#1145): every Assist client (Kotlin, Rust, Swift)
   // denies a 2xx whose decisionId is missing, not a string, or blank, or whose reasons
   // is present but not a list of strings (absent reasons is accepted: allow-no-reasons)
@@ -698,6 +758,7 @@ async function run() {
       r.status === 200 && r.json?.assist === want &&
       typeof r.json?.decisionId === "string" && r.json.decisionId.trim() !== "" &&
       Array.isArray(r.json?.reasons) && r.json.reasons.every((x) => typeof x === "string"));
+    check(`authorize ${want}: the demo core says its answer rests on sample data`, r.json?.basis === "sample");
   }
 
   // ── evaluate: restrict + stale ──────────────────────────────────────────
@@ -3435,6 +3496,38 @@ async function run() {
       }),
       stdio: ["ignore", "ignore", "inherit"],
     });
+    // The same stub behind a door that can be shut: a server that has read once, and whose next
+    // read fails, stops saying "live". Started first because the shortest refresh is 30 seconds.
+    let doorShut = false;
+    const door = netCreateHttpServer((httpReq, httpRes) => {
+      if (doorShut) { httpRes.writeHead(500).end("{}"); return; }
+      graphStub.emit("request", httpReq, httpRes);
+    });
+    const DOOR_PORT = await freePort("127.0.0.1");
+    const PORT15 = await freePort();
+    await new Promise((r) => door.listen(DOOR_PORT, "127.0.0.1", r));
+    const doorServer = startLive(PORT15, {
+      GRAPH_BASE_URL: `http://127.0.0.1:${DOOR_PORT}`,
+      SIGNALGRID_ESTATE_MIN_OS: "ios=18.0",
+      SIGNALGRID_ESTATE_SHIFT_CONTEXT_SOURCE: "none",
+      SIGNALGRID_ESTATE_REFRESH_SECONDS: "30",
+    });
+    const askDoor = () => fetch(`http://localhost:${PORT15}/api/v1/authorize`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${ESTATE_OWNER}`, "content-type": "application/json" },
+      body: JSON.stringify({ identityRef: "live-user-001", deviceRef: "live-healthy", workflowKey: "shared-device-session" }),
+    }).then((r) => r.json()).catch(() => null);
+    const doorRun = (async () => {
+      const up = await waitReady(PORT15);
+      const first = await askDoor();
+      doorShut = true;
+      let last = first;
+      for (let i = 0; i < 90 && last?.basis === "live"; i++) {
+        await new Promise((r) => setTimeout(r, 500));
+        last = await askDoor();
+      }
+      return { up, first, last };
+    })();
     const minimumOs = startLive(PORT14, { SIGNALGRID_ESTATE_MIN_OS: "ios=18.0", SIGNALGRID_ESTATE_SHIFT_CONTEXT_SOURCE: "none" });
     try {
       check("estate minimum OS: a live estate that declares ios=18.0 came up", await waitReady(PORT14));
@@ -3450,6 +3543,43 @@ async function run() {
       minimumOs.kill("SIGTERM");
       await exitOf(minimumOs);
     }
+    // The kinds of work an estate asks about: the app's own key is answered once it is
+    // declared, and what is not declared is refused as not found, the built-in one too.
+    const [healthyDevice, healthyFacts] = liveFacts.find(([, , want]) => want === "allow");
+    for (const [workflows, wanted] of [
+      [undefined, { "shared-device-session": "allow", "clinical-session": 404 }],
+      ["clinical-session=elevated,pick-pack=standard", { "clinical-session": "allow", "pick-pack": "allow", "shared-device-session": 404 }],
+    ]) {
+      const server = startLive(PORT14, {
+        SIGNALGRID_ESTATE_MIN_OS: "ios=18.0",
+        SIGNALGRID_ESTATE_SHIFT_CONTEXT_SOURCE: "none",
+        ...(workflows === undefined ? {} : { SIGNALGRID_ESTATE_WORKFLOWS: workflows }),
+      });
+      try {
+        check(`estate workflows: a live estate with ${workflows ?? "none declared"} came up`, await waitReady(PORT14));
+        for (const [workflowKey, want] of Object.entries(wanted)) {
+          const res = await fetch(`http://localhost:${PORT14}/api/v1/authorize`, {
+            method: "POST",
+            headers: { authorization: `Bearer ${ESTATE_OWNER}`, "content-type": "application/json" },
+            body: JSON.stringify({ identityRef: healthyFacts.userId ?? "live-user-001", deviceRef: healthyDevice, workflowKey }),
+          });
+          const got = res.status === 200 ? (await res.json()).assist : res.status;
+          check(`estate workflows: with ${workflows ?? "none declared"}, ${workflowKey} answers ${want} (got ${got})`, got === want);
+        }
+      } finally {
+        server.kill("SIGTERM");
+        await exitOf(server);
+      }
+    }
+    const doorSaw = await doorRun.finally(async () => {
+      doorServer.kill("SIGTERM");
+      await exitOf(doorServer);
+      await new Promise((r) => door.close(r));
+    });
+    check("estate basis: a server that just read the customer's source answers allow and says live",
+      doorSaw.up && doorSaw.first?.assist === "allow" && doorSaw.first?.basis === "live");
+    check(`estate basis: when its next read fails it still answers, and no longer says live (got ${doorSaw.last?.assist}/${doorSaw.last?.basis})`,
+      doorSaw.last?.assist === "allow" && doorSaw.last?.basis === "unknown");
     graphStubSaw.length = 0;
     graphStubAuth.length = 0;
 
@@ -3646,6 +3776,18 @@ async function run() {
       const badExit = await exitOf(badChild);
       check(`estate minimum OS: ${JSON.stringify(bad)} refuses at boot with the fixed message`,
         badExit !== "still-running" && badExit !== 0 && badErr.includes("SIGNALGRID_ESTATE_MIN_OS must list name=version pairs"));
+    }
+
+    for (const bad of ["clinical-session", "clinical-session=high", "clinical-session=", "=standard", "a=low, b=low", "a=low,a=critical", "a=low,", "A=low", " "]) {
+      const badChild = spawn("node", [serverEntry], {
+        env: estateEnv({ SIGNALGRID_ESTATE_WORKFLOWS: bad }),
+        stdio: ["ignore", "ignore", "pipe"],
+      });
+      let badErr = "";
+      badChild.stderr.on("data", (c) => { badErr += String(c); });
+      const badExit = await exitOf(badChild);
+      check(`estate workflows: ${JSON.stringify(bad)} refuses at boot with the fixed message`,
+        badExit !== "still-running" && badExit !== 0 && badErr.includes("SIGNALGRID_ESTATE_WORKFLOWS must list key=tier pairs"));
     }
 
     // Overlapping ticks must not run concurrently (a slow older read landing after a

@@ -53,6 +53,9 @@ export function parseLine(text) {
 /** The app's line before a request leaves: `sign_in`, `authorize`, or null. */
 export const parseAsk = (text) => /assist_request route=(sign_in|authorize)\s*$/.exec(text)?.[1] ?? null;
 
+/** The whole lines of a text that is still being written: neither the empty end after the last break nor half a line. */
+const wholeLines = (text) => text.split("\n").slice(0, -1);
+
 const ROUTES = { "/api/v1/sessions/start": "sign_in", "/api/v1/authorize": "authorize" };
 
 /** Stands between the app and the server. `mode`: pass | gone | silent. */
@@ -118,8 +121,8 @@ export async function walk({ phone, relay, serverPort, times, say }) {
   const flags = (device, more = []) => ["-DemoBackendURL", `http://127.0.0.1:${relay.port}`, "-DemoBackendToken", OPERATOR,
     "-DemoBackendIdentity", PERSON, "-DemoBackendDevice", device, "-DemoLocation", "clinic", "-SimulateBadge", BADGE, ...more];
   const lines = () => phone.lines().map(parseLine).filter(Boolean);
-  /** Where the app says that it asks, counted in all its lines from `start` on; -1 for never. */
-  const askLine = (route, start = 0) => phone.lines().findIndex((l, i) => i >= start && parseAsk(l) === route);
+  /** Where the app says that it asks; -1 for never. */
+  const askLine = (route) => phone.lines().findIndex((l) => parseAsk(l) === route);
   const wait = async (find, ms) => {
     const end = Date.now() + ms;
     for (;;) {
@@ -131,6 +134,8 @@ export async function walk({ phone, relay, serverPort, times, say }) {
   /** Why a step did not come: the app's last lines, so that one failed run is enough to find the cause. */
   const heard = () => phone.lines().slice(-12).map((l) => `\n        app: ${l.trim().slice(0, 300)}`).join("") || "\n        app: nothing";
   const acted = (from = 0) => lines().slice(from).filter((l) => l.outcome === "allow" || l.scope === "applied");
+  /** The question that brought this number, among those asked since `start`: a number of an earlier start is no answer now. */
+  const answered = (id, start) => relay.asked.slice(start).find((r) => r.route === "authorize" && r.decision === id);
   /** The number stands in the decision record and in the audit log, with this outcome. */
   const onServer = async (id, outcome) => {
     if (!id) return "the app's line carries no decision number";
@@ -176,31 +181,36 @@ export async function walk({ phone, relay, serverPort, times, say }) {
 
   for (const mode of ["gone", "silent"]) {
     await relay.set("pass");
+    const start = relay.asked.length;
     await phone.launch(flags(DEVICES.allow, ["-DemoAssist", "YES", "-DemoTapAfter", String(times.tapAfter)]));
     const first = await wait((l) => l.scope === "host_app", times.appear);
     const opened = first?.outcome === "allow";
     if (!check(opened, `server ${mode} during a session: the session opened first${opened ? "" : ` — ${first ? `it answered "${first.outcome}"` : "no line from the host app"}${heard()}`}`)) continue;
-    const from = lines().length;
-    const rawFrom = phone.lines().length;
+    const from = lines().findIndex((l) => l.scope === "host_app") + 1;
+    const rawFrom = phone.lines().findIndex((l) => parseLine(l)?.scope === "host_app") + 1;
+    const runsOut = answered(first.id, start)?.answeredAt + times.maxAge;
     await relay.set(mode);
     const before = relay.asked.length;
-    const refusal = await wait((l) => l.scope === "host_app" && l !== first && l.reasons.includes(UNANSWERED), times.tapAfter * 1000 + times.answer);
-    await sleep(times.quiet / 4);
-    const askedAt = askLine("authorize", rawFrom);
-    const refusedAt = phone.lines().findIndex((l, i) => i >= rawFrom && parseLine(l)?.scope === "host_app");
-    check(askedAt >= 0 && askedAt < refusedAt && (mode === "gone" || relay.asked.slice(before).some((r) => r.route === "authorize")), `server ${mode}, answer too old: the app asks before it refuses`);
+    // To the end of the delayed tap and its answer time, whatever comes earlier. A line counts from when the walk saw it.
+    const seen = [];
+    for (const end = Date.now() + times.tapAfter * 1000 + times.answer + times.quiet / 4; Date.now() < end; await sleep(50)) for (let i = seen.length; i < phone.lines().length; i++) seen.push(Date.now());
+    const late = (find) => phone.lines().findIndex((l, i) => i >= rawFrom && seen[i] >= runsOut && find(l));
+    const askedAt = late((l) => parseAsk(l) === "authorize");
+    const refusedAt = late((l) => parseLine(l)?.scope === "host_app" && parseLine(l).reasons.includes(UNANSWERED));
+    const refusal = refusedAt < 0 ? null : parseLine(phone.lines()[refusedAt]);
+    check(askedAt >= 0 && askedAt < refusedAt && (mode === "gone" || relay.asked.slice(before).some((r) => r.route === "authorize" && r.at >= runsOut)), `server ${mode}, answer too old: the app asks before it refuses`);
     check(refusal?.outcome === "deny" && refusal.id === null, `server ${mode}, answer too old: the app refuses and names ${UNANSWERED}`);
     check(acted(from).length === 0, `server ${mode}, answer too old: nothing is carried out`);
   }
 
   await relay.set("pass");
+  const start = relay.asked.length;
   await phone.launch(flags(DEVICES.allow, ["-DemoAssist", "YES", "-DemoTapAfter", String(times.tapAfter)]));
   const old = await wait((l) => l.scope === "host_app", times.appear);
   const done = await wait((l) => l.scope === "applied", times.tapAfter * 1000 + times.answer);
   // Another number is not enough: it has to be the one that came back for a question asked after the old answer ran out.
-  const answered = (id) => relay.asked.find((r) => r.route === "authorize" && r.decision === id);
-  const again = done?.id && answered(done.id);
-  check(old?.id && again && again.at - answered(old.id)?.answeredAt >= times.maxAge, "answer too old, server there: the app asks again and acts on that answer");
+  const again = done?.id && answered(done.id, start);
+  check(old?.id && again && again.at - answered(old.id, start)?.answeredAt >= times.maxAge, "answer too old, server there: the app asks again and acts on that answer");
   await compare("action after asking again", done, "allow");
 
   const before = relay.sessions.length;
@@ -235,7 +245,7 @@ export function logReader(open, tries = 100) {
   const stop = () => { current?.child.kill(); };
   return {
     stop,
-    lines: () => (current?.text ?? "").split("\n").filter((l) => !l.startsWith("Filtering the log data")),
+    lines: () => wholeLines(current?.text ?? "").filter((l) => !l.startsWith("Filtering the log data")),
     async start() {
       stop();
       const mine = (current = { child: open(), text: "" });
@@ -443,8 +453,9 @@ async function pretendServer(lie) {
 export function pretendPhone(lie, dir) {
   let run = 0;
   let text = [];
+  const earlier = []; // the answers of the starts before
   return {
-    lines: () => text,
+    lines: () => wholeLines(text.map((l) => `${l}\n`).join("")), // as the log hands it over: a break after every line
     remove() {},
     async launch(args) {
       const me = ++run;
@@ -474,13 +485,21 @@ export function pretendPhone(lie, dir) {
         if (s.decision.outcome !== "allow" && lie !== "opens after a refusal") return;
         fs.writeFileSync(path.join(dir, "audit_logs.json"), JSON.stringify(lie === "keeps the name" ? ["sessionStarted", PERSON] : lie === "writes no log" ? [] : ["sessionStarted"]));
         if (has("-DemoAutoEnd")) { if (lie !== "leaves the session open") await post(`sessions/${s.session.id}/end`); return; }
-        let d = await authorize();
+        const replays = me === 9 && lie === "acts on the numbers of earlier starts";
+        let d = replays ? earlier[0] : await authorize();
         emit("host_app", d);
         if (!has("-DemoTapAfter")) return;
+        const refuse = () => emit("host_app", { outcome: "deny", id: null, reasons: [UNANSWERED] });
+        if (losesServer) earlier.push(d);
+        if (losesServer && lie === "refuses early and acts later") { asks("authorize"); refuse(); }
+        if (losesServer && lie === "asks and refuses only before the answer runs out") { asks("authorize"); return refuse(); }
+        if (losesServer && lie === "asks early and later only says that it asks") { await sleep(100); await post("authorize").catch(() => null); }
         const early = me === 9 && lie === "asks again too early" ? await authorize() : null;
         await sleep(Number(flag("-DemoTapAfter")) * 1000);
+        if (replays) return emit("applied", earlier[1]);
+        if (losesServer && lie === "refuses early and acts later") return emit("applied", d);
         if (losesServer && lie === "refuses without asking") return emit("host_app", { outcome: "deny", id: null, reasons: [UNANSWERED] });
-        if (losesServer && lie === "only says that it asks") { asks("authorize"); return emit("host_app", { outcome: "deny", id: null, reasons: [UNANSWERED] }); }
+        if (losesServer && (lie === "only says that it asks" || lie === "asks early and later only says that it asks")) { asks("authorize"); return emit("host_app", { outcome: "deny", id: null, reasons: [UNANSWERED] }); }
         if (me === 9 && lie === "acts on the number of the sign-in") return emit("applied", { outcome: "allow", id: s.decision.decisionId, reasons: ["R"] });
         if (me === 9 && lie === "asks again too early") { d = early; return emit("applied", d); }
         if (lie !== "acts on the old answer") { d = await authorize(); emit("host_app", d); }
@@ -500,6 +519,9 @@ async function selfCheck() {
   const own = {
     "never asks at sign-in": /at sign-in: the app asks/, "refuses without asking": /asks before it refuses/, "only says that it asks": /server silent.*asks/,
     "acts on the number of the sign-in": /acts on that answer/, "asks again too early": /acts on that answer/,
+    "acts on the numbers of earlier starts": /acts on that answer/, "refuses early and acts later": /answer too old: nothing is carried out/,
+    "asks and refuses only before the answer runs out": /server gone.*asks before it refuses/,
+    "asks early and later only says that it asks": /server silent.*asks before it refuses/,
     "answers the sign-in with nothing in it": /could be read/, "answers the sign-in with no JSON": /could be read/,
   };
   lies.push(...Object.keys(own));
@@ -540,6 +562,8 @@ async function selfCheck() {
   report((await second) === "does not listen" && log.lines().every((l) => l === ""), "a late line of the start before counts for nothing, not even for \"it listens now\"");
   const third = log.start(); streams[2].write("header\nown line\n"); await third;
   report(log.lines().includes("own line"), "the lines of this start are read");
+  streams[2].write("half a li");
+  report(log.lines().join() === "header,own line", "neither the end after the last break nor half a line counts as a line");
 
   const held = holder();
   let killed = 0;

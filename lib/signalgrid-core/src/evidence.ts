@@ -38,6 +38,7 @@ import type {
   PolicyVersion,
   PreStrictReadings,
   RetainedAccusations,
+  RowReadings,
   TamperState,
   Workflow,
 } from "./types";
@@ -73,9 +74,8 @@ export function buildEvidence(
   // Owner decision (a), 2026-11-06: keep every accusation the core could not order. Added only when there is
   // one, so an unambiguous snapshot is byte-identical to before.
   const retainedSignals = retainAccusations(latestByCategory, evidence, nowIso, identityEnabledFromRow);
-  // An owner its rows disagree on, or that its source no longer reports: the policy judges every one it may be, and the strictest stands.
-  const owners = [...new Set([device.ownerType, ...(device.otherOwnerTypes ?? [])])].sort();
-  const retained = owners.length === 1 ? retainedSignals : { ...retainedSignals, ownerType: owners };
+  // A device its source lists more than once, or whose owner it no longer reports: the policy judges every value the rows name, and the strictest stands.
+  const retained = withRowReadings(retainedSignals, evidence, { ...device.rowReadings, ...identity.rowReadings, ownerType: device.otherOwnerTypes });
   // Round 5 (2026-11-07): the answer the PRE-STRICT reader gave, kept beside the strict one so the policy can never
   // come out milder than it (see `readPreStrict`). Added only when it can differ, so an unambiguous snapshot is
   // byte-identical to before.
@@ -1654,4 +1654,18 @@ function readFreshness(latestByCategory: LatestByCategory, nowIso?: string): Fre
     worst = worse(worst, asFreshness(signal.value));
   }
   return worst;
+}
+
+/** Add what the rows of one device, and those of one person, say to what its signals retained; a fact with one value only stays out, so it changes no snapshot. */
+function withRowReadings(
+  retained: RetainedAccusations | undefined,
+  evidence: DecisionEvidence,
+  said: RowReadings & Pick<RetainedAccusations, "ownerType" | "identityEnabled">,
+): RetainedAccusations | undefined {
+  const out: Record<string, readonly unknown[]> = { ...retained };
+  for (const field of ["identityEnabled", "ownerType", "deviceManaged", "deviceCompliance", "deviceEncrypted", "osSupported", "postureFreshness"] as const) {
+    const values = new Set<unknown>([evidence[field], ...(out[field] ?? []), ...(said[field] ?? [])]);
+    if (values.size >= 2) out[field] = sortValues([...values]);
+  }
+  return Object.keys(out).length === 0 ? undefined : (out as RetainedAccusations);
 }

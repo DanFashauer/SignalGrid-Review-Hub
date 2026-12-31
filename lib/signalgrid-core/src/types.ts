@@ -82,6 +82,8 @@ export interface Identity {
   externalRef: string;
   displayName: string;
   state: IdentityState;
+  /** What each row of the last listing says about this person, when more than one names them. A rule against any of it fires too. */
+  rowReadings?: Pick<RetainedAccusations, "identityEnabled">;
   assignedRole: string;
 }
 
@@ -106,8 +108,13 @@ export interface Device {
   ownerType: OwnerType;
   /** Owners a rule must see beside `ownerType`: what other rows of the same listing say and, while it is unknown, what its source said last. */
   otherOwnerTypes?: readonly OwnerType[];
+  /** What each row of the same listing says about its posture, when the source lists the device more than once. A rule against any of it fires too. */
+  rowReadings?: RowReadings;
   managementAgent: ManagementAgent;
 }
+
+/** Every posture value the rows of one listing name for one device; each sync replaces it. */
+export type RowReadings = Pick<RetainedAccusations, "deviceManaged" | "deviceCompliance" | "deviceEncrypted" | "osSupported" | "postureFreshness">;
 
 /** Every workflow risk tier, array-first for the same reason as `OWNER_TYPES`. */
 export const RISK_TIERS = ["low", "standard", "elevated", "critical"] as const;

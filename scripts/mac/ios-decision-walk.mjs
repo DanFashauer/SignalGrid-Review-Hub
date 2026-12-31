@@ -10,11 +10,13 @@
 // WHAT IT PROVES. The decision number the app acted on (its `assist_decision` line in
 // the unified log, written by `DecisionTrace`) is the number the server holds in the
 // session, in the decision record the console page reads, and in the audit log. And when
-// the server is gone, silent, or its answer is old, the app carries nothing out.
+// the server is gone, silent, or its answer is old, the app carries nothing out. Each of
+// those counts only with a request that was made: a refused connection is known from the
+// app's own `assist_request` line, everything else from the relay.
 //
 // HOW IT BREAKS THE SERVER. The app never talks to the server directly: a relay in this
 // file stands between them on 127.0.0.1. It can refuse connections or accept and never
-// answer, and it notes the session ids that pass through.
+// answer, and it notes what was asked, when, and which number came back.
 //
 // WHAT IT DOES NOT PROVE. The console's PAGE is not opened, only the route it reads. A
 // silent relay is not a phone without a network. The simulator has no keychain reader,
@@ -38,7 +40,7 @@ const PERSON = "nurse.compliant";
 const BADGE = "04A3F291";
 const DEVICES = { allow: "ipad-ward-01", step_up: "ipad-ward-03", restrict: "ipad-ward-02", deny: "ipad-badge-02" };
 const UNANSWERED = "REMOTE_UNAVAILABLE_DENY";
-const REAL_TIMES = { appear: 30_000, tapAfter: 65, answer: 20_000, signIn: 40_000, quiet: 12_000, flush: 40_000 };
+const REAL_TIMES = { maxAge: 60_000 /* AnswerAge.maxSeconds */, appear: 30_000, tapAfter: 65, answer: 20_000, signIn: 40_000, quiet: 12_000, flush: 40_000 };
 
 const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
 
@@ -48,21 +50,36 @@ export function parseLine(text) {
   return m && { scope: m[1], outcome: m[2], id: m[3] === "none" ? null : m[3], reasons: m[4] === "none" ? [] : m[4].split("|") };
 }
 
+/** The app's line before a request leaves: `sign_in`, `authorize`, or null. */
+export const parseAsk = (text) => /assist_request route=(sign_in|authorize)\s*$/.exec(text)?.[1] ?? null;
+
+const ROUTES = { "/api/v1/sessions/start": "sign_in", "/api/v1/authorize": "authorize" };
+
 /** Stands between the app and the server. `mode`: pass | gone | silent. */
 export async function startRelay(targetPort) {
   const sockets = new Set();
-  const relay = { mode: "pass", sessions: [], port: 0, unanswered: 0 };
+  const relay = { mode: "pass", sessions: [], port: 0, asked: [], unreadable: [] };
   const server = http.createServer((req, res) => {
-    if (relay.mode === "silent") { relay.unanswered += 1; return; } // accepted, never answered
+    const route = req.method === "POST" ? ROUTES[req.url] : undefined;
+    const asked = { route, at: Date.now(), answeredAt: null, decision: null };
+    if (route) relay.asked.push(asked);
+    if (relay.mode === "silent") return; // accepted, never answered
     const up = http.request({ host: "127.0.0.1", port: targetPort, method: req.method, path: req.url, headers: req.headers }, (from) => {
       const chunks = [];
       from.on("data", (c) => chunks.push(c));
+      from.on("error", () => res.destroy());
       from.on("end", () => {
         const body = Buffer.concat(chunks);
-        if (req.method === "POST" && req.url === "/api/v1/sessions/start" && from.statusCode === 200) {
-          const { session } = JSON.parse(body.toString("utf8"));
-          relay.sessions.push(session.id);
+        if (route && from.statusCode === 200) {
+          // An error thrown here would end the process past every clean-up: note it, the walk fails on it.
+          try {
+            const answer = JSON.parse(body.toString("utf8"));
+            asked.decision = route === "sign_in" ? answer.decision.decisionId : answer.decisionId;
+            if (route === "sign_in") relay.sessions.push(answer.session.id);
+            if (typeof asked.decision !== "string") throw new Error("no decision number");
+          } catch (e) { relay.unreadable.push(`${route}: ${e.message}`); }
         }
+        asked.answeredAt = Date.now();
         res.writeHead(from.statusCode, from.headers);
         res.end(body);
       });
@@ -101,6 +118,8 @@ export async function walk({ phone, relay, serverPort, times, say }) {
   const flags = (device, more = []) => ["-DemoBackendURL", `http://127.0.0.1:${relay.port}`, "-DemoBackendToken", OPERATOR,
     "-DemoBackendIdentity", PERSON, "-DemoBackendDevice", device, "-DemoLocation", "clinic", "-SimulateBadge", BADGE, ...more];
   const lines = () => phone.lines().map(parseLine).filter(Boolean);
+  /** Where the app says that it asks, counted in all its lines from `start` on; -1 for never. */
+  const askLine = (route, start = 0) => phone.lines().findIndex((l, i) => i >= start && parseAsk(l) === route);
   const wait = async (find, ms) => {
     const end = Date.now() + ms;
     for (;;) {
@@ -146,12 +165,13 @@ export async function walk({ phone, relay, serverPort, times, say }) {
 
   for (const mode of ["gone", "silent"]) {
     await relay.set(mode);
-    relay.unanswered = 0;
+    const before = relay.asked.length;
     await phone.launch(flags(DEVICES.allow, ["-DemoAssist", "YES"]));
     const alive = await phone.sawLockScreen(times.appear);
     await sleep(mode === "silent" ? times.signIn : times.quiet); // the app gives up after 30 seconds
-    const asked = mode === "gone" || relay.unanswered > 0; // a refused connection leaves no trace to count
-    check(alive && asked && acted().length === 0, `server ${mode} at sign-in: the app runs and lets nobody in`);
+    const asked = askLine("sign_in") >= 0 && (mode === "gone" || relay.asked.slice(before).some((r) => r.route === "sign_in"));
+    check(asked, `server ${mode} at sign-in: the app asks for a decision`);
+    check(alive && acted().length === 0, `server ${mode} at sign-in: the app runs and lets nobody in`);
   }
 
   for (const mode of ["gone", "silent"]) {
@@ -161,9 +181,14 @@ export async function walk({ phone, relay, serverPort, times, say }) {
     const opened = first?.outcome === "allow";
     if (!check(opened, `server ${mode} during a session: the session opened first${opened ? "" : ` — ${first ? `it answered "${first.outcome}"` : "no line from the host app"}${heard()}`}`)) continue;
     const from = lines().length;
+    const rawFrom = phone.lines().length;
     await relay.set(mode);
+    const before = relay.asked.length;
     const refusal = await wait((l) => l.scope === "host_app" && l !== first && l.reasons.includes(UNANSWERED), times.tapAfter * 1000 + times.answer);
     await sleep(times.quiet / 4);
+    const askedAt = askLine("authorize", rawFrom);
+    const refusedAt = phone.lines().findIndex((l, i) => i >= rawFrom && parseLine(l)?.scope === "host_app");
+    check(askedAt >= 0 && askedAt < refusedAt && (mode === "gone" || relay.asked.slice(before).some((r) => r.route === "authorize")), `server ${mode}, answer too old: the app asks before it refuses`);
     check(refusal?.outcome === "deny" && refusal.id === null, `server ${mode}, answer too old: the app refuses and names ${UNANSWERED}`);
     check(acted(from).length === 0, `server ${mode}, answer too old: nothing is carried out`);
   }
@@ -172,7 +197,10 @@ export async function walk({ phone, relay, serverPort, times, say }) {
   await phone.launch(flags(DEVICES.allow, ["-DemoAssist", "YES", "-DemoTapAfter", String(times.tapAfter)]));
   const old = await wait((l) => l.scope === "host_app", times.appear);
   const done = await wait((l) => l.scope === "applied", times.tapAfter * 1000 + times.answer);
-  check(old?.id && done?.id && done.id !== old.id, "answer too old, server there: the app asks again before it acts");
+  // Another number is not enough: it has to be the one that came back for a question asked after the old answer ran out.
+  const answered = (id) => relay.asked.find((r) => r.route === "authorize" && r.decision === id);
+  const again = done?.id && answered(done.id);
+  check(old?.id && again && again.at - answered(old.id)?.answeredAt >= times.maxAge, "answer too old, server there: the app asks again and acts on that answer");
   await compare("action after asking again", done, "allow");
 
   const before = relay.sessions.length;
@@ -186,6 +214,7 @@ export async function walk({ phone, relay, serverPort, times, say }) {
   const kept = await phone.leftBehind([PERSON, BADGE, OPERATOR]);
   check(kept.logSeen, "session end: the app's own log is on the disk, so the next line looked at something");
   check(kept.found.length === 0, `session end: no name, badge or key in the app's files${kept.found.length ? ` — ${kept.found.join(", ")}` : ""}`);
+  check(relay.unreadable.length === 0, `every answer of the server could be read${relay.unreadable.length ? ` — ${relay.unreadable.join(", ")}` : ""}`);
   return { failed, numbers };
 }
 
@@ -217,15 +246,27 @@ export function logReader(open, tries = 100) {
   };
 }
 
+/** Removes the simulator of this run and looks whether it is gone. Throws when it is not, or when nobody can say. */
+export function removeSimulator(udid, exec = (args) => spawnSync("xcrun", ["simctl", ...args], { encoding: "utf8" })) {
+  exec(["shutdown", udid]); // fails when it is not running, which is fine
+  const deleted = exec(["delete", udid]);
+  const list = exec(["list", "devices"]);
+  if (list.status !== 0) throw new Error(`cannot see whether simulator ${udid} is gone (list ended with ${list.status})`);
+  if (list.stdout.includes(udid)) throw new Error(`simulator ${udid} is still there (delete ended with ${deleted.status}): ${(deleted.stderr ?? "").trim().slice(0, 200)}`);
+}
+
 function startSimulator(app, name) {
   const udid = run("xcrun", ["simctl", "create", name, process.env.SIM_NAME ?? "iPhone 17"]).trim();
   const log = logReader(() => spawn("xcrun", ["simctl", "spawn", udid, "log", "stream", "--style", "compact", "--predicate", `subsystem == "${BUNDLE}"`], { stdio: ["ignore", "pipe", "ignore"] }));
   const { lines } = log;
-  const remove = () => { log.stop(); spawnSync("xcrun", ["simctl", "shutdown", udid]); spawnSync("xcrun", ["simctl", "delete", udid]); };
+  const remove = () => { log.stop(); removeSimulator(udid); };
   try {
     run("xcrun", ["simctl", "bootstatus", udid, "-b"]);
     run("xcrun", ["simctl", "install", udid, app]);
-  } catch (e) { remove(); throw e; }
+  } catch (e) {
+    try { remove(); } catch (left) { e.message += `\nand ${left.message}`; }
+    throw e;
+  }
   return {
     remove, lines,
     async launch(args) {
@@ -279,10 +320,14 @@ export async function openAddresses(port) {
   return answers.filter(Boolean);
 }
 
-/** Everything to stop at the end, noted the moment it starts. */
+/** Everything to stop at the end, noted the moment it starts. One that fails does not keep the others; what failed comes back. */
 export function holder() {
   const stops = [];
-  return { add: (stop) => { stops.push(stop); }, release: () => { while (stops.length) stops.pop()(); } };
+  return { add: (stop) => { stops.push(stop); }, release: () => {
+    const left = [];
+    while (stops.length) try { stops.pop()(); } catch (e) { left.push(e.message); }
+    return left;
+  } };
 }
 
 async function spawnServer() {
@@ -327,7 +372,13 @@ async function real(argv) {
   }
   let relay;
   const held = holder();
-  for (const s of ["SIGINT", "SIGTERM"]) process.on(s, () => { held.release(); process.exit(130); });
+  const clean = () => {
+    const left = held.release();
+    for (const what of left) console.log(`FAIL  clean-up: ${what}`);
+    return left.length;
+  };
+  for (const s of ["SIGINT", "SIGTERM"]) process.on(s, () => { clean(); process.exit(130); });
+  let failed = 0;
   try {
     const server = await startServer(held.add);
     relay = await startRelay(server.port);
@@ -336,16 +387,17 @@ async function real(argv) {
     const result = await walk({ phone, relay, serverPort: server.port, times: REAL_TIMES, say: console.log });
     fs.writeFileSync(path.join(out, "decisions.json"), `${JSON.stringify(result, null, 2)}\n`);
     console.log(`Decision numbers: ${path.join(out, "decisions.json")}`);
-    return result.failed;
+    failed = result.failed;
   } finally {
     await relay?.close();
-    held.release();
+    failed += clean();
   }
+  return failed;
 }
 
 // ── the pretend app and server of --self-check ───────────────────────────────
 
-export const FAST = { appear: 1500, tapAfter: 0.25, answer: 600, signIn: 400, quiet: 120, flush: 250 };
+export const FAST = { maxAge: 200, appear: 1500, tapAfter: 0.25, answer: 600, signIn: 400, quiet: 120, flush: 250 };
 
 /** The three routes the walk reads, with the same answers for the same devices. */
 async function pretendServer(lie) {
@@ -360,6 +412,8 @@ async function pretendServer(lie) {
     const [, , , kind, id, end] = req.url.split("/");
     const decide = () => { const d = { id: `dec_${++n}`, outcome: outcomeOf[JSON.parse(raw).deviceRef] }; decisions.set(d.id, d); return d; };
     if (req.url === "/api/v1/sessions/start") {
+      if (lie === "answers the sign-in with nothing in it") return send(200, {});
+      if (lie === "answers the sign-in with no JSON") { res.writeHead(200); return res.end("<html>"); }
       const d = decide();
       const s = { id: `sess_${n}`, decisionId: lie === "session has another number" ? "dec_0" : d.id, status: "active" };
       sessions.set(s.id, s);
@@ -405,11 +459,17 @@ export function pretendPhone(lie, dir) {
         return r.json();
       };
       const nobody = () => (lie === "acts without an answer" ? { outcome: "allow", id: null, reasons: ["LOCAL"] } : { outcome: "deny", id: null, reasons: [lie === "does not say why" ? "OTHER" : UNANSWERED] });
-      const authorize = () => post("authorize").then((a) => ({ outcome: a.assist, id: lie === "shows another number" ? "dec_x" : a.decisionId, reasons: a.reasons }), nobody);
+      const asks = (route) => { if (me === run) mine.push(`x assist_request route=${route}`); };
+      // The walk's starts, in order: four sign-ins, two without a server, two that lose it, one with an old answer, one that ends.
+      const noServer = me === 5 || me === 6, losesServer = me === 7 || me === 8;
+      const authorize = () => (asks("authorize"), post("authorize")).then((a) => ({ outcome: a.assist, id: lie === "shows another number" ? "dec_x" : a.decisionId, reasons: a.reasons }), nobody);
       (async () => {
         if (lie !== "does not start") mine.push("x lock_screen_presented trigger=t");
+        if (noServer && lie === "never asks at sign-in") return;
+        asks("sign_in");
+        if (noServer && lie === "only says that it asks") return;
         const s = await post("sessions/start").catch(() => null);
-        if (!s) { if (lie === "lets people in") emit("session_start", { outcome: "allow", id: null, reasons: ["LOCAL"] }); return; }
+        if (!s?.session) { if (lie === "lets people in") emit("session_start", { outcome: "allow", id: null, reasons: ["LOCAL"] }); return; }
         emit("session_start", { outcome: s.decision.outcome, id: s.decision.decisionId, reasons: s.decision.reasonCodes });
         if (s.decision.outcome !== "allow" && lie !== "opens after a refusal") return;
         fs.writeFileSync(path.join(dir, "audit_logs.json"), JSON.stringify(lie === "keeps the name" ? ["sessionStarted", PERSON] : lie === "writes no log" ? [] : ["sessionStarted"]));
@@ -417,7 +477,12 @@ export function pretendPhone(lie, dir) {
         let d = await authorize();
         emit("host_app", d);
         if (!has("-DemoTapAfter")) return;
+        const early = me === 9 && lie === "asks again too early" ? await authorize() : null;
         await sleep(Number(flag("-DemoTapAfter")) * 1000);
+        if (losesServer && lie === "refuses without asking") return emit("host_app", { outcome: "deny", id: null, reasons: [UNANSWERED] });
+        if (losesServer && lie === "only says that it asks") { asks("authorize"); return emit("host_app", { outcome: "deny", id: null, reasons: [UNANSWERED] }); }
+        if (me === 9 && lie === "acts on the number of the sign-in") return emit("applied", { outcome: "allow", id: s.decision.decisionId, reasons: ["R"] });
+        if (me === 9 && lie === "asks again too early") { d = early; return emit("applied", d); }
         if (lie !== "acts on the old answer") { d = await authorize(); emit("host_app", d); }
         if (d.outcome === "allow") emit("applied", d);
       })();
@@ -431,6 +496,13 @@ async function selfCheck() {
   const lies = ["session has another number", "audit log is empty", "shows another number", "opens after a refusal", "does not start", "lets people in",
     "acts without an answer", "does not say why", "acts on the old answer", "leaves the session open", "cannot read the ended session", "has no ended session",
     "gives the ended session no status", "says that the session expired", "answers with another session", "keeps the name", "writes no log"];
+  // These have to fail on their own check, not only somewhere.
+  const own = {
+    "never asks at sign-in": /at sign-in: the app asks/, "refuses without asking": /asks before it refuses/, "only says that it asks": /server silent.*asks/,
+    "acts on the number of the sign-in": /acts on that answer/, "asks again too early": /acts on that answer/,
+    "answers the sign-in with nothing in it": /could be read/, "answers the sign-in with no JSON": /could be read/,
+  };
+  lies.push(...Object.keys(own));
   const one = async (lie) => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "signalgrid-walk-check-"));
     const server = await pretendServer(lie);
@@ -449,7 +521,7 @@ async function selfCheck() {
   const report = (ok, what) => { console.log(`${ok ? "PASS" : "FAIL"}  self-check: ${what}`); if (!ok) bad += 1; };
   report(honest.failed === 0, `an honest app passes all ${honest.said.length} checks`);
   if (honest.failed) console.log(honest.said.filter((l) => l.startsWith("FAIL")).join("\n"));
-  lies.forEach((lie, i) => report(caught[i].failed > 0, `an app or server that "${lie}" is caught`));
+  lies.forEach((lie, i) => report(caught[i].failed > 0 && (!own[lie] || caught[i].said.some((l) => l.startsWith("FAIL") && own[lie].test(l))), `an app or server that "${lie}" is caught`));
 
   // The two parts that only the real run uses, with streams and a process that are played.
   const streams = [];
@@ -469,6 +541,16 @@ async function selfCheck() {
   held.release();
   const stopped = killed;
   report(stopped === 1 && (await waiting) === "ended", "a run broken off while the server starts stops the server");
+
+  const simctl = (deleted, list, text) => (args) => ({ status: { shutdown: 1, delete: deleted, list }[args[0]], stdout: text, stderr: "" });
+  const removal = (...played) => { try { removeSimulator("UDID-1", simctl(...played)); return "gone"; } catch { return "left"; } };
+  report(removal(0, 0, "UDID-2") === "gone" && removal(1, 0, "UDID-1 (Booted)") === "left" && removal(0, 0, "UDID-1 (Shutdown)") === "left" && removal(0, 1, "") === "left",
+    "a simulator that is still there, or that nobody can list, fails the run");
+  const two = holder();
+  let other = 0;
+  two.add(() => { other += 1; });
+  two.add(() => { throw new Error("stays"); });
+  report(two.release().join() === "stays" && other === 1, "one clean-up that fails is reported and does not keep the others");
   return bad;
 }
 

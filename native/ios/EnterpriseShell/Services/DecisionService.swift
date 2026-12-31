@@ -92,6 +92,7 @@ struct RemoteDecisionService: DecisionService {
             "workflowKey": request.workflowKey,
         ])
 
+        DecisionTrace.write(DecisionTrace.asking(.authorize))
         let (data, response) = try await session.data(for: req)
         guard let http = response as? HTTPURLResponse else { throw DecisionServiceError.invalidResponse }
 
@@ -128,6 +129,15 @@ struct UnavailableDecisionService: DecisionService {
 /// device and no session.
 enum DecisionTrace {
     enum Scope: String { case sessionStart = "session_start", hostApp = "host_app", applied }
+
+    enum Route: String { case signIn = "sign_in", authorize }
+
+    /// Where a line goes. The app sets it to its log at launch; this file stays free of it.
+    static var write: (String) -> Void = { _ in }
+
+    /// Written right before a request leaves. A refused connection leaves no trace anywhere
+    /// else, and a refusal without this line in front of it was never asked for.
+    static func asking(_ route: Route) -> String { "assist_request route=\(route.rawValue)" }
 
     static func line(_ scope: Scope, outcome: String, decisionId: String?, reasons: [String]) -> String {
         "assist_decision scope=\(scope.rawValue) outcome=\(token(outcome)) decision=\(decisionId.map(token) ?? "none")"

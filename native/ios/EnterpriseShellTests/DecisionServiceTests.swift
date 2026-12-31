@@ -202,6 +202,21 @@ final class DecisionServiceTests: XCTestCase {
         }
     }
 
+    // One line before each request, also when nobody answers; none when nothing is sent.
+    func testTheRequestIsWrittenBeforeItLeaves() async {
+        var written: [String] = []
+        DecisionTrace.write = { written.append($0) }
+        defer { DecisionTrace.write = { _ in } }
+        answer(served("allow"))
+        _ = await DecisionServiceProvider.evaluateOrRefuse(remote(), request())
+        XCTAssertEqual(written, ["assist_request route=authorize"])
+        StubURLProtocol.failure = URLError(.cannotConnectToHost)
+        _ = await DecisionServiceProvider.evaluateOrRefuse(remote(), request())
+        XCTAssertEqual(written.count, 2)
+        _ = await DecisionServiceProvider.evaluateOrRefuse(UnavailableDecisionService(error: DecisionServiceError.notConfigured), request())
+        XCTAssertEqual(written.count, 2)
+    }
+
     // One line per decision, and nothing from the network can add a field to it.
     func testDecisionTrace() {
         XCTAssertEqual(DecisionTrace.line(.hostApp, outcome: "allow", decisionId: "dec_7", reasons: ["A", "B"]),

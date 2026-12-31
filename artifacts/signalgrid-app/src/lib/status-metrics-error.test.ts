@@ -59,3 +59,21 @@ test("loaded: the figures are on screen and the sentence is not", async () => {
   assert.match(visible, />41</);
   assert.ok(!visible.includes(SENTENCE));
 });
+
+/** What the card shows beside each of the three metric labels, in page order. */
+const metricValues = (visible: string) =>
+  ["DECISIONS MINTED", "WITH EVIDENCE SNAPSHOT", "P95 LATENCY"].map(
+    (label) => visible.match(new RegExp(`>${label}</span><span[^>]*>([^<]*)<`))?.[1],
+  );
+
+test("online, the three figures say unknown only after a failed first read", async () => {
+  const fail = (client: QueryClient) =>
+    client.prefetchQuery({ queryKey: METRICS_KEY, queryFn: () => Promise.reject(new Error("down")) });
+  assert.deepEqual(metricValues((await draw(fail)).visible), ["unknown", "unknown", "unknown"]);
+  assert.deepEqual(metricValues((await draw(() => {})).visible), ["…", "…", "…"]);
+  const refreshFailed = await draw(async (client) => {
+    client.setQueryData(METRICS_KEY, METRICS);
+    await fail(client);
+  });
+  assert.deepEqual(metricValues(refreshFailed.visible).slice(0, 2), ["41", "37"]);
+});

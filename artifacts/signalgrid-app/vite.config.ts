@@ -63,8 +63,7 @@ export default defineConfig(({ mode }) => ({
   server: {
     port,
     strictPort: true,
-    host: "0.0.0.0",
-    allowedHosts: true,
+    host: "127.0.0.1",
     proxy: apiProxy,
     fs: {
       strict: true,
@@ -72,8 +71,7 @@ export default defineConfig(({ mode }) => ({
   },
   preview: {
     port,
-    host: "0.0.0.0",
-    allowedHosts: true,
+    host: "127.0.0.1",
     proxy: apiProxy,
   },
 }));

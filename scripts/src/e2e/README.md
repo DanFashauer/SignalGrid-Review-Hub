@@ -55,6 +55,8 @@ Ports are overridable via `E2E_REVIEW_PORT` / `E2E_WEB_PORT` / `E2E_API_PORT`
 `E2E_ESTATE_API_PORT` / `E2E_GATEWAY_PORT` (the specs read the
 same variables). Apps are served from
 their **built** bundles — a green run pins the artifact, not the dev server.
+The exception is `local-only-servers.spec.ts`, which starts each app's own `dev`
+script to show that it answers on this computer only.
 
 ## What is covered
 

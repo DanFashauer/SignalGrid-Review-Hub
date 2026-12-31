@@ -210,6 +210,18 @@ check(
       unknownOrigin.reasonCode === "SESSION_ORIGIN_UNKNOWN" &&
       unknownOrigin.posture === "unassessed",
   );
+  // Both reasons ask for the same step; the record must name the fault that was measured.
+  const alsoDegraded = evaluateSessionReadiness({
+    ...SESSION_READINESS_FIXTURES["clinician-ready"]!,
+    sessionOrigin: "unknown",
+    appReadiness: "degraded",
+  });
+  check(
+    `unknown origin never hides a degraded app: step_up / APP_DEGRADED / degraded (${alsoDegraded.recommendedAction} / ${alsoDegraded.reasonCode} / ${alsoDegraded.posture})`,
+    alsoDegraded.recommendedAction === "step_up" &&
+      alsoDegraded.reasonCode === "APP_DEGRADED" &&
+      alsoDegraded.posture === "degraded",
+  );
 }
 
 // ── 2. THE SAME MEASUREMENT, DIFFERENT WORKFLOW RISK ─────────────────────────

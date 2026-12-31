@@ -472,9 +472,10 @@ final class SessionStateManager: ObservableObject, BadgeReaderProviderDelegate, 
             // Transition to active session
             transition(to: .activeSession)
             
+            // No user id: this log stays on a shared phone after the session. The
+            // server's own record says who held the session with this id.
             AuditLogger.shared.log(event: .sessionStarted, metadata: [
                 "sessionId": session.sessionId,
-                "userId": session.userId,
                 "persona": session.persona.roleName
             ])
             

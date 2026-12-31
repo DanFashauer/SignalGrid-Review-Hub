@@ -108,12 +108,12 @@ enum DemoMode {
     }
 
     /// Optional control-plane base URL (`-DemoBackendURL http://localhost:8080`). When
-    /// set with a token, the app resolves a RemoteDecisionService; otherwise it stays
-    /// on-device. LOOPBACK-ONLY (review finding): a simulator can reach live or
+    /// set with a token, the app resolves a RemoteDecisionService; without one only
+    /// DemoMode lets the device decide. LOOPBACK-ONLY (review finding): a simulator can reach live or
     /// production hosts, so an arbitrary URL here would turn the public demo into an
     /// authenticated live client — which the Review Hub must never be. The documented
     /// use (a locally running api-server) is loopback, and that is all this accepts;
-    /// any other host resolves nil and the app stays on-device (fail closed).
+    /// any other host resolves nil, and the gate refuses unless DemoMode is on.
     static var backendURL: URL? {
         guard let s = UserDefaults.standard.string(forKey: "DemoBackendURL"), let u = URL(string: s) else { return nil }
         let host = (u.host ?? "").lowercased()
@@ -180,6 +180,13 @@ enum DemoMode {
     /// (`-DemoLockoutAfter 4`). `nil` ⇒ off.
     static var lockoutAfter: TimeInterval? {
         let v = UserDefaults.standard.double(forKey: "DemoLockoutAfter")
+        return v > 0 ? v : nil
+    }
+
+    /// Seconds after the host app opens to tap its primary button once
+    /// (`-DemoTapAfter 65`). `nil` ⇒ off.
+    static var tapAfter: TimeInterval? {
+        let v = UserDefaults.standard.double(forKey: "DemoTapAfter")
         return v > 0 ? v : nil
     }
 

@@ -490,6 +490,21 @@ async function main(): Promise<void> {
   relisted.refreshEstatePosture((await readOnce([good])).map((s) => ({ ...s.posture, identityRef: s.identity.externalRef, deviceRef: s.device.externalRef, ownerType: s.device.ownerType, identityState: s.identity.state })));
   const listedOnce = askAgain();
   ok("listed once again, a device keeps nothing of what its earlier rows said", whileTwice !== "allow" && listedOnce.outcome === "allow" && relisted.getSnapshot(OWNER, listedOnce.evidenceSnapshotId).evidence.retainedAccusations === undefined, `${whileTwice} then ${listedOnce.outcome}`);
+  // Only the source that read those rows ends them: another connector's refresh, which never reported on the device, leaves them.
+  const twoSources = SignalGridCore.fromEstate(fixedClock(CLOCK_ISO), { ...spec(await readOnce([good, { ...good, complianceState: "noncompliant" }]), "fixture"), shiftContextSource: "none" });
+  const inside = twoSources as unknown as { store: MemoryStore; estateConnector: { tenantId: string; id: string } };
+  const saidBy = () => JSON.stringify(inside.store.findDeviceByRef(inside.estateConnector.tenantId, "d1")?.rowReadings);
+  const own = inside.estateConnector;
+  const saidBefore = saidBy();
+  inside.store.putConnector({ ...inside.store.getConnector(own.tenantId, own.id)!, id: "another-source" });
+  inside.estateConnector = { ...own, id: "another-source" };
+  for (let run = 0; run < 2; run += 1) twoSources.refreshEstatePosture([]);
+  const saidAfter = saidBy();
+  inside.estateConnector = own;
+  twoSources.refreshEstatePosture([]);
+  ok("what a device's rows said outlasts a refresh of another source, and ends with an empty one of its own", saidBefore?.includes("non_compliant") === true && saidAfter === saidBefore && saidBy() === undefined, `${saidBefore} | ${saidAfter} | ${saidBy()}`);
+  const manyRows = await readOnce(Array.from({ length: 40 }, () => ({ ...good })));
+  ok("the readings of one device are built once and shared by all its rows", manyRows.length === 40 && manyRows[0]!.posture.rows?.length === 40 && manyRows.every((s) => s.posture.rows === manyRows[0]!.posture.rows));
   const enabledRow = { id: "u1", accountEnabled: true };
   const disabledRow = { id: "u1", accountEnabled: false };
   for (const [name, answer, want] of [

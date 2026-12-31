@@ -23,6 +23,7 @@
 import { SignalGridCore, verifySnapshot } from "@workspace/signalgrid-core";
 import {
   DEFAULT_RETENTION,
+  DecisionCursorNotFoundError,
   PostgresDecisionStore,
   PostgresLifecycleStore,
   applyRetention,
@@ -145,6 +146,91 @@ async function main() {
       !(await store.listDecisions(tenantId, 100)).some((d) => d.id === "planted-in-child") &&
       (await store.countDecisions(tenantId)) === N);
   await admin.query("DROP TABLE public.rv_dchild");
+
+  // ── 6c. PAGING: ties, intervening writes, invalid cursors and inheritance ───
+  // Bound the walk: an implementation that ignores beforeId must fail, not loop.
+  await admin.query("TRUNCATE public.decisions, public.evidence_snapshots");
+  const pageSize = 100;
+  const sharedTime = "2026-09-18T12:00:00.000Z";
+  for (let i = 0; i < 250; i++) {
+    const m = mint();
+    await store.saveDecision({ ...m.decision, createdAt: sharedTime }, m.snapshot);
+  }
+  const all = await store.listDecisions(tenantId, 250);
+  const idsInOrder = (rows: typeof all) => JSON.stringify(rows.map((d) => d.id));
+  const walk = async (firstPage?: typeof all) => {
+    const pages = [firstPage ?? await store.listDecisions(tenantId, pageSize)];
+    while (pages.length < 4 && pages[pages.length - 1]!.length === pageSize) {
+      const last = pages[pages.length - 1]!;
+      pages.push(await store.listDecisions(tenantId, pageSize, last[last.length - 1]!.id));
+    }
+    return pages;
+  };
+  const pages = await walk();
+  const walked = pages.flat();
+  check("paging: 250 decisions at one created_at are read exactly once in 3 pages, in full-read order",
+    all.length === 250 && all.every((d) => d.createdAt === sharedTime) &&
+      pages.length === 3 && walked.length === 250 && new Set(walked.map((d) => d.id)).size === 250 &&
+      idsInOrder(walked) === idsInOrder(all));
+  check("paging: omitting beforeId keeps the default newest 100",
+    idsInOrder(await store.listDecisions(tenantId)) === idsInOrder(all.slice(0, pageSize)));
+  check("paging: a valid cursor at the oldest decision returns an empty page",
+    (await store.listDecisions(tenantId, pageSize, all[all.length - 1]!.id)).length === 0);
+
+  const firstPage = await store.listDecisions(tenantId, pageSize);
+  const inserted = mint();
+  await store.saveDecision({ ...inserted.decision, createdAt: "2026-09-18T12:00:01.000Z" }, inserted.snapshot);
+  const afterInsert = (await walk(firstPage)).flat();
+  check("paging: a newer decision saved between pages causes no repeat or gap among the original 250",
+    afterInsert.length === 250 && new Set(afterInsert.map((d) => d.id)).size === 250 &&
+      idsInOrder(afterInsert) === idsInOrder(all));
+  check("paging: a fresh first page sees the intervening decision",
+    (await store.listDecisions(tenantId, 1))[0]?.id === inserted.decision.id);
+
+  const foreignCursor = mint();
+  await store.saveDecision({ ...foreignCursor.decision, tenantId: "tenant_atlas" },
+    { ...foreignCursor.snapshot, tenantId: "tenant_atlas" });
+  const cursorError = async (beforeId: string) => {
+    try { await store.listDecisions(tenantId, pageSize, beforeId); return null; }
+    catch (err) { return err instanceof Error ? err : null; }
+  };
+  const unknownError = await cursorError("unknown-paging-cursor");
+  const foreignError = await cursorError(foreignCursor.decision.id);
+  check("paging: unknown and other-tenant cursors are refused with the same named error and text",
+    unknownError instanceof DecisionCursorNotFoundError && foreignError instanceof DecisionCursorNotFoundError &&
+      unknownError.name === "DecisionCursorNotFoundError" && foreignError.name === unknownError.name &&
+      foreignError.constructor === unknownError.constructor && foreignError.message === unknownError.message);
+
+  await admin.query("CREATE TABLE public.rv_paging_child () INHERITS (public.decisions)");
+  try {
+    // A child-only row inside the tie group would contaminate a later page if
+    // ONLY disappeared from the page query. It cannot serve as a cursor either.
+    await admin.query(
+      `INSERT INTO public.rv_paging_child (id, tenant_id, created_at, outcome, data)
+       VALUES ($1, $2, $3, 'allow', $4::jsonb)`,
+      [all[149]!.id + "-child", tenantId, sharedTime,
+        JSON.stringify({ ...all[149]!, id: all[149]!.id + "-child" })]);
+    const inheritedPages = (await walk()).flat();
+    const current = await store.listDecisions(tenantId, 251);
+    check("paging: an inherited-table row never appears on any page",
+      inheritedPages.length === 251 && idsInOrder(inheritedPages) === idsInOrder(current) &&
+        !inheritedPages.some((d) => d.id.endsWith("-child")));
+    const inheritedError = await cursorError(all[149]!.id + "-child");
+    check("paging: an inherited-table cursor is refused like an unknown cursor",
+      inheritedError?.name === unknownError?.name && inheritedError?.message === unknownError?.message &&
+        inheritedError !== null && unknownError !== null);
+  } finally {
+    await admin.query("DROP TABLE public.rv_paging_child");
+  }
+
+  // PostgreSQL stores microseconds; converting the cursor through a JS Date
+  // would round both of these into the older, shared-time group and skip one.
+  const preciseCursor = mint();
+  const preciseNext = mint();
+  await store.saveDecision({ ...preciseCursor.decision, createdAt: "2026-09-18T12:00:00.000002Z" }, preciseCursor.snapshot);
+  await store.saveDecision({ ...preciseNext.decision, createdAt: "2026-09-18T12:00:00.000001Z" }, preciseNext.snapshot);
+  check("paging: mixed timestamps keep PostgreSQL microsecond precision at the cursor",
+    (await store.listDecisions(tenantId, 1, preciseCursor.decision.id))[0]?.id === preciseNext.decision.id);
 
   // ── 7. WRITE-ONCE: a re-mint under the same id rewrites NOTHING ────────────
   // BUILD_BACKLOG "Durable decision write is keyed on `id` alone": with

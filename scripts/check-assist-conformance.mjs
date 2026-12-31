@@ -447,13 +447,10 @@ function main() {
     · that the clients' tests actually RAN. This checks each client has a test that
       reads the vectors; the language-specific lanes (\`gradle test\`, \`cargo test\`)
       are what execute them.
-    · that the iOS client is CALLED. \`native/ios/EnterpriseShellTests\` is bound above
-      through \`AssistWire.swift\` (2026-09-26, a transcription of the Kotlin client);
-      the shell's live wire is still POST /v1/app-workflows/evaluate
-      (\`DecisionService.swift\`, a DEFERRED route fenced under the gateway profile),
-      not /v1/authorize. A conformant decoder with no caller yet: wiring the shell to
-      the Assist wire is a product change (DR-007 / DR-023 terms), stated rather
-      than implied done. What a green run proves: the Kotlin, Rust and Swift clients
+    · that a client is CALLED. The iOS shell's live wire is this one since 2026-12-30
+      (\`RemoteDecisionService\` in \`DecisionService.swift\` posts to
+      /v1/authorize and reads it through \`AssistWire.swift\`); \`DecisionServiceTests\`
+      pins that, not this gate. What a green run proves: the Kotlin, Rust and Swift clients
       agree about the Assist wire (/v1/authorize — declared a gap by DR-007, served
       since DR-023) — served-ness is \`scripts/check-assist-wire-served.mjs\`'s
       question, not this gate's.

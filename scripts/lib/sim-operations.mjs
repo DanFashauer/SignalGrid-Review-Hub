@@ -109,6 +109,15 @@ export const SIM_OPERATIONS = {
     needs: "Xcode + iOS platform + xcodegen; an api-server on API_PORT (default 8080) for the soak step",
     what: "EnterpriseShell generated, built, and launched through the demo, no-flag, local-toggle, loopback-backend and accessibility paths, with screenshots",
   },
+  // The app against our own server: the one run that shows the number the app acted on
+  // is the number the server holds, and that the app carries nothing out when nobody
+  // answers. It starts and removes its own server and simulator.
+  "ios-decision-walk": {
+    argv: ["./scripts/mac/ios-decision-walk.sh"],
+    platform: "macos",
+    needs: "Xcode + iOS platform + xcodegen",
+    what: "EnterpriseShell against our own server: four outcomes, the server gone and silent, an answer too old, one decision number in the app, session, record and audit log, nothing left after the session",
+  },
 
   // ── the native Android and desktop lanes ──────────────────────────────────
   //

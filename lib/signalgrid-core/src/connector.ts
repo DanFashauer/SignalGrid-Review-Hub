@@ -138,7 +138,7 @@ export function runPostureSync(
       recordsSkipped += 1;
       continue;
     }
-    if (record.ownerType !== undefined) store.putDevice({ ...device, ownerType: record.ownerType });
+    if (record.ownerType !== undefined) store.putDevice({ ...device, ownerType: ownerAfter(device.ownerType, record.ownerType) });
     if (record.identityState !== undefined) {
       store.putIdentity({ ...identity, state: record.identityState });
       statedPeople.add(identity.id);
@@ -236,8 +236,9 @@ export function runPostureSync(
         .filter((s) => s.connectorId === connector.id);
       // The owner is a reported fact too: a device this connector covers and applied no record for
       // reads as unknown. A device only another source reported on keeps its owner.
-      if (reported.length > 0 && !emittedByDevice.has(device.id) && device.ownerType !== "unknown") {
-        store.putDevice({ ...device, ownerType: "unknown" });
+      const owner = ownerAfter(device.ownerType, "unknown");
+      if (reported.length > 0 && !emittedByDevice.has(device.id) && owner !== device.ownerType) {
+        store.putDevice({ ...device, ownerType: owner });
         retracted += 1;
       }
       const prior = reported.filter((s) => s.value !== null && !emitted.has(s.category));
@@ -289,6 +290,14 @@ export function runPostureSync(
   });
 
   return run;
+}
+
+/**
+ * A silent source takes trust away, never a known reason to refuse: losing the owner of a personal
+ * device would lift a customer's own rule against personal devices.
+ */
+function ownerAfter(stored: OwnerType, read: OwnerType): OwnerType {
+  return read === "unknown" && stored === "personal" ? "personal" : read;
 }
 
 function buildSignal(

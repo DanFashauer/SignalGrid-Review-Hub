@@ -1425,6 +1425,14 @@ components:
         reasons:
           type: array
           items: { type: string }
+        # What the device facts under the decision rest on. `live`: read from the
+        # customer's own source, and the last read landed inside the freshness window.
+        # `sample`: sample data. `unknown`: neither can be said (a read failed, is overdue
+        # or too old). Never changes `assist`. A client treats an absent or unrecognised
+        # word as not live. It does not prove that the caller is the device it names.
+        basis:
+          type: string
+          enum: [live, sample, unknown]
       required: [assist, decisionId]
     EvaluateResult:
       type: object

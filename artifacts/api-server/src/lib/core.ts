@@ -352,13 +352,18 @@ if (estateRefreshSeconds !== undefined && built.estate !== null) {
           "estate core: posture refreshed",
         );
       } catch (err) {
+        core.noteEstateReadMissed();
         logger.error(
           { err: err instanceof Error ? err.message : String(err) },
           "estate core: posture refresh FAILED; the last good posture still decides and no sync run was recorded",
         );
       }
     },
-    () => logger.warn("estate core: previous posture refresh still running; tick skipped"),
+    () => {
+      // Overdue: a read that hangs must not leave the answers saying "live".
+      core.noteEstateReadMissed();
+      logger.warn("estate core: previous posture refresh still running; tick skipped");
+    },
   );
   const timer = setInterval(() => {
     void tick();

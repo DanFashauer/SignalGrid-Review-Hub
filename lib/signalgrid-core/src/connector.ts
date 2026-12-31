@@ -14,6 +14,7 @@ import {
   type SignalCategory,
   type SubjectType,
   type OwnerType,
+  type RowReadings,
 } from "./types";
 
 /** Freshness windows (hours) applied when normalizing posture signals. */
@@ -53,6 +54,10 @@ export interface FixturePostureRecord {
   osSupported?: boolean;
   /** Last Intune sync time; drives posture freshness. */
   lastSyncAt: string | null;
+  /** Each row on its own, when the source lists the device more than once. The fields above are then the strictest of them. */
+  rows?: readonly PostureRow[];
+  /** What each row that names this person says about them, on whatever device: enabled, not enabled, or not vouched for. */
+  personRows?: readonly (boolean | "unknown")[];
   /**
    * Optional security-baseline (CIS/hardening) alignment reported by the
    * posture source against the device's assigned benchmark profile. Absent =
@@ -73,6 +78,9 @@ export interface FixturePostureRecord {
   localAuthority?: LocalAuthorityGrantState;
   sourceReference: string;
 }
+
+/** What one row of a listing says, before the rows of one device are folded into one answer. */
+export type PostureRow = Pick<FixturePostureRecord, "managed" | "compliance" | "encrypted" | "osSupported" | "lastSyncAt">;
 
 /**
  * Run a fixture-backed connector sync. Mirrors the plan's connector-worker
@@ -141,10 +149,16 @@ export function runPostureSync(
       recordsSkipped += 1;
       continue;
     }
-    if (record.ownerType !== undefined) store.putDevice(withOwner(device, record.ownerType, record.otherOwnerTypes));
+    const { rowReadings: _earlier, ...known } = record.ownerType === undefined ? device : withOwner(device, record.ownerType, record.otherOwnerTypes);
+    if (record.ownerType !== undefined || record.rows !== undefined || device.rowReadings !== undefined) {
+      store.putDevice(record.rows === undefined ? known : { ...known, rowReadings: readRows(record.rows, nowIso) });
+    }
     if (record.identityState !== undefined) {
-      store.putIdentity({ ...identity, state: record.identityState });
       statedPeople.add(identity.id);
+    }
+    if (record.identityState !== undefined || record.personRows !== undefined || identity.rowReadings !== undefined) {
+      const { rowReadings: _before, ...person } = identity;
+      store.putIdentity({ ...person, state: record.identityState ?? identity.state, ...(record.personRows === undefined ? {} : { rowReadings: { identityEnabled: record.personRows } }) });
     }
 
     const postureFreshness = classifyFreshness(
@@ -234,13 +248,18 @@ export function runPostureSync(
   if (isRefresh) {
     for (const device of store.listDevices(connector.tenantId)) {
       const emitted = emittedByDevice.get(device.id) ?? new Set<SignalCategory>();
+      // What its rows said goes with the facts: a device this run does not list has no reading of its own.
+      if (device.rowReadings !== undefined && !emittedByDevice.has(device.id)) {
+        const { rowReadings: _gone, ...rest } = device;
+        store.putDevice(rest);
+      }
       const reported = store
         .listSignalsForSubject(connector.tenantId, "device", device.id)
         .filter((s) => s.connectorId === connector.id);
       // The owner is a reported fact too: a device this connector covers and applied no record for
       // reads as unknown. A device only another source reported on keeps its owner.
       if (reported.length > 0 && !emittedByDevice.has(device.id) && device.ownerType !== "unknown") {
-        store.putDevice(withOwner(device, "unknown"));
+        store.putDevice(withOwner(store.findDeviceByRef(connector.tenantId, device.externalRef) ?? device, "unknown"));
         retracted += 1;
       }
       const prior = reported.filter((s) => s.value !== null && !emitted.has(s.category));
@@ -300,6 +319,17 @@ function withOwner(device: Device, read: OwnerType, others: readonly OwnerType[]
   const last = [read, ...others].includes("unknown") ? [device.ownerType, ...otherOwnerTypes] : [];
   const beside = [...new Set([...others, ...last])].filter((owner) => owner !== read).sort();
   return { ...rest, ownerType: read, ...(beside.length > 0 ? { otherOwnerTypes: beside } : {}) };
+}
+
+/** Every value the rows name, per fact. A fact a row does not state is "unknown", as it is for a device listed once. */
+function readRows(rows: readonly PostureRow[], nowIso: string): RowReadings {
+  return {
+    deviceManaged: rows.map((row) => row.managed),
+    deviceCompliance: rows.map((row) => row.compliance),
+    deviceEncrypted: rows.map((row) => row.encrypted ?? "unknown"),
+    osSupported: rows.map((row) => row.osSupported ?? "unknown"),
+    postureFreshness: rows.map((row) => classifyFreshness(row.lastSyncAt, nowIso, FRESH_WINDOW_HOURS, STALE_WINDOW_HOURS)),
+  };
 }
 
 function buildSignal(

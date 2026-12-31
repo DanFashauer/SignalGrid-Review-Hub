@@ -114,6 +114,7 @@ Never offer a "No" line as something the pilot measures. Put it under "What it w
 **Do not promise a count of devices that would be allowed.** With Microsoft as the source, the pilot answers
 `allow` only for a device that Microsoft reports as encrypted, and only when its version meets the lowest one you
 agreed for its operating system. Intune must also report that the device is not jailbroken, and Microsoft must rate the user's risk as none or low.
+Reading that risk needs a Microsoft Entra ID P2 license. Ask whether the customer has it: without it, no device gets `allow`.
 This is tested with made-up data, not yet with a customer's tenant.
 
 ### 3. Pages to attach

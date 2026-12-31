@@ -409,7 +409,8 @@ saying which. `allow` needs more facts from Graph: the device is encrypted
 (`isEncrypted`) and not jailbroken (`jailBroken`), its version meets the line you
 declare in `SIGNALGRID_ESTATE_MIN_OS`, its owner is known, and its user's risk is
 none or low. Without any of them the answer is never `allow`. User risk needs the
-`IdentityRiskyUser.Read.All` permission: when that read is refused or fails, no
+`IdentityRiskyUser.Read.All` permission and, by Microsoft's documentation, a Microsoft
+Entra ID P2 license in the tenant: when that read is refused or fails, no
 device is allowed, and the boot and refresh log lines count the affected devices
 as `unreadUserRisk`. A device that Graph reports as personal can
 still get `allow` on a standard workflow; a critical one denies it. The committed fixture devices carry

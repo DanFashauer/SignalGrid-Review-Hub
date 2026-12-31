@@ -21,8 +21,8 @@ import type { GraphPostureSignal } from "./types";
  *   - only `managed` reads as managed; `retire_pending` and `unknown` do not;
  *   - a device listed more than once keeps the strictest of its rows, whatever their order: managed only
  *     when every row says so, the worst compliance, the oldest sync, and none when one row's is unreadable;
- *     personal when any row says so, and an unknown owner when the rows disagree in another way; a
- *     supported OS only when every row's version reads as supported;
+ *     personal when any row says so, and an unknown owner when the rows disagree in another way, with
+ *     every other reading handed on, so a rule against one still fires; a supported OS only when every row's version reads as supported;
  *   - encryption is handed on only when Graph says exactly `true` for a device whose
  *     owner is known and that is listed once. Anything else, a reported `false` included,
  *     stays absent: the core evaluates absent as "unknown", and allow refuses it for every workflow tier;
@@ -150,7 +150,9 @@ export function toEstateSubjects(
     }
     const listed = rows.get(deviceKey(signal)) ?? [signal];
     const managed = listed.every((row) => row.deviceManagementState === "managed");
-    const ownerType = strictestOwner(listed.map((row) => ownerOf(row, options.sharedEnrollmentProfiles ?? [])));
+    const owners = listed.map((row) => ownerOf(row, options.sharedEnrollmentProfiles ?? []));
+    const ownerType = strictestOwner(owners);
+    const otherOwnerTypes = [...new Set(owners)].filter((owner) => owner !== ownerType).sort();
     const encrypted = signal.encrypted === true && ownerType !== "unknown" && listed.length === 1;
     const osSupported = allSupported(listed.map((row) => readOsSupported(row, options.minimumOsVersions)));
     subjects.push({
@@ -166,6 +168,7 @@ export function toEstateSubjects(
         osPlatform: "unknown",
         osVersion: "unknown",
         ownerType,
+        ...(otherOwnerTypes.length > 0 ? { otherOwnerTypes } : {}),
         managementAgent: managed ? "intune" : "unknown",
       },
       posture: {

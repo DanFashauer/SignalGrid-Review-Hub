@@ -86,7 +86,7 @@ struct SystemsView: View {
 
     @ViewBuilder
     private var connectors: some View {
-        SectionHeading(title: "Systems of record", subtitle: "Fixture-only, read-only connectors")
+        SectionHeading(title: "Systems of record", subtitle: "Read-only connectors")
         ForEach(model.connectors) { connector in
             SGCard {
                 VStack(alignment: .leading, spacing: 12) {
@@ -113,6 +113,12 @@ struct SystemsView: View {
                     }
                     .buttonStyle(.bordered)
                     .tint(Color.sgAccent)
+                    .disabled(connector.mode != "fixture")
+                    if connector.mode != "fixture" {
+                        Text("Not available in \(connector.mode) mode: a manual sync does not read the source.")
+                            .font(.caption)
+                            .foregroundStyle(Color.sgMuted)
+                    }
                 }
             }
         }

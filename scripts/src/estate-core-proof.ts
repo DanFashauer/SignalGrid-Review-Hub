@@ -33,10 +33,12 @@
 //      so does a standard workflow when the owner is unknown. Neither fact counts for a
 //      user whose risk is not read as none or low, or a device not reported "not jailbroken".
 //
-// --self-test plants two loosenings in the Graph→estate mapping (unknown
-// compliance read as compliant, unknown ownership read as corporate) and passes
-// only if claim 2's and claim 6's checks each catch theirs.
-import { CoreError, type MemoryStore, SignalGridCore, fixedClock, type EstateSpec, type EstateSubject } from "@workspace/signalgrid-core";
+// --self-test plants loosenings in the Graph→estate mapping (`plantLoosening`) and
+// passes only if each one fails the check that is there for it (`CATCHES`):
+//   - unknown compliance read as compliant: claim 2.
+//   - unknown ownership read as corporate: claim 6.
+import { CoreError, SignalGridCore, fixedClock, type EstateSpec, type EstateSubject } from "@workspace/signalgrid-core";
+import type { MemoryStore } from "@workspace/signalgrid-core";
 import {
   createFixtureGraphPostureConnector,
   createMockGraphTransport,
@@ -54,6 +56,11 @@ let failed = 0;
 const failedNames: string[] = [];
 const UNKNOWN_COMPLIANCE_CHECK = "an unknown-compliance device is never allowed (the policy's own rule decides between step_up and restrict)";
 const UNTRUSTED_OWNER_CHECK = "a personal or unknown-owned device stays denied on a critical workflow";
+/** The checks that must fail under --self-test, one for each planted loosening. */
+const CATCHES = [
+  UNKNOWN_COMPLIANCE_CHECK,
+  UNTRUSTED_OWNER_CHECK,
+];
 function ok(name: string, cond: boolean, detail = ""): void {
   checks += 1;
   if (cond) {
@@ -308,17 +315,18 @@ async function main(): Promise<void> {
   // The line check-proof-counts.mjs reads to hold "(N checks)" in the docs against the proof.
   console.log(`summary=${failed === 0 ? "pass" : "fail"} (${checks - failed}/${checks})`);
   if (SELF_TEST) {
-    if (failedNames.includes(UNKNOWN_COMPLIANCE_CHECK) && failedNames.includes(UNTRUSTED_OWNER_CHECK)) {
-      console.log("self-test: both planted loosenings (unknown compliance, unknown ownership) were CAUGHT — the proof can fail.");
+    const missed = CATCHES.filter((name) => !failedNames.includes(name));
+    if (missed.length === 0) {
+      console.log(`self-test: every planted loosening (${CATCHES.length}) was CAUGHT by its own check — the proof can fail.`);
       process.exit(0);
     }
-    console.log("self-test: a planted loosening was NOT caught — the proof cannot fail.");
+    console.log(`self-test: a planted loosening was NOT caught — the proof cannot fail: ${missed.join("; ")}`);
     process.exit(1);
   }
   process.exit(failed > 0 ? 1 : 0);
 }
 
-/** Self-test mutations: the loosenings claims 2 and 6 exist to catch. */
+/** Self-test mutations: the loosenings that the checks in `CATCHES` exist to catch. */
 function plantLoosening(signals: readonly GraphPostureSignal[]): ReturnType<typeof toEstateSubjects> {
   const mapped = toEstateSubjects(signals);
   for (const subject of mapped.subjects) {

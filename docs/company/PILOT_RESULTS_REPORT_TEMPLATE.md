@@ -80,7 +80,7 @@ when at least one of the fields it reads has the value shown:
 | `postureFreshness` | `missing` or `unknown` | Yes | `____` |
 | `identityEnabled` | `unknown` | Yes, but an unknown account state is recorded as `false`, and `unknown` also means that the user's risk is not none or low | `____` |
 | `deviceManaged` | `unknown` | Yes, but an unknown management state is recorded as `false` | `____` |
-| `deviceEncrypted` | `unknown` | Yes, but recorded as `unknown` when the device is unencrypted, its owner is unknown, or its user's risk is not none or low | `____` |
+| `deviceEncrypted` | `unknown` | Yes, but recorded as `unknown` when the device is unencrypted or its owner is unknown | `____` |
 | `osSupported` | `unknown` | Only for systems with a version in `SIGNALGRID_ESTATE_MIN_OS`, and only when Intune reports the device as not jailbroken | `____` |
 | `managementHealthState` | `unknown` | No | `____` |
 | `localAuthorityState` | `unverified` | No | `____` |
@@ -93,7 +93,7 @@ always give 100%. Leave it out of the count and name it here:
 Report the count for each field too, so the reader sees which context was missing. Say that the number covers
 only the fields the source reads. With the Graph connector it can also be too low, because an unknown account
 or management state looks the same as a real `false`. For `deviceEncrypted` it can be too high, because a device
-reported unencrypted, or whose user is at risk, counts as missing. Two mistakes to avoid:
+reported unencrypted counts as missing; for `identityEnabled` too, because a person at risk does. Two mistakes to avoid:
 
 - Do not use `criticalSignalsPresent`. It is also `false` for a stale device, so it mixes old with missing.
 - Do not count every `unknown` in the answer. It also lists fields for signals that are not shipping, such as
@@ -164,7 +164,7 @@ Every path below is in this repository.
 | The evidence is saved when the decision is made | `lib/signalgrid-core/src/decision.ts`, `buildSnapshot` and `putSnapshot` |
 | The values that mean "missing" | `lib/signalgrid-core/src/types.ts`, `ComplianceState`, `Freshness`, `ManagementHealthState`, `LocalAuthorityGrantState` |
 | The only served source that can report `live` is the Graph connector | `artifacts/api-server/src/lib/core.ts`, `buildCore` and `resolveGraphPostureConnector` |
-| The Graph connector supplies `deviceEncrypted` only when it is true, the owner is known and the user's risk is none or low, and `osSupported` only against the version the operator declared on a device not jailbroken; it does not supply `managementHealthState` or `localAuthorityState`, and records an unknown account or management state as `false` | `lib/integrations/src/integrations/graph/estate.ts`, `toEstateSubjects` |
+| The Graph connector supplies `deviceEncrypted` only when it is true and the owner is known, `identityEnabled` as `unknown` when the user's risk is not none or low, and `osSupported` only against the version the operator declared on a device not jailbroken; it does not supply `managementHealthState` or `localAuthorityState`, and records an unknown account or management state as `false` | `lib/integrations/src/integrations/graph/estate.ts`, `toEstateSubjects` |
 | A fact the source did not read stays `unknown` in the evidence | `lib/signalgrid-core/src/connector.ts`, `runPostureSync` |
 | `criticalSignalsPresent` is `false` when encryption or OS support is unknown | `lib/signalgrid-core/src/evidence.ts`, `deriveCriticalSignalsPresent` |
 | `criticalSignalsPresent` is also `false` for stale evidence, and does not cover management health or local authority | `lib/signalgrid-core/src/evidence.ts`, `deriveCriticalSignalsPresent` |

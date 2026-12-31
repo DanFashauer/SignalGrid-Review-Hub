@@ -326,6 +326,8 @@ async function main(): Promise<void> {
   ok("when the risk read is refused nobody is allowed on a colleague's device", refused === "step_up IDENTITY_STATE_UNKNOWN", refused);
   const bystander = await across(flagged("high"), "u1", "d1");
   ok("one person's risk does not touch the colleague on that same device", bystander === "allow TRUST_ESTABLISHED", bystander);
+  const onTheirs = await across(flagged("high"), "u1", "d2");
+  ok("nor the colleague who asks on the flagged person's own healthy device", onTheirs === "allow TRUST_ESTABLISHED", onTheirs);
   const noOwner = await decide({ managedDeviceOwnerType: undefined });
   ok("a healthy, encrypted device whose owner is unknown steps up on a standard workflow and is denied on a critical one", noOwner === "step_up,deny", noOwner);
   const lowRisk = await decide({}, undefined, undefined, [{ id: "u1", riskLevel: "low", riskState: "atRisk" }]);

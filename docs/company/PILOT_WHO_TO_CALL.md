@@ -42,10 +42,11 @@ use it in place of `http://localhost:8080`.
    means that the server is up but should take no work. The usual reasons:
    - sign-in (OIDC) is not set up at all
    - the database address is not valid
-   - the database can't be reached, or the server lacks the rights it needs there
+   - the database can't be reached
+   - the server's database login has too few rights, or too many, such as the admin login
 3. **What does the log say?** `docker compose -f docker-compose.prod.yml logs --since 15m api`, and the same with `db`
-   for the database. After a 503, neither the answer ("Not ready.") nor the log names the reason, so go through the list
-   in step 2.
+   for the database. After a 503, neither the answer ("Not ready.") nor the log of `api` names the reason, so go
+   through the list in step 2. The log of `db` may show a refused login.
 4. **Are staff held up?** Turn off the request to SignalGrid in your app.
 5. **Call** the first person in section 1 and read out what steps 1 to 3 showed.
 
@@ -100,7 +101,9 @@ When the server gave no answer, there is no decision number.
 | 2 | Shadow mode blocks nothing, if the app does not act on a missing answer | [`PILOT_PACKAGE.md`](../PILOT_PACKAGE.md) "What you get"; [`PILOT_PROBLEM_SHEET.md`](PILOT_PROBLEM_SHEET.md) § 3 |
 | 3 | Up and ready are two questions; the reasons for 503; "Not ready." is all that a pilot server says | [`health.ts`](../../artifacts/api-server/src/routes/health.ts), `/healthz` and `/readyz` |
 | 3 | With sign-in set up wrongly, the server refuses to start and the log names the setting | [`context.ts`](../../artifacts/api-server/src/middlewares/context.ts), "Enterprise OIDC is configured but invalid" |
-| 3 | A database that accepts the connection and never replies leaves `/readyz` without an answer | Measured on the built server: no answer in 10 seconds. [`health.ts`](../../artifacts/api-server/src/routes/health.ts), `runProbes`, sets no time limit |
+| 3 | A database that accepts the connection and never replies leaves `/readyz` without an answer | [`health.ts`](../../artifacts/api-server/src/routes/health.ts), `runProbes` waits for every check of the database; [`decision-store.ts`](../../lib/persistence/src/decision-store.ts), `new Pool` sets no time limit for a connection or a query |
+| 3 | After a 503, the log of `api` names no reason | [`health.ts`](../../artifacts/api-server/src/routes/health.ts), `notReady` writes the answer and no log line, and `runProbes` drops the error of a failed check |
+| 3 | Too few or too many rights in the database give a 503 | [`decision-store.ts`](../../lib/persistence/src/decision-store.ts), `assertPrivileges`; [`DEPLOYMENT.md`](../DEPLOYMENT.md) "One command" |
 | 3 | The address, the file and the services `api` and `db` | [`DEPLOYMENT.md`](../DEPLOYMENT.md) "One command"; [`docker-compose.prod.yml`](../../docker-compose.prod.yml) |
 | 3 | Turn off the request if staff are held up; save the log and the records before a restart; what a restart loses | [`PILOT_PROBLEM_SHEET.md`](PILOT_PROBLEM_SHEET.md) §§ 3 and 4 |
 | 3 | The log command | Docker, [docker compose logs](https://docs.docker.com/reference/cli/docker/compose/logs/) |

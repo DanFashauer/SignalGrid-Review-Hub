@@ -13,6 +13,8 @@
 //
 // No network, no live tenant — runs in the standard CI job.
 import { readFile } from "node:fs/promises";
+import { mock } from "node:test";
+import * as graphExports from "@workspace/integrations/graph";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
@@ -25,6 +27,7 @@ import {
   guardReadOnly,
   resolveGraphPostureConnector,
   toEstateSubjects,
+  type GraphHttpResponse,
   type GraphManagedDeviceRaw,
   type GraphPostureSignal,
   type GraphRequest,
@@ -447,6 +450,253 @@ checkLiveGateIsolated({
   check("ownership: the fixture devices carry the new fields (company, personal and a null profile all present)",
     [...fx.values()].some((x) => x.ownership === "corporate") && [...fx.values()].some((x) => x.ownership === "personal") &&
     [...fx.values()].some((x) => x.enrollmentProfileName === null) && [...fx.values()].some((x) => typeof x.enrollmentProfileName === "string"));
+}
+
+// Renewal is opt-in: no resolver or environment behavior changes. Fake milliseconds
+// and in-memory token sources exercise the exported wrapper without network/waits.
+const createRenewingGraphTransport = graphExports.createRenewingGraphTransport;
+check("renewal: wrapper is exported (DR-061 counterexample)", typeof createRenewingGraphTransport === "function");
+if (typeof createRenewingGraphTransport === "function") {
+  const response = (status = 200): GraphHttpResponse => ({ status, ok: status === 200, json: async () => ({ value: [] }) });
+  const request = (): GraphRequest => ({ method: "GET", url: `${BASE_URL}/users`, headers: { authorization: "Bearer obsolete", Authorization: "Bearer obsolete-capitalized", accept: "application/json" } });
+  const caught = async (run: () => Promise<unknown>): Promise<unknown> => {
+    try { await run(); return null; } catch (err) { return err; }
+  };
+  const isAuthFailure = (err: unknown): boolean => err instanceof GraphConnectorError && err.code === "auth_failed";
+  const deferred = <T>() => {
+    let resolve!: (value: T) => void;
+    let reject!: (reason: unknown) => void;
+    const promise = new Promise<T>((yes, no) => { resolve = yes; reject = no; });
+    return { promise, resolve, reject };
+  };
+  const token = (accessToken = "renewal-test-token", expiresInSeconds = 3600) => ({ accessToken, expiresInSeconds });
+
+  // 1: the exact five-minute boundary, immutable caller headers, short lifetimes.
+  {
+    let now = 0, fetches = 0;
+    const seen: GraphRequest[] = [];
+    const renewing = createRenewingGraphTransport(async (req) => { seen.push(req); return response(); }, () => now,
+      async () => token(`token-${++fetches}`));
+    const original = request();
+    await renewing(original);
+    now = 3_299_999;
+    await renewing(original);
+    check("renewal: reuse until just before the five-minute margin", fetches === 1 && seen[1]?.headers.authorization === "Bearer token-1");
+    now = 3_300_000;
+    await renewing(original);
+    check("renewal: fetch at exactly five minutes before expiry", fetches === 2 && seen[2]?.headers.authorization === "Bearer token-2");
+    check("renewal: replace authorization without mutating the caller or losing other headers",
+      original.headers.authorization === "Bearer obsolete" && seen.every((req) => req.headers.accept === "application/json" && !("Authorization" in req.headers)));
+  }
+  for (const lifetime of [120, 300]) {
+    let now = 0, fetches = 0;
+    const seen: string[] = [];
+    const renewing = createRenewingGraphTransport(async (req) => { seen.push(req.headers.authorization!); return response(); }, () => now,
+      async () => token(`short-${++fetches}`, lifetime));
+    await Promise.all([renewing(request()), renewing(request()), renewing(request())]);
+    check(`renewal: ${lifetime}s token serves one concurrent batch without a refresh loop`, fetches === 1 && seen.every((v) => v === "Bearer short-1"));
+    now = lifetime * 1000 - 1;
+    await renewing(request());
+    check(`renewal: ${lifetime}s token is renewed for the next separate read`, fetches === 2 && seen.at(-1) === "Bearer short-2");
+    now = lifetime * 2000;
+    await renewing(request());
+    check(`renewal: ${lifetime}s token is never cached at or past expiry`, fetches === 3 && seen.at(-1) === "Bearer short-3");
+  }
+
+  // 2: all three first reads wait on the same pending fetch; full paged posture
+  // survives expiry during the read and preserves every device, not a partial list.
+  {
+    let now = 0, fetches = 0, reads = 0;
+    const pending = deferred<ReturnType<typeof token>>();
+    const renewing = createRenewingGraphTransport(async () => { reads += 1; return response(); }, () => now,
+      () => { fetches += 1; return pending.promise; });
+    const batch = Promise.all([renewing(request()), renewing(request()), renewing(request())]);
+    await Promise.resolve();
+    check("renewal: simultaneous cold reads share one pending fetch and send nothing early", fetches === 1 && reads === 0);
+    pending.resolve(token());
+    await batch;
+    check("renewal: all waiting reads proceed after the shared fetch", reads === 3);
+  }
+  {
+    let now = 0, fetches = 0, crossed = false;
+    const mockGraph = createMockGraphTransport({ users: fixture.users, devices: fixture.devices, riskyUsers: fixture.riskyUsers,
+      expectedToken: fixture.accessToken, pageSize: 2, baseUrl: BASE_URL });
+    const renewing = createRenewingGraphTransport(async (req) => {
+      const res = await mockGraph({ ...req, headers: { ...req.headers, authorization: `Bearer ${fixture.accessToken}` } });
+      check("renewal: every paginated read carries the current token", req.headers.authorization === `Bearer page-${fetches}`);
+      return { ...res, json: async () => {
+        const body = await res.json();
+        if (!crossed) { crossed = true; now = 3_600_000; }
+        return body;
+      } };
+    }, () => now, async () => token(`page-${++fetches}`));
+    const postures = await new GraphPostureConnector({ accessToken: "unused", baseUrl: BASE_URL }, renewing).fetchPosture(OBSERVED_AT);
+    check("renewal: fetchPosture crosses expiry with one shared renewal and returns every device",
+      fetches === 2 && postures.length === fixture.devices.length && fixture.devices.every((d) => postures.some((p) => p.deviceId === d.id)));
+  }
+
+  // 3: one retry, shared replacement, delayed rejection of an older generation.
+  {
+    let fetches = 0, reads = 0;
+    const renewing = createRenewingGraphTransport(async (req) => {
+      reads += 1;
+      return response(req.headers.authorization === "Bearer retry-1" ? 401 : 200);
+    }, () => 0, async () => token(`retry-${++fetches}`));
+    const results = await Promise.all([renewing(request()), renewing(request()), renewing(request())]);
+    check("renewal: simultaneous 401s share one replacement and retry each read once", fetches === 2 && reads === 6 && results.every((r) => r.status === 200));
+  }
+  {
+    let fetches = 0, reads = 0;
+    const terminal = response(401);
+    const renewing = createRenewingGraphTransport(async () => { reads += 1; return reads <= 2 ? terminal : response(); }, () => 0,
+      async () => token(`terminal-${++fetches}`));
+    const result = await renewing(request());
+    check("renewal: a second 401 is returned unchanged with exactly two reads", result === terminal && reads === 2 && fetches === 2);
+    await renewing(request());
+    check("renewal: the token rejected by the second 401 is discarded", fetches === 3);
+  }
+  {
+    let fetches = 0, primed = false;
+    const first401 = deferred<GraphHttpResponse>(), late401 = deferred<GraphHttpResponse>();
+    const arrived = deferred<void>();
+    let oldReads = 0;
+    const renewing = createRenewingGraphTransport(async (req) => {
+      if (!primed) { primed = true; return response(); }
+      if (oldReads < 2) {
+        oldReads += 1;
+        if (oldReads === 2) arrived.resolve();
+        return oldReads === 1 ? first401.promise : late401.promise;
+      }
+      return response();
+    }, () => 0, async () => { fetches += 1; return token("same-bearer-new-generation", fetches === 1 ? 3600 : 120); });
+    await renewing(request());
+    const first = renewing(request()), late = renewing(request());
+    await arrived.promise;
+    first401.resolve(response(401));
+    await first;
+    late401.resolve(response(401));
+    const result = await late;
+    check("renewal: a delayed old 401 uses a still-valid short-lived replacement without another fetch", result.status === 200 && fetches === 2);
+  }
+
+  // 4: forbidden is not expiration, and does not poison a usable token.
+  {
+    let fetches = 0;
+    const forbidden = response(403);
+    const renewing = createRenewingGraphTransport(async () => forbidden, () => 0, async () => { fetches += 1; return token(); });
+    check("renewal: 403 is returned unchanged without fetching a replacement", await renewing(request()) === forbidden && fetches === 1);
+    await renewing(request());
+    check("renewal: 403 does not invalidate the token", fetches === 1);
+  }
+
+  // 5-7: strict token validation, no expired fallback, no cached failures or leaks.
+  for (const invalid of [token(""), token("  "), token("leak-marker", 0), token("leak-marker", -1),
+    token("leak-marker", NaN), token("leak-marker", Infinity), token("leak-marker", "3600" as never),
+    token(7 as never), null, undefined]) {
+    let reads = 0;
+    const renewing = createRenewingGraphTransport(async () => { reads += 1; return response(); }, () => 0, async () => invalid as ReturnType<typeof token>);
+    const err = await caught(() => renewing(request()));
+    check(`renewal: invalid token result ${JSON.stringify(invalid)} fails closed before reading`, isAuthFailure(err) && reads === 0);
+    check("renewal: invalid-result errors contain no token or original cause", err instanceof Error && !String(err).includes("leak-marker") && !("cause" in err));
+  }
+  {
+    let now = 0, fetches = 0, reads = 0;
+    const renewing = createRenewingGraphTransport(async () => { reads += 1; return response(); }, () => now, () => {
+      fetches += 1;
+      if (fetches === 2) throw new Error("private-fetch-error leak-marker");
+      return Promise.resolve(token(`recover-${fetches}`));
+    });
+    await renewing(request());
+    now = 3_600_000;
+    const err = await caught(() => renewing(request()));
+    check("renewal: failed fetch never sends a read with the expired token", isAuthFailure(err) && reads === 1);
+    check("renewal: thrown fetch error is sanitized without cause or token", err instanceof Error && !String(err).includes("private-fetch-error") && !String(err).includes("leak-marker") && !("cause" in err));
+    await renewing(request());
+    check("renewal: a failed fetch is forgotten so the next read tries again", fetches === 3 && reads === 2);
+  }
+  {
+    let fetches = 0, reads = 0;
+    const pending = deferred<ReturnType<typeof token>>();
+    const renewing = createRenewingGraphTransport(async () => { reads += 1; return response(); }, () => 0, () => {
+      fetches += 1; return fetches === 1 ? pending.promise : Promise.resolve(token());
+    });
+    const batch = Promise.all([caught(() => renewing(request())), caught(() => renewing(request())), caught(() => renewing(request()))]);
+    pending.reject(new Error("private-rejected-fetch"));
+    const errors = await batch;
+    check("renewal: concurrent callers share a sanitized rejected fetch without sending reads", fetches === 1 && reads === 0 && errors.every(isAuthFailure) && errors.every((e) => !String(e).includes("private-rejected-fetch")));
+    await renewing(request());
+    check("renewal: rejected shared fetch does not poison the next read", fetches === 2 && reads === 1);
+  }
+
+  {
+    let now = 0, reads = 0;
+    const delayed = deferred<ReturnType<typeof token>>();
+    const renewing = createRenewingGraphTransport(async () => { reads += 1; return response(); }, () => now, () => delayed.promise);
+    const first = caught(() => renewing(request()));
+    await Promise.resolve();
+    now = 120_000;
+    delayed.resolve(token("expired-during-fetch", 120));
+    check("renewal: acquisition time cannot extend a token already expired at completion", isAuthFailure(await first) && reads === 0);
+  }
+  for (const lifetime of [Number.MAX_VALUE, Number.MIN_VALUE]) {
+    let reads = 0;
+    const renewing = createRenewingGraphTransport(async () => { reads += 1; return response(); }, () => 1000, async () => token("invalid-computed-expiry", lifetime));
+    check("renewal: overflowing or unrepresentable expiry fails closed", isAuthFailure(await caught(() => renewing(request()))) && reads === 0);
+  }
+  for (const limit of [0, -1, NaN, Infinity, 2_147_483_648]) {
+    let fetches = 0, reads = 0;
+    const renewing = createRenewingGraphTransport(async () => { reads += 1; return response(); }, () => 0, async () => { fetches += 1; return token(); }, limit);
+    check(`renewal: invalid timeout ${String(limit)} fails closed before acquisition`, isAuthFailure(await caught(() => renewing(request()))) && fetches === 0 && reads === 0);
+  }
+
+  {
+    const renewing = createRenewingGraphTransport(async (req) => { throw new Error(`inner failure: ${req.headers.authorization}`); },
+      () => 0, async () => token("inner-leak-marker"));
+    const err = await caught(() => renewing(request()));
+    check("renewal: inner transport errors cannot expose the bearer header", err instanceof GraphConnectorError && err.code === "upstream_error" &&
+      !String(err).includes("inner-leak-marker") && !("cause" in err));
+  }
+
+  // 8: runtime guard, including noncanonical/missing methods, before any token I/O.
+  for (const method of ["POST", "PUT", "PATCH", "DELETE", "get", "", undefined]) {
+    let fetches = 0, reads = 0;
+    const renewing = createRenewingGraphTransport(async () => { reads += 1; return response(); }, () => 0, async () => { fetches += 1; return token(); });
+    const err = await caught(() => renewing({ ...request(), method } as GraphRequest));
+    check(`renewal: method ${String(method)} is refused before fetching or reading`, err instanceof GraphConnectorError && err.code === "read_only_violation" && fetches === 0 && reads === 0);
+  }
+
+  // 9: injected limit, no actual wait; even a late success cannot replace recovery.
+  mock.timers.enable({ apis: ["setTimeout"] });
+  try {
+    for (const limit of [25, undefined]) {
+      let fetches = 0, reads = 0;
+      const hung = deferred<ReturnType<typeof token>>();
+      const seen: string[] = [];
+      const renewing = createRenewingGraphTransport(async (req) => { reads += 1; seen.push(req.headers.authorization!); return transport({ ...req, headers: { authorization: `Bearer ${fixture.accessToken}` } }); },
+        () => 0, () => { fetches += 1; return fetches === 1 ? hung.promise : Promise.resolve(token("recovered")); }, limit);
+      const first = caught(() => renewing(request()));
+      let result: unknown = "pending";
+      void first.then((err) => { result = err; });
+      // Allow token acquisition to start, then drive the deadline deterministically.
+      await Promise.resolve();
+      mock.timers.tick((limit ?? 10_000) - 1);
+      for (let i = 0; i < 20; i += 1) await Promise.resolve();
+      check("renewal: pending token fetch does not fail or send a read before its deadline", result === "pending" && reads === 0 && fetches === 1);
+      mock.timers.tick(1);
+      // Drain settled promises; removing the timeout must fail, not hang this proof.
+      for (let i = 0; i < 20; i += 1) await Promise.resolve();
+      check(`renewal: unanswered token fetch fails auth_failed at the ${limit ?? "default 10000"}ms deadline`, isAuthFailure(result));
+      if (result !== "pending") {
+        const postures = await new GraphPostureConnector({ accessToken: "unused", baseUrl: BASE_URL }, renewing).fetchPosture(OBSERVED_AT);
+        check("renewal: after timeout the next fetchPosture retries and returns every device", fetches === 2 && postures.length === fixture.devices.length);
+        if (limit === undefined) hung.reject(new Error("late-rejected-fetch"));
+        else hung.resolve(token("late-timeout-token"));
+        await new Promise<void>((resolve) => setImmediate(resolve));
+        await renewing(request());
+        check(`renewal: late timed-out ${limit === undefined ? "rejection" : "success"} cannot overwrite recovery`, fetches === 2 && seen.every((v) => v === "Bearer recovered"));
+      }
+    }
+  } finally { mock.timers.reset(); }
 }
 
 const total = passed + failures.length;

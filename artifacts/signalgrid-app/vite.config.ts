@@ -2,6 +2,7 @@ import { defineConfig, loadEnv } from "vite";
 import react from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
 import path from "path";
+import { resolveSignInSettings } from "./src/lib/signInSettings.ts";
 import { resolveV1Profile } from "./src/lib/v1.ts";
 
 const rawPort = process.env.PORT;
@@ -22,13 +23,18 @@ const apiProxy = {
   "/api": { target: apiProxyTarget, changeOrigin: true },
 };
 
-export default defineConfig(({ mode }) => ({
+export default defineConfig(({ mode }) => {
+  const env = loadEnv(mode, import.meta.dirname, "VITE_");
+  const reviewDemo = resolveV1Profile(env.VITE_SIGNALGRID_PRODUCT_PROFILE) === "review-demo";
+  // Stops the build on half a set of sign-in settings, or on a set the console would never use.
+  if (resolveSignInSettings(env) && reviewDemo) {
+    throw new Error("VITE_OIDC_* is for the console of a real server: set VITE_SIGNALGRID_PRODUCT_PROFILE=shared-device-gateway too, or leave them out.");
+  }
+  return {
   base: basePath,
   define: {
     // A constant, so a build for any other profile drops the demo keys from the bundle.
-    __REVIEW_DEMO_BUILD__: JSON.stringify(
-      resolveV1Profile(loadEnv(mode, import.meta.dirname, "VITE_").VITE_SIGNALGRID_PRODUCT_PROFILE) === "review-demo",
-    ),
+    __REVIEW_DEMO_BUILD__: JSON.stringify(reviewDemo),
   },
   plugins: [
     react(),
@@ -74,4 +80,5 @@ export default defineConfig(({ mode }) => ({
     host: "127.0.0.1",
     proxy: apiProxy,
   },
-}));
+  };
+});

@@ -55,7 +55,9 @@ Ports are overridable via `E2E_REVIEW_PORT` / `E2E_WEB_PORT` / `E2E_API_PORT`
 `E2E_ESTATE_API_PORT` / `E2E_GATEWAY_PORT` (the specs read the
 same variables). Apps are served from
 their **built** bundles — a green run pins the artifact, not the dev server.
-The exception is `local-only-servers.spec.ts`, which starts each app's own `dev`
+Two specs start servers of their own: `company-sign-in.spec.ts` builds a console with
+sign-in settings and runs it with an api-server and a stand-in identity provider on free
+ports. The exception to built bundles is `local-only-servers.spec.ts`, which starts each app's own `dev`
 script to show that it answers on this computer only.
 
 ## What is covered
@@ -83,6 +85,11 @@ script to show that it answers on this computer only.
   panel POSTing `/v1/decisions/evaluate` and rendering RESTRICT ·
   DEVICE_NONCOMPLIANT with decision/evidence/policy provenance; the
   decisions and policies pages listing the fixture catalogs.
+- **`company-sign-in.spec.ts`** — the console built with company sign-in: out to a
+  stand-in provider and back, a page read with the new token, no code or token left in
+  the page, address or storage, one text for each way it can fail, the console closing
+  when the sign-in runs out, and the settings that stop the build. The stand-in shows no
+  sign-in page and is no real company's provider.
 - **`gateway-connect.spec.ts`** — the console built for the gateway profile
   against the estate server: no page without a token, each refusal in its own
   words, one decision with the same number in the list, on its page and in the

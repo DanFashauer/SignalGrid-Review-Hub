@@ -119,7 +119,7 @@ test("without a token no page opens, whatever the address, and nothing is asked"
     await expect(page.getByRole("navigation")).toHaveCount(0);
     await expect(page.getByRole("link")).toHaveCount(0);
   }
-  await expect(page.getByText("Access token for setup and test. Sign-in with your company account comes later.")).toBeVisible();
+  await expect(page.getByText("Access token for setup and test. This console was built without company sign-in.")).toBeVisible();
   expect(asked).toEqual([]);
 });
 

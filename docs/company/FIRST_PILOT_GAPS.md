@@ -11,7 +11,7 @@ What the pilot in [`PILOT_PACKAGE.md`](../PILOT_PACKAGE.md) needs, read from thi
 | Pages for the customer, from scope to closing | Partly ready | Written, all still drafts: `grep -l "DRAFT, not in use" docs/company/PILOT_*.md` |
 | Reading the customer's devices | Partly ready | Microsoft: built, not yet run on a customer's tenant ([Positioning](../POSITIONING.md) § 2). Fleet: not read by the [served API](../../artifacts/api-server/src/lib/core.ts) (`buildCore`). A large tenant may not fit: [access request](PILOT_ACCESS_REQUEST.md) § 7, point 7 |
 | An app that asks for decisions | Partly ready | The route exists: `POST /v1/authorize` in [`v1.ts`](../../artifacts/api-server/src/routes/v1.ts). What asks in a shadow pilot is open: [scope sheet](PILOT_SCOPE_SHEET.md) § 7 |
-| A place to run it | Partly ready | [Deployment guide](../DEPLOYMENT.md); no customer deployment exists yet ([Pilot package](../PILOT_PACKAGE.md)) |
+| A place to run it | Partly ready | [Deployment guide](../DEPLOYMENT.md); [what the customer must provide](PILOT_SERVER_PLACE.md), a draft; no customer deployment exists yet ([Pilot package](../PILOT_PACKAGE.md)) |
 | Backup and restore of saved records | Partly ready | Tools and a test exist: [Backup and restore](../BACKUP_AND_RESTORE.md). No backup runs by itself; the operator has to set a schedule |
 | Answers to the six pilot questions | Partly ready | Three can be measured, one needs a timed exercise, two can't be answered yet: [results template](PILOT_RESULTS_REPORT_TEMPLATE.md) § 3 |
 | A source connection that lasts the whole pilot | Missing | [Access request](PILOT_ACCESS_REQUEST.md) § 7, point 1 |

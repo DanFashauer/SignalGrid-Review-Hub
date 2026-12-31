@@ -41,7 +41,7 @@ const DECISION_COLUMNS = { decisions: ["id", "tenant_id", "created_at", "outcome
 const norm = (sql) => sql.replace(/\s+/g, " ").trim().replace(/\bFROM ONLY public\./g, "FROM public.");
 const result = (rows) => ({ rows, rowCount: rows.length });
 
-async function query(sqlIn, params = []) {
+async function query(state, sqlIn, params = []) {
   const sql = norm(sqlIn);
   if (sql === "SELECT seq, id, ts, request_id, actor, event_type, target, meta, tenant_id, prev_hash, hash FROM public.audit_ledger WHERE seq > $1 ORDER BY seq ASC LIMIT $2") {
     const [after, limit] = params.map(Number);
@@ -87,12 +87,45 @@ async function query(sqlIn, params = []) {
     if (tenantDelayMs > 0) await new Promise((r) => setTimeout(r, tenantDelayMs));
     return result(table.filter((r) => r.tenant_id === tenantId).slice(Number(offset), Number(offset) + Number(limit)));
   }
-  if (sql === "BEGIN ISOLATION LEVEL READ COMMITTED") return result([]);
-  if (sql === "BEGIN" || sql === "COMMIT" || sql === "ROLLBACK" || sql === "SELECT pg_advisory_xact_lock($1)") return result([]);
+  const begin = /^BEGIN(?: ISOLATION LEVEL (READ COMMITTED|READ UNCOMMITTED|REPEATABLE READ|SERIALIZABLE))?$/.exec(sql);
+  if (begin) {
+    state.transaction ??= {
+      rowSecurity: state.rowSecurity,
+      commitRowSecurity: state.rowSecurity,
+      isolation: (begin[1] ?? "READ COMMITTED").toLowerCase(),
+    };
+    return result([]);
+  }
+  if (sql === "COMMIT" || sql === "ROLLBACK") {
+    if (sql === "COMMIT" && state.transaction) state.rowSecurity = state.transaction.commitRowSecurity;
+    state.transaction = null;
+    return result([]);
+  }
+  const rowSecurity = /^SET (LOCAL )?row_security = (on|off)$/.exec(sql);
+  if (rowSecurity) {
+    const [, local, value] = rowSecurity;
+    if (state.transaction) {
+      state.transaction.rowSecurity = value;
+      if (!local) state.transaction.commitRowSecurity = value;
+    } else if (!local) {
+      state.rowSecurity = value;
+    }
+    return result([]);
+  }
+  if (sql === "SELECT pg_catalog.current_setting('row_security') AS row_security") {
+    return result([{ row_security: state.transaction?.rowSecurity ?? state.rowSecurity }]);
+  }
+  if (sql === "SELECT pg_catalog.current_setting('row_security') AS row_security, pg_catalog.current_setting('transaction_isolation') AS isolation") {
+    return result([{
+      row_security: state.transaction?.rowSecurity ?? state.rowSecurity,
+      isolation: state.transaction?.isolation ?? "read committed",
+    }]);
+  }
+  if (sql === "SELECT pg_advisory_xact_lock($1)") return result([]);
   // The role split (#59, !168) pins search_path inside each read transaction so an
   // unqualified name cannot resolve to a planted object; a no-op here.
   if (sql === "SET LOCAL search_path = pg_catalog, pg_temp") return result([]);
-  if (sql === "SET LOCAL row_security = off" || sql === "SELECT pg_catalog.pg_advisory_xact_lock($1::bigint)") return result([]);
+  if (sql === "SELECT pg_catalog.pg_advisory_xact_lock($1::bigint)") return result([]);
   if (sql === "SELECT count(*)::text AS n FROM public.audit_ledger") return result([{ n: String(table.length) }]);
   if (sql === "SELECT seq::text AS seq_text, hash FROM public.audit_ledger ORDER BY seq DESC LIMIT 1") {
     const last = table[table.length - 1];
@@ -120,11 +153,19 @@ async function query(sqlIn, params = []) {
   throw new Error(`fake-pg: unrecognised statement: ${sql.slice(0, 120)}`);
 }
 
+function createClient() {
+  // Settings belong to a connection. LOCAL overrides vanish at transaction end;
+  // without BEGIN they have no effect on a later statement.
+  const state = { rowSecurity: "on", transaction: null };
+  return { query: (sql, params) => query(state, sql, params), release() {} };
+}
+
 // Like the real pg.Pool, an EventEmitter: the stores attach a pool 'error' listener (#385–#387).
 export class Pool extends EventEmitter {
+  #client = createClient();
   constructor() { super(); }
-  async query(sql, params) { return query(sql, params); }
-  async connect() { return { query: async (sql, params) => query(sql, params), release() {} }; }
+  async query(sql, params) { return this.#client.query(sql, params); }
+  async connect() { return createClient(); }
   async end() {}
 }
 

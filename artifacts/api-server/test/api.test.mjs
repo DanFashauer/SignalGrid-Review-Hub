@@ -3451,6 +3451,7 @@ async function run() {
       ["live-ipados", { operatingSystem: "iPadOS" }, "step_up"],
       ["live-jailbroken", { jailBroken: "True" }, "step_up"],
       ["live-risky", { userId: "live-user-003" }, "step_up"],
+      ["live-colleague", { userId: "live-user-004" }, "allow"],
     ];
 
     // ── The SAME server, reading LIVE, against a stub Graph ──────────────────
@@ -3476,6 +3477,7 @@ async function run() {
               { id: "live-user-001", userPrincipalName: "live-user-001@stub.invalid", accountEnabled: true },
               { id: "live-user-002", userPrincipalName: "live-user-002@stub.invalid", accountEnabled: false },
               { id: "live-user-003", userPrincipalName: "live-user-003@stub.invalid", accountEnabled: true },
+              { id: "live-user-004", userPrincipalName: "live-user-004@stub.invalid", accountEnabled: true },
             ] }
           : url.pathname === "/deviceManagement/managedDevices"
             ? { value: [
@@ -3538,6 +3540,42 @@ async function run() {
       }
       return { up, first, last };
     })();
+    // The same again for one PERSON: allowed on a colleague's device until a refresh reads them as high risk.
+    let flagged = false;
+    const riskDoor = netCreateHttpServer((httpReq, httpRes) => {
+      if (flagged && httpReq.url.startsWith("/identityProtection/riskyUsers")) {
+        httpRes.writeHead(200, { "content-type": "application/json" });
+        httpRes.end(JSON.stringify({ value: [{ id: "live-user-001", riskLevel: "high", riskState: "atRisk" }] }));
+        return;
+      }
+      graphStub.emit("request", httpReq, httpRes);
+    });
+    const RISK_DOOR_PORT = await freePort("127.0.0.1");
+    const PORT16 = await freePort();
+    await new Promise((r) => riskDoor.listen(RISK_DOOR_PORT, "127.0.0.1", r));
+    const riskServer = startLive(PORT16, {
+      GRAPH_BASE_URL: `http://127.0.0.1:${RISK_DOOR_PORT}`,
+      SIGNALGRID_ESTATE_MIN_OS: "ios=18.0",
+      SIGNALGRID_ESTATE_SHIFT_CONTEXT_SOURCE: "none",
+      SIGNALGRID_ESTATE_REFRESH_SECONDS: "30",
+    });
+    const askOnColleagues = (identityRef) => fetch(`http://localhost:${PORT16}/api/v1/authorize`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${ESTATE_OWNER}`, "content-type": "application/json" },
+      body: JSON.stringify({ identityRef, deviceRef: "live-colleague", workflowKey: "shared-device-session" }),
+    }).then((r) => r.json()).then((a) => a.assist).catch(() => null);
+    const riskRun = (async () => {
+      const up = await waitReady(PORT16);
+      const first = await askOnColleagues("live-user-001");
+      const alreadyRisky = await askOnColleagues("live-user-003");
+      flagged = true;
+      let last = first;
+      for (let i = 0; i < 90 && last === "allow"; i++) {
+        await new Promise((r) => setTimeout(r, 500));
+        last = await askOnColleagues("live-user-001");
+      }
+      return { up, first, alreadyRisky, last, owner: await askOnColleagues("live-user-004") };
+    })();
     const minimumOs = startLive(PORT14, { SIGNALGRID_ESTATE_MIN_OS: "ios=18.0", SIGNALGRID_ESTATE_SHIFT_CONTEXT_SOURCE: "none" });
     try {
       check("estate minimum OS: a live estate that declares ios=18.0 came up", await waitReady(PORT14));
@@ -3586,6 +3624,15 @@ async function run() {
       await exitOf(doorServer);
       await new Promise((r) => door.close(r));
     });
+    const riskSaw = await riskRun.finally(async () => {
+      riskServer.kill("SIGTERM");
+      await exitOf(riskServer);
+      await new Promise((r) => riskDoor.close(r));
+    });
+    check(`estate user risk: a person without risk is allowed on a colleague's device (got ${riskSaw.first})`, riskSaw.up && riskSaw.first === "allow");
+    check(`estate user risk: a high-risk person is not, on that same device (got ${riskSaw.alreadyRisky})`, riskSaw.alreadyRisky === "step_up");
+    check(`estate user risk: a refresh that reads the person as high risk ends their allow there (got ${riskSaw.last})`, riskSaw.last === "step_up");
+    check(`estate user risk: the colleague keeps theirs (got ${riskSaw.owner})`, riskSaw.owner === "allow");
     check("estate basis: a server that just read the customer's source answers allow and says live",
       doorSaw.up && doorSaw.first?.assist === "allow" && doorSaw.first?.basis === "live");
     check(`estate basis: when its next read fails it still answers, and no longer says live (got ${doorSaw.last?.assist}/${doorSaw.last?.basis})`,

@@ -84,9 +84,9 @@ export const STEP4_FLAGS = {
 // and `127.0.0.1\@evil.com` all normalising to loopback under WHATWG while Swift's host
 // is the literal text, nil, or the foreign host.
 const LOOPBACK = new Set(["localhost", "127.0.0.1", "[::1]"]);
-// Origin only: the shell appends `api/v1/app-workflows/evaluate` to this URL
+// Origin only: the shell appends `api/v1/authorize` to this URL
 // (RemoteDecisionService), and the api-server serves no other base path, so any path
-// on it is a 404 and an on-device decision (Codex review of ff2df174).
+// on it is a 404 and a refusal (Codex review of ff2df174).
 const CANONICAL_LOOPBACK_URL = /^http:\/\/(localhost|127\.0\.0\.1|\[::1\])(:\d{1,5})?\/?$/i;
 
 /** surface id → status, from the app-surfaces entry of the launch profile. */
@@ -269,13 +269,13 @@ export function urlProblem(value) {
   if (u.protocol !== "http:" && u.protocol !== "https:") return `its scheme is ${u.protocol} (http or https only)`;
   if (u.username || u.password) return `it carries userinfo, so its real host is ${u.hostname}`;
   if (!LOOPBACK.has(u.hostname)) return `its host is ${u.hostname} (loopback only: localhost, 127.0.0.1, ::1)`;
-  if (u.port === "0") return "its port is 0, which no api-server listens on, so every request fails and the shell falls back on-device";
+  if (u.port === "0") return "its port is 0, which no api-server listens on, so every request fails and the shell refuses every action";
   if (u.pathname !== "/" || u.search || u.hash)
-    return `it carries a path, query or fragment (${u.pathname}${u.search}${u.hash}); the shell appends api/v1/app-workflows/evaluate to it, so the request 404s and the shell falls back on-device`;
+    return `it carries a path, query or fragment (${u.pathname}${u.search}${u.hash}); the shell appends api/v1/authorize to it, so the request 404s and the shell refuses every action`;
   // Round 18: the api-server listens with plain app.listen (artifacts/api-server/src/index.ts),
-  // no TLS, so an https URL never completes a handshake and the shell decides on-device.
+  // no TLS, so an https URL never completes a handshake and the shell refuses.
   if (u.protocol === "https:")
-    return "its scheme is https, but the local api-server serves plain HTTP only (app.listen, no TLS), so the call fails and the shell falls back on-device";
+    return "its scheme is https, but the local api-server serves plain HTTP only (app.listen, no TLS), so the call fails and the shell refuses every action";
   // WHATWG agreed it is loopback; the shell compares the literal text, so require it.
   if (!CANONICAL_LOOPBACK_URL.test(value))
     return "it is not written as http://localhost|127.0.0.1|[::1][:port][/] — the shell compares the literal host, so a shorthand, non-canonical or backslash form is not loopback to it";
@@ -708,7 +708,7 @@ export function check({ doc, pageFiles, statuses, placements, unparsedRoutes = [
   else if (Number(vm[1]) !== profileVersion)
     errors.push(`${DOC} says launch profile v${vm[1]}; scripts/launch-profile.mjs is v${profileVersion} — re-read every status`);
   // The demo path's step 4 is prose, but a defect in it already shipped (it named no
-  // credential, so the shell decided on-device). The shell reaches the api-server only
+  // credential, so the api-server was never asked). The shell reaches the api-server only
   // with ALL of these (DecisionServiceProvider.resolve needs a URL and a token;
   // DemoMode.backendURL returns nil for any host that is not loopback; the refs must be
   // the seeded ones or the decision is fail-closed), so every one is gated, and every
@@ -739,7 +739,7 @@ export function check({ doc, pageFiles, statuses, placements, unparsedRoutes = [
           errors.push(`${DOC}: demo step 4 gives ${flag} ${value}; the seeded demo needs ${flag} ${want}`);
         } else if (want === null) {
           const problem = urlProblem(value);
-          if (problem) errors.push(`${DOC}: demo step 4 gives -DemoBackendURL ${value} — ${problem}; DemoMode.backendURL would return nil and the shell would decide on-device`);
+          if (problem) errors.push(`${DOC}: demo step 4 gives -DemoBackendURL ${value} — ${problem}; the shell would get no answer and refuse every action`);
         }
       }
     }

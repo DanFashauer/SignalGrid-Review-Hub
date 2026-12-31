@@ -62,6 +62,7 @@ let package = Package(
                 "Services/PostureAllow.swift",
                 "Services/CustodyAllow.swift",
                 "Services/ScreenCapturePolicy.swift",
+                "Services/AsamProbe.swift",
                 "Services/DeviceBindingCrypto.swift",
                 "Services/AssistWire.swift",
                 "Services/ManagedAppContainment.swift",

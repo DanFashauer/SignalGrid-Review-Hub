@@ -126,10 +126,10 @@ enum AccessDecision {
                 source: .onDevice)
         }
         let request = AppDecisionRequest(
-            integrationId: integration.id,
+            workflowKey: integration.workflowKey,
             identityRef: identityRef,
             deviceRef: deviceRef,
             localSignals: SignalContext.signals(ctx))
-        return await DecisionServiceProvider.evaluateWithFallback(service, request)
+        return await DecisionServiceProvider.evaluateOrRefuse(service, request)
     }
 }

@@ -4671,6 +4671,24 @@ Closes-retirement-audit: nightly-build-agent
 
 **Reversal.** The owner reverses this record by saying so; the line is struck here with the date. In a running deployment the owner deactivates the new version: activating V1 (or V3 where a badge feed is configured) restores allow for unverified labor readings, since neither version is floored. In the tree, the merge request for #295 is reverted.
 
+## DR-080 — The server judges the state of the device; the phone only tightens (cloud lane, 2026-12-31; PROPOSED)
+
+**Context.** Since the iPhone shell asks `POST /v1/authorize` for every decision, two rules on the phone still act as if the phone decided. It refuses when it does not know its zone, and no real phone knows it. And it turns every `allow` into one more step, because an app cannot read whether the phone it runs on is managed, encrypted or compliant. Executed with the values a real phone has and a server that answers `allow`: refused, and the server was never asked.
+
+**Decision.**
+1. **The zone rule is declared, never missing.** `ExpectedZone` names the zone: a phone elsewhere or somewhere unknown is refused, as before. `ExpectedZone` is exactly `none`: the company has no zone rule for this device; the app says nothing about the place, asks the server, and writes that into its log line. Not set, empty or unreadable: refused with `ZONE_RULE_NOT_DECLARED`. This is the DR-075 form ("no labor source" is a declaration) for the place.
+2. **The server's reading may stand in for what the phone cannot see,** when all of it is true: the configured server recorded a decision (it has a number) and the answer is still fresh; the answer says that it rests on a `live` read, where `sample`, `unknown`, any other word and no word at all do not count; and the phone's name was given to it from outside (`DeviceRef` from the management system, one value per device, or the environment of one start), never the id the app made up. Otherwise the extra step stays.
+3. **Only that one gap is filled.** Screen recording, an old session, a lockout and a missing sign-in still tighten a server's `allow`. A server's `step_up`, `restrict` or `deny` is never loosened. No usable answer is a refusal. The on-device engine never gives an `allow` on a real phone.
+4. A managed dictionary answers alone, also when a key is missing in it. A launch argument sets neither of the two values.
+
+**What this does not claim.** A name is a claim, not a proof: whoever takes the server's key and a known name out of a phone can ask as that phone. Until a phone proves itself (a certificate from the management system, or App Attest), nothing may say that the server knows which phone it is talking to.
+
+**Executed counterexample (DR-061).** `SignalContextTests` and `DecisionServiceTests` ask with a real phone's values. Each condition of point 2 removed on its own makes them fail, and so do `None` read as `none`, a managed dictionary that falls back to the environment, and an unfilled placeholder read as a name.
+
+**Untouched.** `DecisionEngine.swift` and `AppWorkflows.swift`.
+
+**Reversal.** Removing `DecisionServiceProvider.signals(for:_:)` brings the extra step back for every phone. Removing `none` from `ZoneRule` brings the refusal back.
+
 ## DR-076 — Green, independently reviewed tooling changes merge through Second's queue without the owner (cloud lane — proposal, 2026-12-14; PROPOSED)
 
 **Status: PROPOSED 2026-12-14, drafted at the owner's request.** **2026-12-16: the item 3 check is built as `scripts/check-reviewed-tooling.mjs` (its self-test runs in preflight and CI), in the same merge request that the owner merges to accept this record.** Owner, 2026-12-16: "Can you do this without me near the Mac I cannot do this and I need this working like 6 months ago." It takes effect only when the owner merges the merge request that carries it, and its mechanical check (decision item 3) is live in preflight. Until both hold, every `scripts/**` change stays owner-gated exactly as today.

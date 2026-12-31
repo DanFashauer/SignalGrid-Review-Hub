@@ -273,7 +273,9 @@ final class BackendService {
         #if targetEnvironment(simulator)
         if let seeded = DemoMode.backendDevice, !seeded.isEmpty { return seeded }
         #endif
-        return deviceId
+        // The same name the work screen asks with: the one given from outside, when there is one.
+        let name = KioskConfig.deviceName
+        return name.givenFromOutside ? name.ref : deviceId
     }
 
     private static func appResponse(from wire: SessionStartWireResponse, badgeId: String) -> StartSessionResponse {

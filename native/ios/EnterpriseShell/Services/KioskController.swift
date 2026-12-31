@@ -235,6 +235,16 @@ enum KioskConfig {
         managedString("BackendWorkflowKey")
     }
 
+    /// The zone this device belongs in (`ExpectedZone`): a zone's name, or `none`.
+    static var zoneRule: ZoneRule {
+        ZoneRule.read(managed: managed, environment: ProcessInfo.processInfo.environment)
+    }
+
+    /// The name the server knows this phone by (`DeviceRef`, one value per device).
+    static var deviceName: DeviceName {
+        DeviceName.read(managed: managed, environment: ProcessInfo.processInfo.environment, own: DeviceInfo.identifier)
+    }
+
     /// Validate a disaster-recovery code against the one provisioned by managed
     /// config (`RecoveryCode`). Never hardcoded; empty ⇒ always denied. Compared in
     /// constant time so a wrong code leaks no length/prefix timing.

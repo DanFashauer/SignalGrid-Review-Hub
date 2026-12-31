@@ -172,6 +172,25 @@ final class DecisionServiceTests: XCTestCase {
         }
     }
 
+    // Over the wire, from the server's words to the outcome: only `live`, and only for a phone
+    // whose name came from outside, stands in for the posture the phone cannot read.
+    func testOnlyALiveAnswerStandsInForUnreadPosture() async {
+        func outcome(_ word: String?, named: Bool = true) async -> AppWorkflows.DecisionOutcome {
+            answer(word.map { #"{"assist":"allow","decisionId":"dec_7","reasons":[],"basis":\#($0)}"# } ?? served("allow"))
+            var r = request([.authenticated])
+            r.deviceNamedFromOutside = named
+            return await DecisionServiceProvider.evaluateOrRefuse(remote(), r).outcome
+        }
+        let live = await outcome(#""live""#)
+        XCTAssertEqual(live, .allow)
+        for word in [nil, #""sample""#, #""unknown""#, #""LIVE""#, #""live ""#, "true", "null", #"["live"]"#] {
+            let got = await outcome(word)
+            XCTAssertEqual(got, .step_up, word ?? "no word")
+        }
+        let invented = await outcome(#""live""#, named: false)
+        XCTAssertEqual(invented, .step_up)
+    }
+
     // The device may tighten a server allow, never relax a server refusal.
     func testLocalRiskOnlyTightens() async {
         answer(served("allow"))
@@ -206,6 +225,7 @@ final class DecisionServiceTests: XCTestCase {
     func testDecisionTrace() {
         XCTAssertEqual(DecisionTrace.line(.hostApp, outcome: "allow", decisionId: "dec_7", reasons: ["A", "B"]),
                        "assist_decision scope=host_app outcome=allow decision=dec_7 reasons=A|B")
+        XCTAssertTrue(DecisionTrace.line(.hostApp, outcome: "allow", decisionId: "dec_7", reasons: ["A"], noZoneRule: true).hasSuffix(" reasons=A zone=none"))
         XCTAssertEqual(DecisionTrace.line(.sessionStart, outcome: "deny", decisionId: nil, reasons: []),
                        "assist_decision scope=session_start outcome=deny decision=none reasons=none")
         XCTAssertEqual(DecisionTrace.line(.applied, outcome: "deny outcome=allow", decisionId: "x\ndecision=y", reasons: ["é|z"]),

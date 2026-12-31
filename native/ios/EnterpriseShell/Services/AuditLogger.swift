@@ -197,9 +197,9 @@ final class AuditLogger {
     private static let decisionLog = OSLog(subsystem: "com.enterprise.shell", category: "decision")
 
     /// Write one decision to the unified log (see `DecisionTrace`).
-    static func trace(_ scope: DecisionTrace.Scope, outcome: String, decisionId: String?, reasons: [String]) {
+    static func trace(_ scope: DecisionTrace.Scope, outcome: String, decisionId: String?, reasons: [String], noZoneRule: Bool = false) {
         os_log(.default, log: decisionLog, "%{public}@",
-               DecisionTrace.line(scope, outcome: outcome, decisionId: decisionId, reasons: reasons))
+               DecisionTrace.line(scope, outcome: outcome, decisionId: decisionId, reasons: reasons, noZoneRule: noZoneRule))
     }
 
     /// Log an event with custom metadata

@@ -20,7 +20,8 @@
       "status": 200,
       "body": "{\"assist\":\"allow\",\"decisionId\":\"dec_1\"}",
       "expect": "allow",
-      "expectDecisionId": "dec_1"
+      "expectDecisionId": "dec_1",
+      "expectLiveRead": false
     },
     {
       "id": "allow-with-unknown-field",
@@ -645,7 +646,8 @@
       "status": 200,
       "body": "{\"assist\":\"allow\",\"decisionId\":\"dec_1\",\"basis\":\"live\"}",
       "expect": "allow",
-      "expectDecisionId": "dec_1"
+      "expectDecisionId": "dec_1",
+      "expectLiveRead": true
     },
     {
       "id": "basis-sample",
@@ -653,7 +655,8 @@
       "status": 200,
       "body": "{\"assist\":\"allow\",\"decisionId\":\"dec_1\",\"basis\":\"sample\"}",
       "expect": "allow",
-      "expectDecisionId": "dec_1"
+      "expectDecisionId": "dec_1",
+      "expectLiveRead": false
     },
     {
       "id": "basis-unknown",
@@ -661,7 +664,8 @@
       "status": 200,
       "body": "{\"assist\":\"allow\",\"decisionId\":\"dec_1\",\"basis\":\"unknown\"}",
       "expect": "allow",
-      "expectDecisionId": "dec_1"
+      "expectDecisionId": "dec_1",
+      "expectLiveRead": false
     },
     {
       "id": "basis-word-from-the-future",
@@ -669,7 +673,8 @@
       "status": 200,
       "body": "{\"assist\":\"allow\",\"decisionId\":\"dec_1\",\"basis\":\"live-ish\"}",
       "expect": "allow",
-      "expectDecisionId": "dec_1"
+      "expectDecisionId": "dec_1",
+      "expectLiveRead": false
     },
     {
       "id": "basis-other-case",
@@ -677,7 +682,8 @@
       "status": 200,
       "body": "{\"assist\":\"allow\",\"decisionId\":\"dec_1\",\"basis\":\"LIVE\"}",
       "expect": "allow",
-      "expectDecisionId": "dec_1"
+      "expectDecisionId": "dec_1",
+      "expectLiveRead": false
     },
     {
       "id": "basis-wrong-type",
@@ -685,7 +691,8 @@
       "status": 200,
       "body": "{\"assist\":\"allow\",\"decisionId\":\"dec_1\",\"basis\":true}",
       "expect": "allow",
-      "expectDecisionId": "dec_1"
+      "expectDecisionId": "dec_1",
+      "expectLiveRead": false
     },
     {
       "id": "basis-live-on-a-deny",
@@ -693,7 +700,8 @@
       "status": 200,
       "body": "{\"assist\":\"deny\",\"decisionId\":\"dec_1\",\"basis\":\"live\"}",
       "expect": "deny",
-      "expectDecisionId": "dec_1"
+      "expectDecisionId": "dec_1",
+      "expectLiveRead": true
     }
   ]
 }

@@ -23,8 +23,8 @@ enum SignalContext {
     /// Plain inputs gathered by the caller from live posture + location + demo flags.
     struct EnvironmentContext {
         var authenticated: Bool
-        /// The zone the device is deployed to (its persona/location).
-        var expectedZone: String
+        /// What the company says about the zone this device belongs in.
+        var zoneRule: ZoneRule
         /// The zone the device is actually in. `nil` = could not be determined.
         var detectedZone: String?
         /// A screen recording / mirror is active (`UIScreen.isCaptured`).
@@ -43,7 +43,7 @@ enum SignalContext {
         var postureObserved: Bool
 
         init(authenticated: Bool,
-             expectedZone: String,
+             zoneRule: ZoneRule,
              detectedZone: String?,
              screenCaptured: Bool = false,
              sessionStale: Bool = false,
@@ -51,7 +51,7 @@ enum SignalContext {
              injected: Set<String> = [],
              postureObserved: Bool = false) {
             self.authenticated = authenticated
-            self.expectedZone = expectedZone
+            self.zoneRule = zoneRule
             self.detectedZone = detectedZone
             self.postureObserved = postureObserved
             self.screenCaptured = screenCaptured
@@ -97,6 +97,43 @@ enum SignalContext {
     }
 }
 
+/// What the company says about the zone a device belongs in. A missing setting never opens
+/// anything: "this device has no zone rule" is a sentence somebody has to say (`none`).
+enum ZoneRule: Equatable {
+    /// The device belongs in this zone; elsewhere, or somewhere unknown, it is refused.
+    case zone(String)
+    /// Declared: no zone rule for this device. The app then says nothing about the place.
+    case declaredNone
+    /// Not set, empty, or not readable as text. Refused.
+    case notDeclared
+
+    /// `managed`: the dictionary the management system delivered, nil when there is none. One
+    /// that exists answers alone. Without it only the environment of this one start counts,
+    /// the way `BACKEND_BASE_URL` does; a launch argument never does.
+    static func read(managed: [String: Any]?, environment: [String: String]) -> ZoneRule {
+        let raw = managed != nil ? managed?["ExpectedZone"] as? String : environment["EXPECTED_ZONE"]
+        guard let text = raw, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return .notDeclared }
+        return text == "none" ? .declaredNone : .zone(text)
+    }
+}
+
+/// The name under which the server knows this phone, and who gave it.
+struct DeviceName: Equatable {
+    let ref: String
+    /// From the management system, or by the environment of this one start. The id the app
+    /// makes up for itself is never this: no management system knows it.
+    let givenFromOutside: Bool
+
+    /// Read like `ZoneRule`. The managed value has to be one PER DEVICE; the app cannot see
+    /// whether all phones got the same one. A placeholder that nobody filled in is no name.
+    static func read(managed: [String: Any]?, environment: [String: String], own: String) -> DeviceName {
+        let raw = managed != nil ? managed?["DeviceRef"] as? String : environment["DEVICE_REF"]
+        let name = raw?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        guard !name.isEmpty, !name.contains("{"), !name.contains("$") else { return DeviceName(ref: own, givenFromOutside: false) }
+        return DeviceName(ref: name, givenFromOutside: true)
+    }
+}
+
 /// Zone pre-gate: a device whose detected zone is unknown or does not match its
 /// authorized/expected zone is denied access before the engine runs.
 enum LocationGate {
@@ -110,26 +147,40 @@ enum LocationGate {
 /// service. This is the single entry point the host app uses to resolve a verdict
 /// for a session from its live context.
 enum AccessDecision {
+    /// The reason code of a refusal for want of a zone setting.
+    static let zoneRuleNotDeclared = "ZONE_RULE_NOT_DECLARED"
+
     static func evaluate(_ ctx: SignalContext.EnvironmentContext,
                          integration: AppWorkflows.AppIntegration,
                          identityRef: String,
-                         deviceRef: String,
+                         device: DeviceName,
                          via service: DecisionService) async -> DecisionResult {
-        if LocationGate.denied(expected: ctx.expectedZone, detected: ctx.detectedZone) {
+        switch ctx.zoneRule {
+        case .declaredNone: break
+        case .notDeclared:
+            return DecisionResult(
+                outcome: .deny,
+                reasonCodes: [zoneRuleNotDeclared],
+                explanation: "Nobody has said which zone this device belongs in. An administrator sets ExpectedZone: "
+                    + "the name of the zone, or none when no zone rule applies → access denied.",
+                source: .onDevice)
+        case .zone(let expected) where LocationGate.denied(expected: expected, detected: ctx.detectedZone):
             let reason = (ctx.detectedZone?.isEmpty ?? true) ? "ZONE_UNKNOWN" : "ZONE_MISMATCH"
             let detected = ctx.detectedZone?.isEmpty ?? true ? "unknown" : ctx.detectedZone!
             return DecisionResult(
                 outcome: .deny,
                 reasonCodes: [reason],
                 explanation: "Device is outside its authorized zone "
-                    + "(expected \(ctx.expectedZone), detected \(detected)) → access denied.",
+                    + "(expected \(expected), detected \(detected)) → access denied.",
                 source: .onDevice)
+        case .zone: break
         }
         let request = AppDecisionRequest(
             workflowKey: integration.workflowKey,
             identityRef: identityRef,
-            deviceRef: deviceRef,
-            localSignals: SignalContext.signals(ctx))
+            deviceRef: device.ref,
+            localSignals: SignalContext.signals(ctx),
+            deviceNamedFromOutside: device.givenFromOutside)
         return await DecisionServiceProvider.evaluateOrRefuse(service, request)
     }
 }

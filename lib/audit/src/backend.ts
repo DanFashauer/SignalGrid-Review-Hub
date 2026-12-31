@@ -314,20 +314,6 @@ export class PostgresAuditBackend implements AuditBackend {
    */
   async appendInTransaction(client: PoolClient, build: (prevHash: string) => AuditRecord): Promise<AuditRecord> {
     await this.ensureReady();
-    return this.appendOnClient(client, build);
-  }
-
-  private async appendOnClient(client: PoolClient, build: (prevHash: string) => AuditRecord): Promise<AuditRecord> {
-    // Belt over the pool's startup option: pg_catalog first for this transaction, and the
-    // lock called by its qualified name — a shadowing public.pg_advisory_xact_lock would
-    // otherwise turn the serialization into a no-op and fork the chain.
-    await client.query("SET LOCAL search_path = pg_catalog, pg_temp");
-    // Serialize the critical section across all writers.
-    await client.query("SELECT pg_catalog.pg_advisory_xact_lock($1::bigint)", [ADVISORY_LOCK_KEY]);
-    // With row_security off a table that has RLS makes a statement ERROR instead of
-    // silently filtering — a policy hiding the true head (enabled after the last
-    // ping) must not let the append chain to an older row. ONLY: a table inheriting
-    // from the ledger must not supply the head (or be read back).
     // Probe both values across statements: a session already using row_security=off
     // must not be mistaken for an open transaction when SET LOCAL is ignored.
     await client.query("SET LOCAL row_security = on");
@@ -343,6 +329,21 @@ export class PostgresAuditBackend implements AuditBackend {
     if (localOn.rows[0]?.row_security !== "on" || settings.rows[0]?.row_security !== "off" || settings.rows[0]?.isolation !== "read committed") {
       throw new Error("audit append requires an open READ COMMITTED transaction (row_security must be off)");
     }
+    return this.appendOnClient(client, build);
+  }
+
+  private async appendOnClient(client: PoolClient, build: (prevHash: string) => AuditRecord): Promise<AuditRecord> {
+    // Belt over the pool's startup option: pg_catalog first for this transaction, and the
+    // lock called by its qualified name — a shadowing public.pg_advisory_xact_lock would
+    // otherwise turn the serialization into a no-op and fork the chain.
+    await client.query("SET LOCAL search_path = pg_catalog, pg_temp");
+    // Serialize the critical section across all writers.
+    await client.query("SELECT pg_catalog.pg_advisory_xact_lock($1::bigint)", [ADVISORY_LOCK_KEY]);
+    // With row_security off a table that has RLS makes a statement ERROR instead of
+    // silently filtering — a policy hiding the true head (enabled after the last
+    // ping) must not let the append chain to an older row. ONLY: a table inheriting
+    // from the ledger must not supply the head (or be read back).
+    await client.query("SET LOCAL row_security = off");
     const head = await client.query(
       "SELECT seq::text AS seq_text, hash FROM ONLY public.audit_ledger ORDER BY seq DESC LIMIT 1",
     );

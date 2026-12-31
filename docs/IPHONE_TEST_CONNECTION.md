@@ -15,9 +15,8 @@ the server holds that decision under the same number. A second phone, an unknown
 device and an unknown person get nothing.
 
 **Not proven:** it has not run on a Mac, an iPhone or the iOS simulator. The taps
-below come from Apple's pages and have not been tried. Handing the address and the
-token to the app (below) has not been tried either. On a real iPhone the app's work
-screen does not get an answer from the server yet; the sign-in does not depend on that.
+below come from Apple's pages and have not been tried, and neither has starting the app
+with the values below.
 
 ## Run it on the Mac
 
@@ -26,13 +25,14 @@ pnpm --filter @workspace/api-server run build
 bash scripts/mac/iphone-way.sh      # Ctrl-C stops it and removes everything
 ```
 
-It prints the https address, the profile file and the token file. It stops by itself
-after 120 minutes (`SG_PHONE_MINUTES`).
+It prints the https address, the profile file, the token file and the command that
+starts the app. It stops by itself after 120 minutes (`SG_PHONE_MINUTES`).
 
-The server starts when the phone first asks. It is started the way a customer would,
-and reads its people and devices from a stand-in for Microsoft Graph on this Mac. The
-stand-in holds this phone and one made-up person, nothing else; no real tenant is
-read. `SG_PHONE_ANSWER` (`allow`, `step_up`, `restrict`, `deny`; default `allow`) says
+The server is started the way a customer would start it, and reads its people and
+devices from a stand-in for Microsoft Graph on this Mac. The stand-in holds one device
+name (`sample-phone-…`) and one made-up person, nothing else; no real tenant is read.
+The answers say `live` because the server really read a source. **That source is sample
+data**, and the script says so when it starts. `SG_PHONE_ANSWER` (`allow`, `step_up`, `restrict`, `deny`; default `allow`) says
 how the stand-in describes the phone, so each answer can be seen once.
 
 `SG_PHONE_ADDRESS`, `SG_PHONE_NAME` and `SG_PHONE_PORT` override what it detects.
@@ -83,25 +83,25 @@ should be a short reply and no certificate warning.
 
 If iOS asks whether the app may find devices on your local network, tap **Allow**.
 
-## Hand the address and the token to the app
+## Start the app
 
-The app must be installed from Xcode. Both values go to this one start of the app;
-opened from the home screen it has no server and signs nobody in.
+The app must be installed from Xcode. The script writes `start-app.sh` into its folder
+and prints the whole command. It gives this one start of the app what a management system
+would give it for good: the address, the token, the device name the server knows this
+phone by (`DeviceRef`) and that no zone rule applies to it (`ExpectedZone` is `none`).
+Opened from the home screen the app has none of these: it has no server and signs nobody in.
 
-First with the address only. The lock screen must then name the Mac under "Backend":
+First without the token. The lock screen must then name the Mac under "Backend":
 
 ```bash
-DEVICECTL_CHILD_BACKEND_BASE_URL="https://<Mac name>.local:8443" \
-  xcrun devicectl device process launch --terminate-existing --device "<iPhone name>" com.enterprise.shell
+bash <folder>/start-app.sh "<iPhone name>" --no-token
 ```
 
-Only when that worked, the same with the token. It is read from its file and is never
-part of the command line:
+Only when that worked, with it. The token is read from its file and is never part of the
+command line:
 
 ```bash
-DEVICECTL_CHILD_BACKEND_BASE_URL="https://<Mac name>.local:8443" \
-DEVICECTL_CHILD_BACKEND_BEARER_TOKEN="$(cat "<token file>")" \
-  xcrun devicectl device process launch --terminate-existing --device "<iPhone name>" com.enterprise.shell
+bash <folder>/start-app.sh "<iPhone name>"
 ```
 
 If the lock screen names no backend, stop there: do not put the token anywhere else.

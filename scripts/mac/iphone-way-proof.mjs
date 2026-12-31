@@ -11,7 +11,7 @@
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
 import { X509Certificate, randomUUID } from "node:crypto";
-import { existsSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, statSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import http from "node:http";
 import https from "node:https";
 import net from "node:net";
@@ -64,7 +64,7 @@ async function start(extra = {}) {
     setTimeout(() => reject(new Error(`not ready: ${out}`)), 30_000).unref();
   });
   const profile = /profile for the iPhone: (.+)/.exec(out)[1];
-  return { child, exit: within(exit), port, apiPort: () => Number(/server on 127\.0\.0\.1:(\d+)/.exec(out)?.[1]), dir: dirname(profile), profile, out: () => out };
+  return { child, exit: within(exit), port, device: readFileSync(join(dirname(profile), "device"), "utf8"), apiPort: () => Number(/server on 127\.0\.0\.1:(\d+)/.exec(out)?.[1]), dir: dirname(profile), profile, out: () => out };
 }
 
 /** What the app sends: a question as JSON, with this run's token and its own device number. */
@@ -135,24 +135,38 @@ try {
   const api = { ...trusted, path: "/api/v1/decisions" };
   assert.deepEqual(await get(https, api), { status: 401 });
   assert.deepEqual(await get(https, { ...api, ...bearer("sgk_demo_northwind_operator") }), { status: 401 });
-  assert.equal((await ask(run, "sessions/start", question(phone), { device: phone, token: "x" })).status, 401);
-  assert.equal((await ask(run, "sessions/start", question(phone))).status, 409);
-  assert.equal((await ask(run, "sessions/start", question("a"), { device: "a" })).status, 409);
-  assert.ok(!run.apiPort(), "the server started for a caller that is not the phone");
-  ok("only this run's token is accepted, and no server starts before a phone asks with it");
+  assert.equal((await ask(run, "sessions/start", question(run.device), { device: phone, token: "x" })).status, 401);
+  assert.equal((await ask(run, "sessions/start", question(run.device))).status, 409);
+  assert.equal((await ask(run, "sessions/start", question(run.device), { device: "a" })).status, 409);
+  ok("only this run's token is accepted, and only from an app that names itself");
 
-  const [first, again] = await Promise.all([1, 2].map(() => ask(run, "sessions/start", question(phone), { device: phone })));
+  // Starting the app: xcrun is played here, and says what it was given.
+  const bin = mkdtempSync(join(os.tmpdir(), "iphone-way-xcrun-"));
+  writeFileSync(join(bin, "xcrun"), '#!/bin/sh\nprintf "%s\\n" "$@"; env | grep ^DEVICECTL_CHILD_ | sort\n', { mode: 0o700 });
+  const launch = (...args) => spawnSync("bash", [join(run.dir, "start-app.sh"), ...args], { encoding: "utf8", env: { PATH: `${bin}:${process.env.PATH}` } });
+  const command = ["devicectl", "device", "process", "launch", "--terminate-existing", "--device", "My iPhone", "com.enterprise.shell"];
+  const given = [`DEVICECTL_CHILD_BACKEND_BASE_URL=https://${NAME}:${run.port}`, `DEVICECTL_CHILD_BACKEND_BEARER_TOKEN=${token}`, `DEVICECTL_CHILD_DEVICE_REF=${run.device}`, "DEVICECTL_CHILD_EXPECTED_ZONE=none"];
+  assert.deepEqual(launch("My iPhone").stdout.trim().split("\n"), [...command, ...given]);
+  assert.deepEqual(launch("My iPhone", "--no-token").stdout.trim().split("\n"), [...command, given[0], given[2], given[3]]);
+  assert.equal(launch().status, 1);
+  assert.ok(!readFileSync(join(run.dir, "start-app.sh"), "utf8").includes(token), "the token is written into the start file");
+  rmSync(bin, { recursive: true });
+  ok("the app is started with the address, the device name and the zone rule; the token comes from its file");
+
+  const [first, again] = await Promise.all([1, 2].map(() => ask(run, "sessions/start", question(run.device), { device: phone })));
   for (const r of [first, again]) assert.deepEqual([r.status, r.json.decision?.outcome, r.json.session?.identityRef], [200, "allow", PERSON]);
-  const work = await ask(run, "authorize", question(phone)); // the app sends no device number here
-  assert.deepEqual([work.status, work.json.assist], [200, "allow"]);
+  const work = await ask(run, "authorize", question(run.device)); // the app sends no number of its own here
+  assert.deepEqual([work.status, work.json.assist, work.json.basis], [200, "allow", "live"]);
+  assert.match(run.device, /^sample-phone-[0-9a-f]{8}$/);
+  assert.match(run.out(), /SAMPLE DATA: .*stand-in/);
   const record = await ask(run, `decisions/${work.json.decisionId}`);
   assert.deepEqual([record.status, record.json.decision.outcome], [200, "allow"]);
   ok("the phone signs in, its work gets allow, and the server has that decision under the same number");
 
   const other = randomUUID().toUpperCase();
-  assert.equal((await ask(run, "sessions/start", question(other), { device: other })).status, 403);
-  assert.equal((await ask(run, "authorize", question(other))).status, 404);
-  assert.equal((await ask(run, "authorize", question(phone, "badge:12345678"))).status, 404);
+  assert.equal((await ask(run, "sessions/start", question(run.device), { device: other })).status, 403);
+  for (const unknown of [other, phone]) assert.equal((await ask(run, "authorize", question(unknown))).status, 404);
+  assert.equal((await ask(run, "authorize", question(run.device, "badge:12345678"))).status, 404);
   ok("a second phone, an unknown device and an unknown person get nothing");
 
   assert.match((await get(https, { ...trusted, ca: undefined })).error ?? "", /UNABLE_TO_VERIFY|SELF_SIGNED|UNABLE_TO_GET_ISSUER/);
@@ -209,7 +223,7 @@ try {
   ok("Ctrl-C: nothing listens, keys, token and profile gone");
 
   const second = await start({ SG_PHONE_ANSWER: "deny" });
-  const denied = await ask(second, "sessions/start", question(phone), { device: phone });
+  const denied = await ask(second, "sessions/start", question(second.device), { device: phone });
   assert.deepEqual([denied.status, denied.json.decision.outcome], [200, "deny"]);
   ok("SG_PHONE_ANSWER=deny: the same phone and person are denied");
   second.child.kill("SIGTERM"); // the script alone: it has to stop its own children
@@ -231,7 +245,7 @@ try {
   ok("all addresses, loopback, a public address and no address are refused");
 
   const killed = await start();
-  await ask(killed, "sessions/start", question(phone), { device: phone });
+  await ask(killed, "sessions/start", question(killed.device), { device: phone });
   process.kill(-killed.child.pid, "SIGKILL");
   await killed.exit;
   for (let i = 0; i < 50 && (await connects("127.0.0.1", killed.apiPort())); i++) await new Promise((r) => setTimeout(r, 100));

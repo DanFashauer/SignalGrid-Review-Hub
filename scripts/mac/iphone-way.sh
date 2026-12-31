@@ -4,9 +4,9 @@
 #
 # Each run: a new test authority and server certificate in a private temporary
 # folder, a profile holding the authority's certificate only, and an https front on
-# ONE local network address. When the phone first asks, the front starts the
-# api-server on loopback, the way a customer would, with a stand-in for Microsoft
-# Graph that knows this phone and one made-up person.
+# ONE local network address. Behind it the api-server runs on loopback, the way a
+# customer would start it, with a stand-in for Microsoft Graph that knows one device
+# name and one made-up person. start-app.sh in that folder starts the app with them.
 # Ctrl-C (or the time limit) stops everything and removes the folder.
 #
 #   bash scripts/mac/iphone-way.sh
@@ -138,16 +138,33 @@ openssl rand -hex 32 > "$DIR/token"
 node "$HERE/iphone-way-front.mjs" "$DIR" "$ADDRESS" "$PORT" "$MINUTES" "$ANSWER" &
 FRONT_PID=$!
 
-for _ in $(seq 1 100); do
+for _ in $(seq 1 150); do
   [ -f "$DIR/ready" ] && break
   kill -0 "$FRONT_PID" 2>/dev/null || break
   sleep 0.2
 done
 [ -f "$DIR/ready" ] || die "the https front did not come up"
 
-echo "iphone-way: listening on https://$NAME:$PORT (address $ADDRESS), sample data only"
+# What a management system would hand the app, for one start of it. The token is read
+# from its file, so it is never part of a command line.
+cat > "$DIR/start-app.sh" <<APP
+set -eu
+[ \$# -ge 1 ] || { echo 'usage: bash start-app.sh "<iPhone name>" [--no-token]' >&2; exit 1; }
+export DEVICECTL_CHILD_BACKEND_BASE_URL="https://$NAME:$PORT"
+export DEVICECTL_CHILD_DEVICE_REF="$(cat "$DIR/device")"
+export DEVICECTL_CHILD_EXPECTED_ZONE="none"
+if [ "\${2:-}" != "--no-token" ]; then
+  DEVICECTL_CHILD_BACKEND_BEARER_TOKEN="\$(cat "$DIR/token")"
+  export DEVICECTL_CHILD_BACKEND_BEARER_TOKEN
+fi
+exec xcrun devicectl device process launch --terminate-existing --device "\$1" com.enterprise.shell
+APP
+
+echo "iphone-way: listening on https://$NAME:$PORT (address $ADDRESS)"
+echo "iphone-way: SAMPLE DATA: people and devices come from a stand-in on this Mac, not from a real tenant"
 echo "iphone-way: profile for the iPhone: $PROFILE"
 echo "iphone-way: token file:             $DIR/token"
+echo "iphone-way: start the app with:     bash $DIR/start-app.sh \"<iPhone name>\""
 echo "iphone-way: stops after $MINUTES minutes, or press Ctrl-C"
 
 wait "$FRONT_PID" || die "the https front stopped"

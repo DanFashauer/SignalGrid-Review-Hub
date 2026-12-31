@@ -1,9 +1,10 @@
 // The https front of iphone-way.sh: one local network address in, loopback out.
 //
 // It starts our server the way a customer would, reading people and devices from a
-// stand-in for Microsoft Graph on this computer. The app makes up its own device number,
-// so the server starts when the phone first asks: the stand-in then holds that phone and
-// one made-up person, and nothing else. A second phone is refused.
+// stand-in for Microsoft Graph on this computer. This run makes up one device name; the
+// stand-in holds it with one made-up person and nothing else, and the phone gets the same
+// name when the app is started (start-app.sh), the way a management system would give it.
+// The first phone that asks is the phone of this run. A second one is refused.
 //
 // The phone holds this run's token only. The server's own token never leaves this process.
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
@@ -20,8 +21,9 @@ const UUID = /^[0-9A-F]{8}(-[0-9A-F]{4}){3}-[0-9A-F]{12}$/i;
 const digest = (s) => createHash("sha256").update(s).digest();
 const wanted = digest(`Bearer ${readFileSync(`${dir}/token`, "utf8").trim()}`);
 
-let phone = null; // the device number of the one phone of this run
-let starting = null;
+const DEVICE = `sample-phone-${randomBytes(4).toString("hex")}`;
+let phone = null; // the app's own number of the one phone of this run
+let server = null;
 let api = null;
 let graph = null;
 let ending = false;
@@ -30,7 +32,6 @@ async function end(code, why) {
   if (ending) return;
   ending = true;
   if (why) console.error(`iphone-way: ${why}`);
-  await starting?.catch(() => {});
   await api?.stop();
   await graph?.stop();
   process.exit(code);
@@ -39,7 +40,7 @@ for (const [signal, code] of [["SIGINT", 130], ["SIGTERM", 143], ["SIGHUP", 129]
 
 async function startServer() {
   const token = randomBytes(32).toString("hex");
-  graph = await startGraphStandIn({ token, data: graphData(Date.now(), { [answer]: { person: PERSON, device: phone } }) });
+  graph = await startGraphStandIn({ token, data: graphData(Date.now(), { [answer]: { person: PERSON, device: DEVICE } }) });
   const upstream = randomBytes(32).toString("hex");
   api = await startApiServer({
     port: await freePort(),
@@ -57,20 +58,20 @@ async function startServer() {
       SIGNALGRID_ESTATE_WORKFLOWS: "clinical-session=elevated", // what the app's work screen asks about
     },
   });
-  console.log(`iphone-way: the phone asked; server on 127.0.0.1:${api.port} knows it and one made-up person`);
+  console.log(`iphone-way: server on 127.0.0.1:${api.port}; a stand-in for Microsoft Graph gives it ${DEVICE} and one made-up person`);
+  if (ending) await api.stop(); // broken off while it came up
   return { port: api.port, upstream };
 }
 
 async function handle(req, res) {
   const say = (status, text) => res.writeHead(status, { "content-type": "application/json" }).end(JSON.stringify({ status: text }));
-  if (req.method === "GET" && req.url === "/api/healthz") return say(200, phone ? "ok" : "waiting for the phone");
+  if (req.method === "GET" && req.url === "/api/healthz") return say(200, "ok");
   if (!timingSafeEqual(digest(req.headers.authorization ?? ""), wanted)) return res.writeHead(401).end();
   if (!req.url.startsWith("/api/")) return res.writeHead(404).end();
   const device = req.headers["x-device-id"];
   if (device !== undefined && phone === null && UUID.test(device)) phone = device;
-  if (phone === null) return say(409, "no device number yet");
+  if (phone === null) return say(409, "no phone has asked yet");
   if (device !== undefined && device !== phone) return say(403, "this run is for another phone");
-  const server = await (starting ??= startServer());
   const headers = { ...req.headers, host: `127.0.0.1:${server.port}`, authorization: `Bearer ${server.upstream}` };
   const out = http.request({ host: "127.0.0.1", port: server.port, method: req.method, path: req.url, headers }, (back) => {
     res.writeHead(back.statusCode, back.headers);
@@ -89,7 +90,11 @@ front.on("error", (err) => void end(1, `cannot listen on ${address}:${port} (${e
 const limit = Number(minutes) * 60_000;
 if (!(limit > 0 && limit <= 24 * 60 * 60_000)) void end(1, "SG_PHONE_MINUTES must be between 0 and 1440");
 else {
-  front.listen(Number(port), address, () => writeFileSync(`${dir}/ready`, ""));
+  startServer().then((up) => {
+    server = up;
+    writeFileSync(`${dir}/device`, DEVICE);
+    front.listen(Number(port), address, () => writeFileSync(`${dir}/ready`, ""));
+  }).catch((e) => end(1, e.message));
   setTimeout(() => void end(0), limit);
   const parent = process.ppid;
   setInterval(() => process.ppid !== parent && void end(1), 1000).unref();

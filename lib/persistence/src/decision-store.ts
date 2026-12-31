@@ -21,9 +21,11 @@ export interface DecisionStore {
   saveDecision(decision: Decision, snapshot: EvidenceSnapshot): Promise<void>;
   /** A decision by id, ONLY if it belongs to the tenant (else null). */
   getDecision(tenantId: string, id: string): Promise<Decision | null>;
-  /** A tenant's decisions, newest first, at most `limit` (default 100). A PAGE:
-   *  callers reporting a total must ask countDecisions, never this array's length. */
-  listDecisions(tenantId: string, limit?: number): Promise<Decision[]>;
+  /** A tenant's decisions, newest first, at most `limit` (default 100). With
+   *  beforeId, start strictly after that tenant's decision; an unknown or foreign
+   *  cursor throws DecisionCursorNotFoundError. A PAGE: callers reporting a total
+   *  must ask countDecisions, never this array's length. */
+  listDecisions(tenantId: string, limit?: number, beforeId?: string): Promise<Decision[]>;
   /** How many decisions the tenant has — the real count, independent of any page. */
   countDecisions(tenantId: string): Promise<number>;
   /** An evidence snapshot by id, ONLY if it belongs to the tenant (else null). */
@@ -35,6 +37,13 @@ export interface DecisionStore {
    */
   ping?(): Promise<void>;
   close?(): Promise<void>;
+}
+
+export class DecisionCursorNotFoundError extends Error {
+  constructor() {
+    super("Decision cursor not found");
+    this.name = "DecisionCursorNotFoundError";
+  }
 }
 
 export class PostgresDecisionStore implements DecisionStore {
@@ -278,8 +287,24 @@ export class PostgresDecisionStore implements DecisionStore {
     return res.rows[0] ? (res.rows[0].data as Decision) : null;
   }
 
-  async listDecisions(tenantId: string, limit = 100): Promise<Decision[]> {
+  async listDecisions(tenantId: string, limit = 100, beforeId?: string): Promise<Decision[]> {
     await this.ensureReady();
+    if (beforeId !== undefined) {
+      // Keep the database timestamp's full precision: pg's Date parser would
+      // truncate microseconds and could skip rows at the page boundary.
+      const cursor = await this.pool.query(
+        "SELECT created_at::text AS created_at FROM ONLY public.decisions WHERE id = $1 AND tenant_id = $2",
+        [beforeId, tenantId],
+      );
+      if (!cursor.rows[0]) throw new DecisionCursorNotFoundError();
+      const res = await this.pool.query(
+        `SELECT data FROM ONLY public.decisions WHERE tenant_id = $1
+         AND (created_at, id) < ($3::timestamptz, $4::text)
+         ORDER BY created_at DESC, id DESC LIMIT $2`,
+        [tenantId, limit, cursor.rows[0].created_at, beforeId],
+      );
+      return res.rows.map((r: any) => r.data as Decision);
+    }
     // `id DESC` as the tiebreak: deterministic fixtures make equal created_at
     // likely, and without it "newest first" was nondeterministic among ties.
     const res = await this.pool.query(

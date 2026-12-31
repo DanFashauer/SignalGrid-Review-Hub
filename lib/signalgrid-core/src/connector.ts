@@ -248,14 +248,14 @@ export function runPostureSync(
   if (isRefresh) {
     for (const device of store.listDevices(connector.tenantId)) {
       const emitted = emittedByDevice.get(device.id) ?? new Set<SignalCategory>();
-      // What its rows said goes with the facts: a device this run does not list has no reading of its own.
-      if (device.rowReadings !== undefined && !emittedByDevice.has(device.id)) {
-        const { rowReadings: _gone, ...rest } = device;
-        store.putDevice(rest);
-      }
       const reported = store
         .listSignalsForSubject(connector.tenantId, "device", device.id)
         .filter((s) => s.connectorId === connector.id);
+      // What its rows said goes with the facts: a device this connector covers and does not list now has no reading of its own.
+      if (reported.length > 0 && device.rowReadings !== undefined && !emittedByDevice.has(device.id)) {
+        const { rowReadings: _gone, ...rest } = device;
+        store.putDevice(rest);
+      }
       // The owner is a reported fact too: a device this connector covers and applied no record for
       // reads as unknown. A device only another source reported on keeps its owner.
       if (reported.length > 0 && !emittedByDevice.has(device.id) && device.ownerType !== "unknown") {

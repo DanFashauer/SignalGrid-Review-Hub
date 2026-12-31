@@ -137,6 +137,8 @@ export function toEstateSubjects(
   const rows = new Map<string, GraphPostureSignal[]>();
   const people = new Map<string, IdentityState>();
   const personRows = new Map<string, (boolean | "unknown")[]>();
+  // Built once for each device, however many rows it has.
+  const readings = new Map<string, NonNullable<EstateSubject["posture"]["rows"]>>();
   for (const signal of signals) {
     const { subjectId, identityStatus, userRisk } = signal;
     rows.set(deviceKey(signal), [...(rows.get(deviceKey(signal)) ?? []), signal]);
@@ -159,13 +161,14 @@ export function toEstateSubjects(
     const supported = listed.map((row) => readOsSupported(row, options.minimumOsVersions));
     const osSupported = allSupported(supported);
     const said = personRows.get(signal.subjectId) ?? [];
-    const each = listed.map((row, i) => ({
+    const each = readings.get(deviceKey(signal)) ?? listed.map((row, i) => ({
       managed: row.deviceManagementState === "managed",
       compliance: worstCompliance([row]),
       encrypted: row.encrypted === true && owners[i] !== "unknown" ? true : undefined,
       osSupported: supported[i],
       lastSyncAt: oldestSync([row]),
     }));
+    readings.set(deviceKey(signal), each);
     subjects.push({
       identity: {
         externalRef: signal.subjectId,

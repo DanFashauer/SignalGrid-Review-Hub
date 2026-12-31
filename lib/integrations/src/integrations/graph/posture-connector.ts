@@ -116,33 +116,28 @@ export class GraphPostureConnector {
       // failure is kept, named, and turned into `unknown` for every subject —
       // never swallowed into "no risk detected".
       this.listRiskyUsers().then(
-        (rows) => ({ ok: true as const, byId: indexRiskyUsers(rows) }),
+        (rows) => ({ ok: true as const, ...indexRiskyUsers(rows) }),
         (err: unknown) => ({ ok: false as const, reason: err instanceof Error ? err.message : String(err) }),
       ),
     ]);
-    const userById = new Map<string, GraphUserRaw>();
-    const userByUpn = new Map<string, GraphUserRaw>();
-    for (const u of users) {
-      userById.set(u.id, u);
-      if (u.userPrincipalName) userByUpn.set(u.userPrincipalName.toLowerCase(), u);
-    }
+    const personFor = readDirectory(users);
 
     return devices.map((device) => {
-      const user =
-        (device.userId ? userById.get(device.userId) : undefined) ??
-        (device.userPrincipalName ? userByUpn.get(device.userPrincipalName.toLowerCase()) : undefined);
-      const subjectId = user?.id ?? device.userId ?? device.userPrincipalName ?? null;
-      // Risk: resolved user + a successful risk read → the flagged level, or "none"
+      const person = personFor(device);
+      const subjectId = person.subjectId;
+      // Risk: one resolved person + a successful risk read → the flagged level, or "none"
       // when Identity Protection lists nobody by that id (its contract: absent means
-      // not flagged). No resolved user, or a failed risk read → "unknown".
+      // not flagged). No resolved person, a failed risk read, or a list with a row that
+      // names nobody (it may be this person's) → "unknown".
+      const flagged = riskRead.ok && person.resolvedId !== null ? riskRead.byId.get(person.resolvedId) : undefined;
       const userRisk: UserRisk =
-        user === undefined || !riskRead.ok ? "unknown" : readUserRisk(riskRead.byId.get(user.id));
+        !riskRead.ok || person.resolvedId === null || (flagged === undefined && riskRead.nameless) ? "unknown" : readUserRisk(flagged);
       return {
         sourceSystem: "microsoft-graph",
         correlationId: `${subjectId ?? "unresolved"}:${device.id}`,
         observedAt,
         subjectId,
-        identityStatus: normalizeIdentityStatus(user?.accountEnabled),
+        identityStatus: person.status,
         userRisk,
         deviceId: device.id,
         deviceComplianceState: normalizeCompliance(device.complianceState),
@@ -238,11 +233,62 @@ function readJailBroken(value: unknown): boolean | null {
   return text === "false" ? false : text === "true" ? true : null;
 }
 
-/** One row per user. A user listed twice keeps only the id, which reads unknown: neither row is picked. */
-function indexRiskyUsers(rows: readonly GraphRiskyUserRaw[]): Map<string, GraphRiskyUserRaw> {
+/** An id or sign-in name in the one form it is compared in, or null when it cannot name anybody. */
+function nameKey(v: unknown): string | null {
+  return typeof v === "string" && v !== "" && v === v.trim() ? v.toLowerCase() : null;
+}
+
+/** The strictest of several readings of one person: disabled, then unknown, then enabled. None at all is unknown. */
+export function strictestIdentity(states: readonly IdentityStatus[]): IdentityStatus {
+  if (states.includes("disabled")) return "disabled";
+  return states.length === 0 || states.includes("unknown") ? "unknown" : "enabled";
+}
+
+/**
+ * Who a device belongs to, whatever order the directory rows come in. Every row that names the
+ * device's user id or its sign-in name counts. If they name more than one person, or a row in
+ * the directory has no readable id, nobody is vouched for: unknown, and still disabled if a row says so.
+ */
+function readDirectory(users: readonly GraphUserRaw[]) {
+  const rows = users.map((u) => ({
+    id: nameKey(u.id), upn: nameKey(u.userPrincipalName), subjectId: u.id, status: normalizeIdentityStatus(u.accountEnabled),
+  }));
+  const index = (key: "id" | "upn") => {
+    const map = new Map<string, typeof rows>();
+    for (const row of rows) {
+      const k = row[key];
+      if (k !== null) map.set(k, [...(map.get(k) ?? []), row]);
+    }
+    return (k: string | null) => (k === null ? [] : (map.get(k) ?? []));
+  };
+  const byId = index("id");
+  const byUpn = index("upn");
+  const nameless = rows.some((row) => row.id === null);
+  return (device: GraphManagedDeviceRaw): { subjectId: string | null; resolvedId: string | null; status: IdentityStatus } => {
+    const userId = nameKey(device.userId);
+    const named = [...byId(userId), ...byUpn(nameKey(device.userPrincipalName))];
+    const ids = new Set([...named.map((row) => row.id), ...(userId === null ? [] : [userId])]);
+    const only = ids.size === 1 && named.length > 0 ? [...ids][0]! : null;
+    if (only === null) {
+      const states = named.map((row) => row.status);
+      return { subjectId: nonBlank(device.userId) ?? nonBlank(device.userPrincipalName), resolvedId: null, status: strictestIdentity([...states, "unknown"]) };
+    }
+    const states = [...byId(only), ...named].map((row) => row.status);
+    // One spelling whatever the row order: ids that differ only in letter case are one person.
+    return { subjectId: byId(only).map((row) => row.subjectId).sort().at(-1)!, resolvedId: only, status: strictestIdentity(nameless ? [...states, "unknown"] : states) };
+  };
+}
+
+/** One row per user. A user listed twice keeps only the id, which reads unknown: neither row is picked. A row without a readable id is counted. */
+function indexRiskyUsers(rows: readonly GraphRiskyUserRaw[]): { byId: Map<string, GraphRiskyUserRaw>; nameless: boolean } {
   const byId = new Map<string, GraphRiskyUserRaw>();
-  for (const row of rows) byId.set(row.id, byId.has(row.id) ? { id: row.id } : row);
-  return byId;
+  let nameless = false;
+  for (const row of rows) {
+    const key = nameKey(row.id);
+    if (key === null) nameless = true;
+    else byId.set(key, byId.has(key) ? { id: row.id } : row);
+  }
+  return { byId, nameless };
 }
 
 /** States in which the row's own level is the answer (Microsoft Learn, riskyUser `riskState`). */

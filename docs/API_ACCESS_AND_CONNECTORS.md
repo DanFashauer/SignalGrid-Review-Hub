@@ -124,13 +124,14 @@ options layered on it. Longer answer, honestly:
   AI assistant or agent can query the grid directly. Tools: `list_room_scenarios`,
   `evaluate_room_entry`, `signal_catalog`, `scan_signals`, `evaluate_decision`.
   It runs against the public-safe in-memory demo core (no DB, no live calls).
-  Build with `pnpm --filter @workspace/mcp-server run build`, then point an MCP
+  Build with `pnpm --filter @workspace/mcp-server run build`
+  (or `pnpm --filter @workspace/mcp-server run dev` for tsx watch), then point an MCP
   client at it:
   ```json
   { "command": "node", "args": ["<repo>/artifacts/mcp-server/dist/index.mjs"] }
   ```
-- **`signalgrid-mcp` (device-posture source) — shipped, separate repo.** A distinct,
-  standalone **read-only** MCP server (`DanFashauer/signalgrid-mcp`, Python, released
+- **`signalgrid-mcp` (device-posture source) — shipped, in this repo.** A distinct,
+  standalone **read-only** MCP server (`native/macos/signalgrid-mcp`, Python, released
   at `v1.0.2`, **22 tools**) that reads **macOS device security posture**
   directly from the endpoint — firewall, stealth mode, FileVault, SIP, Gatekeeper,
   and similar.
@@ -145,7 +146,7 @@ options layered on it. Longer answer, honestly:
   pytest's collected total are different quantities, and a figure whose definition
   is ambiguous cannot be checked.
 
-  It is the mirror image of the in-repo server: that one exposes
+  It is the mirror image of `@workspace/mcp-server`: that one exposes
   SignalGrid *as* tools; this one is a *signal source*. Because it collects posture
   straight from the device rather than through a vendor API, it is the concrete
   example of the **`grid_collected`** sourcing path (see
@@ -153,7 +154,6 @@ options layered on it. Longer answer, honestly:
   shipped companion/reference, read-only and honest about "unknown" (a check that
   can't run returns unknown, never a false green); it is **not** wired into the
   decision core here.
-  (or `pnpm --filter @workspace/mcp-server run dev` for tsx watch).
 
 If you tell me the specific system you want to connect (a UEM, a badge reader, a
 nurse-call system, an assistant), the right answer is usually a small connector

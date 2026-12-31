@@ -1,5 +1,12 @@
-import { CoreError, SignalGridCore, singleFlightTick, type Clock, type EstateSpec } from "@workspace/signalgrid-core";
-import { resolveGraphPostureConnector, toEstateSubjects, type GraphPostureConnector } from "@workspace/integrations/graph";
+import { CoreError, RISK_TIERS, SignalGridCore, singleFlightTick, type Clock, type EstateSpec } from "@workspace/signalgrid-core";
+import {
+  parseMinimumOsVersions,
+  resolveGraphPostureConnector,
+  toEstateSubjects,
+  type GraphPostureConnector,
+  type GraphPostureSignal,
+  type MinimumOsVersions,
+} from "@workspace/integrations/graph";
 import { readSecret, outboundSecret, secretInventory } from "@workspace/secrets";
 import { logger } from "./logger";
 
@@ -95,10 +102,12 @@ function estateSpecFromEnv(): Omit<EstateSpec, "subjects" | "connector"> {
     }
   }
   const shiftContextSource = estateShiftContextSourceFromEnv();
+  const workflows = estateWorkflowsFromEnv();
   return {
     tenant: { id: `tenant_${slug}`, slug, name: slug },
     principals,
     ...(shiftContextSource === undefined ? {} : { shiftContextSource }),
+    ...(workflows === undefined ? {} : { workflows }),
   };
 }
 
@@ -120,6 +129,54 @@ export function estateShiftContextSourceFromEnv(env: NodeJS.ProcessEnv = process
   throw new Error(
     'SIGNALGRID_ESTATE_SHIFT_CONTEXT_SOURCE must be "none" or "configured" (or unset), exact lowercase — refusing to start.',
   );
+}
+
+/**
+ * `SIGNALGRID_ESTATE_MIN_OS` — the lowest operating system version this estate accepts, per
+ * system: `ios=18.0,ipados=18.0,android=14`. The name is Graph's `operatingSystem`, ignoring case.
+ *
+ *   - unset / empty: nothing is declared, OS support stays unknown, and no Graph-read device is allowed.
+ *   - a system without an entry: the same, for its devices only.
+ *   - anything malformed REFUSES AT BOOT with the fixed message below.
+ */
+export function estateMinimumOsFromEnv(env: NodeJS.ProcessEnv = process.env): MinimumOsVersions | undefined {
+  const raw = env["SIGNALGRID_ESTATE_MIN_OS"];
+  if (raw === undefined || raw === "") return undefined;
+  const minimums = parseMinimumOsVersions(raw);
+  if (minimums === null) {
+    throw new Error(
+      'SIGNALGRID_ESTATE_MIN_OS must list name=version pairs such as "ios=18.0,android=14" (or be unset): no spaces around entries, ' +
+        "each name once, versions as dotted digits above zero — refusing to start.",
+    );
+  }
+  return minimums;
+}
+
+/**
+ * `SIGNALGRID_ESTATE_WORKFLOWS` — the kinds of work this estate asks about, each with its risk
+ * tier: `clinical-session=elevated,pick-pack=standard`. The key is the `workflowKey` a caller sends.
+ *
+ *   - unset / empty: the one built-in kind, `shared-device-session`.
+ *   - set: exactly the listed ones. A question about any other is refused as not found.
+ *   - anything malformed REFUSES AT BOOT with the fixed message below; a tier is never guessed.
+ */
+export function estateWorkflowsFromEnv(env: NodeJS.ProcessEnv = process.env): EstateSpec["workflows"] {
+  const raw = env["SIGNALGRID_ESTATE_WORKFLOWS"];
+  if (raw === undefined || raw === "") return undefined;
+  const entries = raw.split(",");
+  const workflows = entries.flatMap((entry) => {
+    const [, key, tier] = /^([a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])?)=([a-z]+)$/.exec(entry) ?? [];
+    const riskTier = RISK_TIERS.find((known) => known === tier);
+    return key === undefined || riskTier === undefined ? [] : [{ key, name: key, riskTier }];
+  });
+  // One entry that could not be read, or a key listed twice, and none of it counts.
+  if (new Set(workflows.map((w) => w.key)).size !== entries.length) {
+    throw new Error(
+      `SIGNALGRID_ESTATE_WORKFLOWS must list key=tier pairs such as "clinical-session=elevated,pick-pack=standard" (or be unset): no spaces, ` +
+        `each key once, tier one of ${RISK_TIERS.join(", ")} — refusing to start.`,
+    );
+  }
+  return workflows;
 }
 
 /** Largest whole-second interval whose millisecond form fits Node's timer (TIMEOUT_MAX = 2^31-1). */
@@ -150,13 +207,17 @@ export function estateRefreshSecondsFromEnv(env: NodeJS.ProcessEnv = process.env
   return Number(text);
 }
 
-/** The boot read's clock and connector, RETURNED beside the core so the refresh loop
- *  reuses both. Returned rather than stashed in a module-level `let`: the boot read
+/** The boot read's clock, connector and declared OS versions, RETURNED beside the core so the refresh loop
+ *  reuses all three. Returned rather than stashed in a module-level `let`: the boot read
  *  is an output of building the core, and the demo path has none by construction. */
 interface EstateRead {
   clock: Clock;
   connector: GraphPostureConnector;
+  minimumOsVersions: MinimumOsVersions | undefined;
 }
+
+/** Devices whose user's risk could not be read (a refused or failed `riskyUsers` read makes this all of them). None is allowed. */
+const unreadUserRisk = (signals: readonly GraphPostureSignal[]): number => signals.filter((s) => s.userRisk === "unknown").length;
 
 async function buildCore(): Promise<{ core: SignalGridCore; estate: EstateRead | null }> {
   const storeOptions = { maxDecisionsPerTenant: maxDecisionsPerTenantFromEnv() };
@@ -170,6 +231,7 @@ async function buildCore(): Promise<{ core: SignalGridCore; estate: EstateRead |
     throw new Error(`SIGNALGRID_CORE must be "demo" or "estate", got "${mode}" — refusing to start.`);
   }
   const base = estateSpecFromEnv();
+  const minimumOsVersions = estateMinimumOsFromEnv();
   // Wall time is read HERE, at the boundary, and handed to the core as its clock;
   // nothing inside the decision path reads it.
   const clock: Clock = { now: () => new Date() };
@@ -184,13 +246,13 @@ async function buildCore(): Promise<{ core: SignalGridCore; estate: EstateRead |
   // Returned for the refresh loop: the SAME resolved connector and the SAME clock, so
   // a later pass reads from the source this process booted against rather than
   // re-resolving (and possibly re-deciding fixture-vs-live) behind the operator.
-  const estate: EstateRead = { clock, connector: resolution.connector };
+  const estate: EstateRead = { clock, connector: resolution.connector, minimumOsVersions };
   const signals = await resolution.connector.fetchPosture(clock.now().toISOString());
-  const mapped = toEstateSubjects(signals);
+  const mapped = toEstateSubjects(signals, { minimumOsVersions });
   const sourceDescription =
     resolution.mode === "live" ? "Microsoft Graph (live, read-only)" : `the committed Graph fixture dataset (${resolution.reason})`;
   logger.info(
-    { mode: resolution.mode, tenant: base.tenant.slug, subjects: mapped.subjects.length, skippedOwnerless: mapped.skippedOwnerless },
+    { mode: resolution.mode, tenant: base.tenant.slug, subjects: mapped.subjects.length, skippedOwnerless: mapped.skippedOwnerless, unreadUserRisk: unreadUserRisk(signals) },
     "estate core: posture read at boot",
   );
   try {
@@ -269,11 +331,12 @@ if (estateRefreshSeconds !== undefined && built.estate !== null) {
     async () => {
       try {
         const signals = await read.connector.fetchPosture(read.clock.now().toISOString());
-        const mapped = toEstateSubjects(signals);
+        const mapped = toEstateSubjects(signals, { minimumOsVersions: read.minimumOsVersions });
         const run = core.refreshEstatePosture(
           mapped.subjects.map((subject) => ({
             deviceRef: subject.device.externalRef,
             identityRef: subject.identity.externalRef,
+            ownerType: subject.device.ownerType,
             ...subject.posture,
           })),
         );
@@ -284,17 +347,23 @@ if (estateRefreshSeconds !== undefined && built.estate !== null) {
             recordsProcessed: run.recordsProcessed,
             signalsNormalized: run.signalsNormalized,
             skippedOwnerless: mapped.skippedOwnerless,
+            unreadUserRisk: unreadUserRisk(signals),
           },
           "estate core: posture refreshed",
         );
       } catch (err) {
+        core.noteEstateReadMissed();
         logger.error(
           { err: err instanceof Error ? err.message : String(err) },
           "estate core: posture refresh FAILED; the last good posture still decides and no sync run was recorded",
         );
       }
     },
-    () => logger.warn("estate core: previous posture refresh still running; tick skipped"),
+    () => {
+      // Overdue: a read that hangs must not leave the answers saying "live".
+      core.noteEstateReadMissed();
+      logger.warn("estate core: previous posture refresh still running; tick skipped");
+    },
   );
   const timer = setInterval(() => {
     void tick();

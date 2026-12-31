@@ -232,7 +232,7 @@ process.env.LOCATION_MODE = "coarse";
 {
   type RADIUSAccounting = import("@workspace/location").radiusDhcp.RADIUSAccounting;
   type DHCPLease = import("@workspace/location").radiusDhcp.DHCPLease;
-  const { radiusDhcp, config } = await import("@workspace/location");
+  const { radiusDhcp, config, store } = await import("@workspace/location");
   const maxAgeMs = config.LOCATION_MAX_AGE_SECONDS * 1000;
   const nowMs = Date.now();
   const iso = (ms: number) => new Date(ms).toISOString();
@@ -266,6 +266,27 @@ process.env.LOCATION_MODE = "coarse";
   check("DHCP ingest: a current lease is accepted with observedAt = the lease timestamp", leaseFresh !== null && leaseFresh.observedAt === Date.parse(freshTs) && leaseFresh.buildingId === "BLDG7");
   check("DHCP ingest: a replayed lease from beyond the max age is REFUSED", (await radiusDhcp.ingestDHCP(leaseAt(iso(nowMs - maxAgeMs - 3_600_000)))) === null);
   check("DHCP ingest: a lease expiry creates no presence (unchanged)", (await radiusDhcp.ingestDHCP(leaseAt(freshTs, "expire"))) === null);
+
+  // A device that gives its address back has LEFT. A release was once stored as a new
+  // sighting, so the last thing on record for a departed device was the moment it went.
+  // Each case has a device address of its own, so no other case can write its record.
+  const sightings = await store.createLocationStore();
+  const departures: Array<[eventType: "release" | "expire", seenBefore: string, neverSeen: string]> = [
+    ["release", "aa:bb:cc:dd:ee:11", "aa:bb:cc:dd:ee:12"],
+    ["expire", "aa:bb:cc:dd:ee:13", "aa:bb:cc:dd:ee:14"],
+  ];
+  for (const [eventType, seenBefore, neverSeen] of departures) {
+    const leasedAt = nowMs - 60_000;
+    await radiusDhcp.ingestDHCP({ ...leaseAt(iso(leasedAt)), macAddress: seenBefore });
+    const left = await radiusDhcp.ingestDHCP({ ...leaseAt(iso(nowMs - 1_000), eventType), macAddress: seenBefore });
+    const last = await sightings.getLast(seenBefore.replaceAll(":", ""));
+    check(`DHCP departure: after a lease, a later ${eventType} returns nothing and the last sighting keeps the time of the lease`,
+      left === null && last?.observedAt === leasedAt);
+
+    const unseen = await radiusDhcp.ingestDHCP({ ...leaseAt(iso(nowMs - 1_000), eventType), macAddress: neverSeen });
+    check(`DHCP departure: ${eventType} of a device that was never seen records nothing`,
+      unseen === null && (await sightings.getLast(neverSeen.replaceAll(":", ""))) === null);
+  }
 
   // Called-Station-Id names the ACCESS POINT and its network; Calling-Station-Id is the
   // device. The two were once mixed up, so the device's own address was stored as the

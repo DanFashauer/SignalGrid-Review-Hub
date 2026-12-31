@@ -101,6 +101,12 @@ services:
       # Row 17c: `none` declares this estate has no labor source; `configured` says it has one; unset
       # is UNDECLARED and steps up. Any other value refuses to boot.
       SIGNALGRID_ESTATE_SHIFT_CONTEXT_SOURCE: ${SIGNALGRID_ESTATE_SHIFT_CONTEXT_SOURCE:-}
+      # The lowest accepted OS version per system, e.g. ios=18.0,ipados=18.0,android=14. Empty, or a
+      # system not listed ⇒ its devices are never allowed. Malformed ⇒ refuses to boot.
+      SIGNALGRID_ESTATE_MIN_OS: ${SIGNALGRID_ESTATE_MIN_OS:-}
+      # The kinds of work this estate asks about, with their risk tier, e.g. clinical-session=elevated.
+      # Empty ⇒ only shared-device-session. Malformed ⇒ refuses to boot.
+      SIGNALGRID_ESTATE_WORKFLOWS: ${SIGNALGRID_ESTATE_WORKFLOWS:-}
       # Key-only: passed through only when the host sets them (a bearer token
       # handed an empty string would be a failed boot, not a silent one).
       SIGNALGRID_ESTATE_OWNER_TOKEN:

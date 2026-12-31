@@ -61,6 +61,8 @@ The shell reads these keys from Managed App Config (delivered under
 | `BackendBaseURL` | String | — | Control-plane base URL (`https://`; http only for loopback). Required on a managed device for any session to start. |
 | `BackendBearerToken` | String | — | Tenant bearer the served `/v1` surface requires. |
 | `BackendWorkflowKey` | String | `clinical-session` | `workflowKey` sent at session start. |
+| `ExpectedZone` | String | — | The zone the device belongs in. Elsewhere, or somewhere unknown, the work screen is refused; no trusted source of the current zone is built yet, so a named zone refuses every real phone today. Exactly `none` declares that no zone rule applies. Unset, empty or not a string ⇒ refused (`ZONE_RULE_NOT_DECLARED`). Without a managed dictionary, `EXPECTED_ZONE` in the environment; never a launch argument. |
+| `DeviceRef` | String | — | The name the server knows this phone by. **One value per device**, e.g. the management system's device id variable; the same value on all phones makes the server answer about one device for all of them. Unset or an unfilled placeholder ⇒ the app's own id, and every `allow` keeps one extra step. Without a managed dictionary, `DEVICE_REF` in the environment; never a launch argument. |
 | `badge_reader_type` | String | `keyboard_wedge` | Which badge-reader provider the shell builds (`BadgeReaderType` raw value). A present managed dictionary answers only from itself; the environment fallback exists on the simulator or with no dictionary. |
 | `identity_provider_type` | String | — | `IdentityProviderType` raw value, same precedence as `badge_reader_type`; unset ⇒ the control-plane session provider. |
 

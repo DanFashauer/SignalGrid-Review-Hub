@@ -221,11 +221,8 @@ export function toFleetEstateSubjects(
     if (!assignment.hostRef.trim() || !assignment.subjectId.trim()) {
       throw new Error("Fleet estate assignments require nonblank host and subject references.");
     }
-    const report = hosts.get(assignment.hostRef);
-    if (!report) {
-      skippedUnknownHosts += 1;
-      continue;
-    }
+    // Account state belongs to the person, including assignments to absent hosts.
+    // Validate it before skipping hosts so filtering cannot hide a contradiction.
     const state = assignment.identityEnabled === true ? "enabled"
       : assignment.identityEnabled === false ? "disabled" : "unknown";
     const previousState = identityStates.get(assignment.subjectId);
@@ -233,6 +230,11 @@ export function toFleetEstateSubjects(
       throw new Error("Fleet estate assignments contain conflicting account states.");
     }
     identityStates.set(assignment.subjectId, state);
+    const report = hosts.get(assignment.hostRef);
+    if (!report) {
+      skippedUnknownHosts += 1;
+      continue;
+    }
     assignedHosts.add(report.hostRef);
     const signal = normalizeFleetReport(report, nowIso);
     subjects.push({

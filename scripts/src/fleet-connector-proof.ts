@@ -296,6 +296,41 @@ for (const [name, reports, assignments] of [
   check(`estate refuses ${name} instead of guessing`, refused);
 }
 
+// Account state belongs to the person, even when an assigned host is absent.
+// Filtering missing hosts before validating it must not hide a contradiction.
+for (const [scope, otherHost] of [["present and absent hosts", "fleet-assigned"],
+  ["only absent hosts", "fleet-also-absent"]] as const) {
+  for (const [firstState, otherState] of [[true, false], [true, undefined], [false, undefined]] as const) {
+    for (const reversed of [false, true]) {
+      const assignments: FleetEstateAssignment[] = [
+        { hostRef: otherHost, subjectId: "fleet-person", identityEnabled: firstState },
+        { hostRef: "fleet-absent", subjectId: "fleet-person", identityEnabled: otherState },
+      ];
+      if (reversed) assignments.reverse();
+      let refused = false;
+      try { toFleetEstateSubjects([estateReports[0]], FLEET_OBSERVED_AT, assignments); }
+      catch { refused = true; }
+      check(`estate refuses ${firstState ? "enabled" : "disabled"}/${otherState === false ? "disabled" : "unknown"} conflict across ${scope}, reversed=${reversed}`, refused);
+    }
+  }
+}
+for (const enabled of [true, false, undefined]) {
+  for (const reversed of [false, true]) {
+    const assignments: FleetEstateAssignment[] = [
+      { hostRef: "fleet-absent", subjectId: "fleet-person", identityEnabled: enabled },
+      { hostRef: "fleet-assigned", subjectId: "fleet-person", identityEnabled: enabled },
+    ];
+    if (reversed) assignments.reverse();
+    const consistent = toFleetEstateSubjects([estateReports[0]], FLEET_OBSERVED_AT, assignments);
+    const expectedState = enabled === true ? "enabled" : enabled === false ? "disabled" : "unknown";
+    check(`consistent ${expectedState} person preserves state and missing-host count, reversed=${reversed}`,
+      consistent.subjects.length === 1 && consistent.skippedUnknownHosts === 1 &&
+      consistent.skippedUnassigned === 0 &&
+      consistent.subjects[0].identity.state === expectedState &&
+      consistent.subjects[0].posture.identityEnabled === (enabled === true));
+  }
+}
+
 // Build the actual estate core with an enabled person, to keep unknown account
 // state from hiding a missing-compliance regression. The direct mapping check
 // above also isolates compliance from the other evidence the mapper leaves absent.

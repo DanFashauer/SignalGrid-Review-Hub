@@ -20,10 +20,13 @@ import {
   FleetClient,
   fleetOutcome,
   toHostReport,
+  toFleetEstateSubjects,
+  type FleetEstateAssignment,
   type FleetHostReport,
   type FleetRequest,
   type FleetResponse,
 } from "@workspace/fleet-connector";
+import { SignalGridCore, fixedClock } from "@workspace/signalgrid-core";
 
 let passed = 0;
 const failures: string[] = [];
@@ -236,6 +239,79 @@ const summary = fc.fleetSummary(signals, DEMO_FLEET_REPORTS);
 const compliantCount = signals.filter((s) => s.deviceCompliance === "compliant").length;
 check(`the fleet summary names the unverified hosts: compliant + nonCompliant + complianceUnknown = hosts (${compliantCount}+${summary.nonCompliant}+${summary.complianceUnknown}=${summary.hosts})`,
   compliantCount + summary.nonCompliant + summary.complianceUnknown === summary.hosts && summary.complianceUnknown > 0);
+
+// Pure estate mapping: no owner is guessed and source facts are not renewed.
+const estateReports: FleetHostReport[] = [
+  { ...healthyReport, hostRef: "fleet-assigned", sourceReference: "fixture:fleet:assigned" },
+  { ...healthyReport, hostRef: "fleet-no-lock", screenLock: undefined },
+  { ...healthyReport, hostRef: "fleet-no-checkin", lastSeenAt: null },
+  { ...healthyReport, hostRef: "fleet-unassigned" },
+];
+const estateAssignments: FleetEstateAssignment[] = [
+  { hostRef: "fleet-assigned", subjectId: "fleet-person", identityEnabled: true },
+  { hostRef: "fleet-no-lock", subjectId: "fleet-unknown-account" },
+  { hostRef: "fleet-no-checkin", subjectId: "fleet-disabled-account", identityEnabled: false },
+  { hostRef: "fleet-absent", subjectId: "fleet-absent-person", identityEnabled: true },
+];
+const inputsBefore = JSON.stringify([estateReports, estateAssignments]);
+const estate = toFleetEstateSubjects(estateReports, FLEET_OBSERVED_AT, estateAssignments);
+check("estate maps only explicit assignments to reported hosts", estate.subjects.length === 3 &&
+  estate.subjects.every((s) => estateAssignments.some((a) => a.hostRef === s.device.externalRef && a.subjectId === s.identity.externalRef)));
+check("estate separately counts unassigned hosts and assignments to missing hosts",
+  estate.skippedUnassigned === 1 && estate.skippedUnknownHosts === 1);
+check("an entirely unassigned fleet yields no subjects",
+  toFleetEstateSubjects(estateReports, FLEET_OBSERVED_AT, []).subjects.length === 0 &&
+  toFleetEstateSubjects(estateReports, FLEET_OBSERVED_AT, []).skippedUnassigned === estateReports.length);
+check("an empty read counts every assignment as missing, without inventing hosts",
+  toFleetEstateSubjects([], FLEET_OBSERVED_AT, estateAssignments).skippedUnknownHosts === estateAssignments.length &&
+  toFleetEstateSubjects([], FLEET_OBSERVED_AT, estateAssignments).subjects.length === 0);
+const mappedHealthy = estate.subjects.find((s) => s.device.externalRef === "fleet-assigned")!;
+const mappedNoLock = estate.subjects.find((s) => s.device.externalRef === "fleet-no-lock")!;
+const mappedNoCheckin = estate.subjects.find((s) => s.device.externalRef === "fleet-no-checkin")!;
+check("an explicit enabled account stays enabled", mappedHealthy.identity.state === "enabled" && mappedHealthy.posture.identityEnabled);
+check("an unobserved account stays unknown and is not enabled", mappedNoLock.identity.state === "unknown" && !mappedNoLock.posture.identityEnabled);
+check("an explicitly disabled account stays disabled", mappedNoCheckin.identity.state === "disabled" && !mappedNoCheckin.posture.identityEnabled);
+check("estate preserves the source check-in and reference", mappedHealthy.posture.lastSyncAt === estateReports[0].lastSeenAt &&
+  mappedHealthy.posture.sourceReference === "fixture:fleet:assigned");
+check("a missing check-in remains null", mappedNoCheckin.posture.lastSyncAt === null);
+check("estate keeps unknown compliance unknown when screen lock was not read", mappedNoLock.posture.compliance === "unknown");
+check("estate uses the normalizer's managed and compliance facts", mappedHealthy.posture.managed === true && mappedHealthy.posture.compliance === "compliant");
+check("estate invents no device ownership, agent, encryption or OS-support evidence",
+  estate.subjects.every((s) => s.device.ownerType === "unknown" && s.device.managementAgent === "unknown" &&
+    s.posture.encrypted === undefined && s.posture.osSupported === undefined));
+check("estate mapping neither mutates inputs nor depends on prior calls",
+  JSON.stringify([estateReports, estateAssignments]) === inputsBefore &&
+  JSON.stringify(toFleetEstateSubjects(estateReports, FLEET_OBSERVED_AT, estateAssignments)) === JSON.stringify(estate));
+check("the same shared host can be bound to two explicitly named people",
+  toFleetEstateSubjects([estateReports[0]], FLEET_OBSERVED_AT, [estateAssignments[0],
+    { hostRef: "fleet-assigned", subjectId: "fleet-other-person" }]).subjects.length === 2);
+for (const [name, reports, assignments] of [
+  ["duplicate host reports", [estateReports[0], estateReports[0]], [estateAssignments[0]]],
+  ["blank host reference", [{ ...estateReports[0], hostRef: " " }], []],
+  ["blank person reference", [estateReports[0]], [{ ...estateAssignments[0], subjectId: " " }]],
+  ["conflicting account states", [estateReports[0]], [estateAssignments[0], { ...estateAssignments[0], identityEnabled: false }]],
+] as const) {
+  let refused = false;
+  try { toFleetEstateSubjects(reports, FLEET_OBSERVED_AT, assignments); } catch { refused = true; }
+  check(`estate refuses ${name} instead of guessing`, refused);
+}
+
+// Build the actual estate core with an enabled person, to keep unknown account
+// state from hiding a missing-compliance regression. The direct mapping check
+// above also isolates compliance from the other evidence the mapper leaves absent.
+const noLockSubjects = toFleetEstateSubjects([estateReports[1]], FLEET_OBSERVED_AT,
+  [{ hostRef: "fleet-no-lock", subjectId: "fleet-person", identityEnabled: true }]).subjects;
+const fleetOperator = "fixture-fleet-estate-operator-00000001";
+const fleetCore = SignalGridCore.fromEstate(fixedClock(FLEET_OBSERVED_AT), {
+  tenant: { id: "tenant-fleet-proof", slug: "fleet-proof", name: "Fleet proof fixture" },
+  principals: [{ role: "owner", token: fleetOperator, subjectId: "fleet-proof-owner" }],
+  connector: { mode: "fixture", sourceDescription: "Fleet proof fixture", permissionScope: "read-only fixture", credentialRef: "fixture:none" },
+  subjects: noLockSubjects,
+  shiftContextSource: "none",
+});
+const fleetDecision = fleetCore.evaluate(fleetOperator,
+  { identityRef: "fleet-person", deviceRef: "fleet-no-lock", workflowKey: "shared-device-session" });
+check("a mapped host with no screen-lock reading is never allowed by the estate core", fleetDecision.outcome !== "allow");
 
 const total = passed + failures.length;
 console.log(`Fleet-connector proof: ${passed}/${total} assertions passed`);

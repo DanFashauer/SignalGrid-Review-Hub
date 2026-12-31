@@ -94,7 +94,7 @@ export interface GraphPostureSignal {
   deviceRegistrationState: DeviceRegistrationState;
   deviceLastSeenAt: string | null;
   /**
-   * Optional so existing literals of this type still compile; the connector ALWAYS sets all three, and a consumer
+   * Optional so existing literals of this type still compile; the connector ALWAYS sets all four, and a consumer
    * reading `undefined` must treat it as `unknown` / null.
    */
   ownership?: DeviceOwnership;
@@ -110,6 +110,8 @@ export interface GraphPostureSignal {
   osVersion?: string | null;
   /** `jailBroken` as Graph's text "True" or "False", ignoring case; anything else is null. */
   jailBroken?: boolean | null;
+  /** True only when Graph said "none assigned" (an empty string). A null name without it was NOT reported. */
+  enrollmentProfileUnassigned?: boolean;
 }
 
 export type GraphConnectorErrorCode =

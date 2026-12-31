@@ -2,7 +2,7 @@
 //   ./src/decision-export.ts export --tenant ID --out FILE
 //   ./src/decision-export.ts verify FILE       (no database required)
 import { createHash } from "node:crypto";
-import { closeSync, fsyncSync, openSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { closeSync, fsyncSync, openSync, readFileSync, readSync, rmSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { verifySnapshot, type Decision, type EvidenceSnapshot } from "@workspace/signalgrid-core";
@@ -14,6 +14,8 @@ const VERIFICATION = "Checks file SHA-256, count, evidence digests, tenant, snap
   "only the file SHA-256 protects outcomes after export. Record that SHA-256 separately outside this file and manifest.";
 const WARNING = "Warning: the export holds person and device references and whatever the host app put in requestContext.";
 const PAGE_SIZE = 100;
+const READ_BYTES = 1024 * 1024;
+const NEWLINE = 0x0a;
 
 export interface DecisionExportLine {
   // Preserve the columns as well as the whole JSONB records: the outcome column
@@ -168,31 +170,62 @@ export async function exportDecisionTransaction(client: ExportConnection, tenant
   }
 }
 
-/** Offline only. Pin the exact bytes once so the hash and record checks see
- * the same file even if its path is replaced while verification is running. */
-export async function verifyDecisionExport(file: string): Promise<DecisionExportManifest> {
+/** Offline only. One descriptor, read once: the hash and the record checks see
+ * the same bytes even if the path is replaced while verification is running.
+ * Only one line is held at a time, so any file the exporter can write can be
+ * verified; a whole export can be larger than the longest possible string. */
+export async function verifyDecisionExport(file: string, readBytes = READ_BYTES): Promise<DecisionExportManifest> {
   const manifest: unknown = JSON.parse(readFileSync(file + ".manifest.json", "utf8"));
   if (!object(manifest) || manifest.format !== FORMAT || manifest.formatVersion !== 1 || !text(manifest.tenantId) ||
       !Number.isSafeInteger(manifest.recordCount) || manifest.recordCount < 1 || !text(manifest.firstTs) || !text(manifest.lastTs) ||
       typeof manifest.fileSha256 !== "string" || !/^[a-f0-9]{64}$/.test(manifest.fileSha256) ||
       JSON.stringify(manifest.omitted) !== JSON.stringify(OMITTED) || manifest.verification !== VERIFICATION) refuse("unrecognized or invalid manifest");
-  const bytes = readFileSync(file);
-  if (createHash("sha256").update(bytes).digest("hex") !== manifest.fileSha256) refuse("file SHA-256 mismatch");
-  const content = bytes.toString("utf8");
-  if (!content.endsWith("\n")) refuse("incomplete JSON line");
-  const lines = content.slice(0, -1).split("\n");
-  if (lines.length !== manifest.recordCount) refuse("decision count mismatch");
+  const tenantId: string = manifest.tenantId;
   const ids = new Set<string>();
+  let lineCount = 0;
   let firstTs = "";
   let lastTs = "";
-  for (const raw of lines) {
-    const line: unknown = JSON.parse(raw);
-    validateLine(line, manifest.tenantId);
-    if (ids.has(line.stored.id)) refuse("duplicate decision");
-    ids.add(line.stored.id);
-    if (ids.size === 1) firstTs = line.stored.createdAt;
-    lastTs = line.stored.createdAt;
-  }
+  // The first bad line. Reading goes on to the end, because a wrong file hash
+  // or line count is the reason to report before anything inside a line.
+  let bad: { error: unknown } | undefined;
+  const checkLine = (raw: Buffer) => {
+    lineCount += 1;
+    if (bad || lineCount > manifest.recordCount) return;
+    try {
+      const line: unknown = JSON.parse(raw.toString("utf8"));
+      validateLine(line, tenantId);
+      if (ids.has(line.stored.id)) refuse("duplicate decision");
+      ids.add(line.stored.id);
+      if (ids.size === 1) firstTs = line.stored.createdAt;
+      lastTs = line.stored.createdAt;
+    } catch (error) { bad = { error }; }
+  };
+  const hash = createHash("sha256");
+  let partial: Buffer[] = []; // the start of a line whose newline is not read yet
+  const fd = openSync(file, "r");
+  try {
+    for (;;) {
+      // A new buffer each time: `partial` keeps views of the earlier ones.
+      const buffer = Buffer.allocUnsafe(readBytes);
+      const size = readSync(fd, buffer, 0, readBytes, null);
+      if (size === 0) break;
+      const chunk = buffer.subarray(0, size);
+      hash.update(chunk);
+      let start = 0;
+      // The newline byte never occurs inside a multi-byte UTF-8 character.
+      for (let end = chunk.indexOf(NEWLINE); end !== -1; end = chunk.indexOf(NEWLINE, start)) {
+        partial.push(chunk.subarray(start, end));
+        checkLine(partial.length === 1 ? partial[0]! : Buffer.concat(partial));
+        partial = [];
+        start = end + 1;
+      }
+      if (start < size) partial.push(chunk.subarray(start));
+    }
+  } finally { closeSync(fd); }
+  if (hash.digest("hex") !== manifest.fileSha256) refuse("file SHA-256 mismatch");
+  if (lineCount === 0 || partial.length > 0) refuse("incomplete JSON line");
+  if (lineCount !== manifest.recordCount) refuse("decision count mismatch");
+  if (bad) throw bad.error;
   if (firstTs !== manifest.firstTs || lastTs !== manifest.lastTs) refuse("manifest time mismatch");
   return manifest as DecisionExportManifest;
 }

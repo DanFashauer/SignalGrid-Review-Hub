@@ -41,6 +41,8 @@ import { join } from "node:path";
 import { mkdtempSync, readFileSync, writeFileSync, rmSync, existsSync, statSync, mkdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { createHash } from "node:crypto";
+import { constants as bufferConstants } from "node:buffer";
+import { closeSync, openSync, writeSync } from "node:fs";
 import { exportDecisions, exportDecisionTransaction, verifyDecisionExport, type DecisionExportLine } from "./decision-export";
 import { fileURLToPath } from "node:url";
 
@@ -652,6 +654,13 @@ async function decisionExportOffline() {
     restore();
     writeFileSync(file + ".manifest.json", JSON.stringify({ ...manifest, recordCount: 2 }));
     check("offline: line count mismatch is refused", await refused(() => verifyDecisionExport(file)));
+    await decisionExportLineByLine(file, manifest, () => {
+      const id = core.evaluate(token, { identityRef: "nurse.compliant", deviceRef: "ipad-ward-01", workflowKey: "clinical-session" }).decisionId;
+      const d = core.getDecision(token, id); const e = core.getSnapshot(token, d.evidenceSnapshotId);
+      return { stored: { id: d.id, tenantId: d.tenantId, createdAt: d.createdAt, outcome: d.outcome,
+        snapshotId: e.id, snapshotTenantId: e.tenantId, snapshotDecisionId: e.decisionId }, decision: d, snapshot: e };
+    });
+    restore();
     const absent = join(dir, "absent.jsonl");
     const missingDb = cli(["export", "--tenant", decision.tenantId, "--out", absent]);
     check("export CLI: missing DATABASE_URL refuses and creates neither file", missingDb.status !== 0 && !existsSync(absent) && !existsSync(absent + ".manifest.json"));
@@ -666,6 +675,57 @@ async function decisionExportOffline() {
     check("export: manifest creation error removes new data", await refused(() => exportDecisionTransaction(neverConnect, decision.tenantId, absent)) && !existsSync(absent));
     check("export: file collisions issue no database query", queries === 0);
   } finally { rmSync(dir, { recursive: true, force: true }); }
+}
+
+// The verifier reads line by line: where a read ends must not matter, and an
+// intact file longer than the longest possible string must still verify.
+async function decisionExportLineByLine(file: string, manifest: object, mintLine: () => DecisionExportLine) {
+  const reason = async (readBytes?: number) => {
+    try { await verifyDecisionExport(file, readBytes); return "verified"; } catch (err) { return (err as Error).message; }
+  };
+  const made: DecisionExportLine[] = [];
+  const row = (note: string) => { // the evidence digest does not cover requestContext
+    const r = structuredClone(mintLine());
+    (r.decision as any).requestContext = { note };
+    made.push(r);
+    return Buffer.from(JSON.stringify(r) + "\n", "utf8");
+  };
+  const write = (parts: Iterable<Buffer>) => {
+    const fd = openSync(file, "w");
+    const hash = createHash("sha256");
+    try {
+      for (const part of parts) { hash.update(part); for (let at = 0; at < part.length;) at += writeSync(fd, part, at); }
+    } finally { closeSync(fd); }
+    return hash.digest("hex");
+  };
+  // `parts` is written first, so a generator has filled `made` by then.
+  const save = (parts: Iterable<Buffer>, recordCount: number) => {
+    const fileSha256 = write(parts);
+    writeFileSync(file + ".manifest.json", JSON.stringify({ ...manifest, recordCount, fileSha256,
+      firstTs: made[0]!.stored.createdAt, lastTs: made[recordCount - 1]!.stored.createdAt }));
+  };
+  const small = [row("é€😀"), row("plain"), row("日本")];
+  save(small, 3);
+  const sizes = [1, 2, 3, 7, small[0]!.length - 1, small[0]!.length, small[0]!.length + 1];
+  const results: string[] = [];
+  for (const size of sizes) results.push(await reason(size));
+  check("offline: the same file verifies wherever a read ends", results.every(r => r === "verified"));
+  save([small[0]!, small[1]!.subarray(0, -1)], 2);
+  check("offline: a last line without its newline is refused", (await reason(7)) === "incomplete JSON line");
+  save([small[0]!, small[0]!], 2);
+  check("offline: a repeated decision is refused", (await reason(7)) === "duplicate decision");
+  save([...small, Buffer.from("\n")], 3);
+  check("offline: an extra empty line is refused", (await reason(7)) === "decision count mismatch");
+  save([small[0]!, Buffer.from("no record\n")], 2);
+  writeFileSync(file + ".manifest.json", JSON.stringify({ ...manifest, recordCount: 2, fileSha256: "0".repeat(64) }));
+  check("offline: a wrong file hash is the reason given, also when a line is bad", (await reason()) === "file SHA-256 mismatch");
+  // Few long lines instead of many short ones keep this case fast.
+  const note = "x".repeat(16 * 1024 * 1024);
+  const count = Math.floor(bufferConstants.MAX_STRING_LENGTH / note.length) + 1;
+  made.length = 0;
+  save((function* () { for (let n = 0; n < count; n++) { const bytes = row(note); made.at(-1)!.decision.requestContext = undefined as any; yield bytes; } })(), count);
+  const longer = statSync(file).size > bufferConstants.MAX_STRING_LENGTH;
+  check("offline: an intact file longer than the longest string verifies", longer && (await reason()) === "verified");
 }
 
 // Real Postgres only: an exported transaction is injectable solely to interleave

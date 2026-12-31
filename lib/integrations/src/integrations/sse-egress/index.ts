@@ -10,6 +10,7 @@
 // GlobalProtect are the reference shapes). SignalGrid routes no traffic, toggles
 // no client, and edits no bypass rule — those stay with the SSE.
 
+import { trimTrailingSlashes } from "../../utils/trimTrailingSlashes";
 import {
   SseEgressConnector,
   type SseEgressConnectorConfig,
@@ -59,7 +60,7 @@ export function resolveSseEgressConnector(
 
 /** Build a live bridge transport bound to a specific base URL (honors config). */
 export function makeDefaultSseEgressTransport(baseUrl: string): SseEgressTransport {
-  const root = baseUrl.replace(/\/+$/, "");
+  const root = trimTrailingSlashes(baseUrl);
   return async ({ deviceId, token }) => {
     const res = await fetch(`${root}/${encodeURIComponent(deviceId)}`, {
       method: "GET",

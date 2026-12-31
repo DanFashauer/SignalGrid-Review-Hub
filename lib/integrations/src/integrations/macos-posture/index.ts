@@ -1,3 +1,4 @@
+import { trimTrailingSlashes } from "../../utils/trimTrailingSlashes";
 import {
   MacosPostureConnector,
   type MacosPostureConnectorConfig,
@@ -54,7 +55,7 @@ export function resolveMacosPostureConnector(
 
 /** Build a live bridge transport bound to a specific base URL. */
 export function makeDefaultMacosTransport(baseUrl: string): MacosReportTransport {
-  const root = baseUrl.replace(/\/+$/, "");
+  const root = trimTrailingSlashes(baseUrl);
   return async ({ deviceId, token }) => {
     const res = await fetch(`${root}/${encodeURIComponent(deviceId)}`, {
       method: "GET",

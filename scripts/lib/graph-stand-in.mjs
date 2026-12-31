@@ -20,7 +20,7 @@ export function graphData(now = Date.now()) {
     const d = DIFFERS[k];
     users.push({ id: person, userPrincipalName: `${person}@stand-in.invalid`, accountEnabled: true, ...d.user });
     devices.push({
-      id: device, userId: person, deviceName: device, operatingSystem: "iOS", osVersion: "18.2", isEncrypted: true,
+      id: device, userId: person, deviceName: device, operatingSystem: "iOS", osVersion: "18.2", isEncrypted: true, jailBroken: "False",
       managedDeviceOwnerType: "company", complianceState: "compliant", managementState: "managed", deviceRegistrationState: "registered",
       lastSyncDateTime: new Date(now - (d.hoursSinceSync ?? 0) * 3_600_000 - 60_000).toISOString(), ...d.device,
     });

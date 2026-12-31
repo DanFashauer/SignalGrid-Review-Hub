@@ -513,10 +513,17 @@ async function selfCheck() {
       return { failed, said };
     } finally { await relay.close(); server.stop(); fs.rmSync(dir, { recursive: true }); }
   };
-  // One after the other: side by side, the machine's own load is slower than the pretend app's 200 ms, and an honest app fails.
-  const honest = await one(null);
+  // Six at a time, each group beside an honest app. When the machine is slower than the pretend app's 200 ms, the honest
+  // one fails too, and what that group caught proves nothing: it runs once more, and a second time counts.
   const caught = [];
-  for (const lie of lies) caught.push(await one(lie));
+  let honest = { failed: 0, said: [] };
+  for (let i = 0; i < lies.length; i += 6) {
+    const group = () => Promise.all([null, ...lies.slice(i, i + 6)].map(one));
+    let ran = await group();
+    if (ran[0].failed) ran = await group();
+    if (!honest.failed) honest = ran[0];
+    caught.push(...ran.slice(1));
+  }
   let bad = 0;
   const report = (ok, what) => { console.log(`${ok ? "PASS" : "FAIL"}  self-check: ${what}`); if (!ok) bad += 1; };
   report(honest.failed === 0, `an honest app passes all ${honest.said.length} checks`);

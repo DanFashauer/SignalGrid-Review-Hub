@@ -4,6 +4,7 @@ import {
   resolveGraphPostureConnector,
   toEstateSubjects,
   type GraphPostureConnector,
+  type GraphPostureSignal,
   type MinimumOsVersions,
 } from "@workspace/integrations/graph";
 import { readSecret, outboundSecret, secretInventory } from "@workspace/secrets";
@@ -186,6 +187,9 @@ interface EstateRead {
   minimumOsVersions: MinimumOsVersions | undefined;
 }
 
+/** Devices whose user's risk could not be read (a refused or failed `riskyUsers` read makes this all of them). None is allowed. */
+const unreadUserRisk = (signals: readonly GraphPostureSignal[]): number => signals.filter((s) => s.userRisk === "unknown").length;
+
 async function buildCore(): Promise<{ core: SignalGridCore; estate: EstateRead | null }> {
   const storeOptions = { maxDecisionsPerTenant: maxDecisionsPerTenantFromEnv() };
   // Unset AND empty both mean the default: the compose file passes every knob
@@ -219,7 +223,7 @@ async function buildCore(): Promise<{ core: SignalGridCore; estate: EstateRead |
   const sourceDescription =
     resolution.mode === "live" ? "Microsoft Graph (live, read-only)" : `the committed Graph fixture dataset (${resolution.reason})`;
   logger.info(
-    { mode: resolution.mode, tenant: base.tenant.slug, subjects: mapped.subjects.length, skippedOwnerless: mapped.skippedOwnerless },
+    { mode: resolution.mode, tenant: base.tenant.slug, subjects: mapped.subjects.length, skippedOwnerless: mapped.skippedOwnerless, unreadUserRisk: unreadUserRisk(signals) },
     "estate core: posture read at boot",
   );
   try {
@@ -314,6 +318,7 @@ if (estateRefreshSeconds !== undefined && built.estate !== null) {
             recordsProcessed: run.recordsProcessed,
             signalsNormalized: run.signalsNormalized,
             skippedOwnerless: mapped.skippedOwnerless,
+            unreadUserRisk: unreadUserRisk(signals),
           },
           "estate core: posture refreshed",
         );

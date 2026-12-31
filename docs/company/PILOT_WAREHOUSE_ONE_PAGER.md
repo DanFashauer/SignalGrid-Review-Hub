@@ -35,8 +35,9 @@ Only the ones your device-management source lists. With Microsoft as the source,
 
 - **A device with no user in the source is left out.** Shared devices may well have none, so each pilot
   device has to be looked up in the source before the start.
-- **Allow needs two more facts.** Microsoft must report the device as encrypted, and its version must meet the lowest
-  one you set for its operating system. SignalGrid does not assume either, so without them the best answer is step_up. The pilot can still show
+- **Allow needs more facts.** Microsoft must report the device as encrypted, and its version must meet the lowest
+  one you set for its operating system. Intune must also report that the device is not jailbroken, and Microsoft must
+  rate the user's risk as none or low. SignalGrid does not assume any of these, so without them the best answer is step_up. The pilot can still show
   which records were current and which were too old, but not their age in hours.
 
 ## What it touches

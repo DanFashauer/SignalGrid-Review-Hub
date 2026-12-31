@@ -53,6 +53,7 @@ whole tenant, not only the devices in the pilot.
 **What can it not judge yet, with Microsoft as the source?** A device with no user in your device-management system is
 left out and counted. Shared handhelds may have no user, so check this first. And a device gets allow only when
 Microsoft reports it as encrypted and its version meets the lowest one you set for its operating system.
+Intune must also report that the device is not jailbroken, and Microsoft must rate the user's risk as none or low.
 
 **What does a decision record hold about a worker?** A reference for the person and one for the device, the workflow,
 the exact time, the answer and the reasons for it, with the evidence behind it. Together these show which device

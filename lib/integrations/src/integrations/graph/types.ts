@@ -48,6 +48,8 @@ export interface GraphManagedDeviceRaw {
   enrollmentProfileName?: string;
   /** Graph v1.0 managedDevice: Boolean, "Device encryption status". */
   isEncrypted?: boolean;
+  /** Graph v1.0 managedDevice: String, "Whether the device is jail broken or rooted. Default is an empty string." */
+  jailBroken?: string;
 }
 
 /** A Graph collection response (`{ value: [...], "@odata.nextLink"?: "..." }`). */
@@ -106,6 +108,8 @@ export interface GraphPostureSignal {
   operatingSystem?: string | null;
   /** `osVersion` verbatim, or null. */
   osVersion?: string | null;
+  /** `jailBroken` as Graph's text "True" or "False", ignoring case; anything else is null. */
+  jailBroken?: boolean | null;
 }
 
 export type GraphConnectorErrorCode =

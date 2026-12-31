@@ -23,6 +23,7 @@ limit:
 
 Two more limits apply with Microsoft as the source. A device with no user in Intune is left out. A device gets allow
 only when Microsoft reports it as encrypted and its version meets the lowest one set for its operating system.
+Intune must also report that the device is not jailbroken, and Microsoft must rate the user's risk as none or low.
 Otherwise the best answer is step_up, which asks for one more check.
 
 It reads nothing else you run for your clients.

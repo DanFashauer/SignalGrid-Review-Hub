@@ -17,11 +17,13 @@ import type { GraphPostureSignal } from "./types";
  *     compliant; only `compliant` does, and only `unknown`/`missing` stay unknown;
  *   - only `managed` reads as managed; `retire_pending` and `unknown` do not;
  *   - encryption is handed on only when Graph says exactly `true` for a device whose
- *     owner is known and that is listed once. Anything else, a reported `false`
- *     included, stays absent: the core evaluates absent as "unknown", and allow
- *     refuses it for every workflow tier;
+ *     owner is known, that is listed once, and whose user's risk reads `none` or `low`.
+ *     Anything else, a reported `false` included, stays absent: the core evaluates
+ *     absent as "unknown", and allow refuses it for every workflow tier. The core has no
+ *     fact for user risk, so this is where a flagged or unread one stops an allow;
  *   - OS support is the operator's declared line per operating system compared with
- *     `osVersion`, never compliance. No line, or an unreadable version: absent.
+ *     `osVersion`, never compliance. No line, an unreadable version, or a device Graph
+ *     does not report as not jailbroken: absent.
  */
 export interface GraphEstateMapping {
   subjects: EstateSubject[];
@@ -56,11 +58,12 @@ export function parseMinimumOsVersions(text: string): MinimumOsVersions | null {
 }
 
 /**
- * True or false only when the operator declared this exact `operatingSystem` name and the
- * version reads; else undefined. `iPadOS` is its own name: an `ios` line never covers it.
+ * True or false only when the device is reported not jailbroken, the operator declared this
+ * exact `operatingSystem` name and the version reads; else undefined. `iPadOS` is its own name: an `ios` line never covers it.
  * Intune adds the build to macOS versions (`10.15.3 (19D2064)`); only that suffix is dropped.
  */
 function readOsSupported(signal: GraphPostureSignal, minimums: MinimumOsVersions | undefined): boolean | undefined {
+  if (signal.jailBroken !== false) return undefined;
   const minimum = minimums?.get((signal.operatingSystem ?? "").toLowerCase());
   const actual = versionComponents((signal.osVersion ?? "").replace(/ \([0-9A-Za-z]+\)$/, ""));
   if (minimum === undefined || actual === null) return undefined;
@@ -95,7 +98,8 @@ export function toEstateSubjects(
       ownership === "corporate" &&
       !!signal.enrollmentProfileName &&
       (options.sharedEnrollmentProfiles?.includes(signal.enrollmentProfileName) ?? false);
-    const encrypted = signal.encrypted === true && ownership !== "unknown" && rows.get(signal.deviceId) === 1;
+    const lowRisk = signal.userRisk === "none" || signal.userRisk === "low";
+    const encrypted = signal.encrypted === true && ownership !== "unknown" && rows.get(signal.deviceId) === 1 && lowRisk;
     const osSupported = readOsSupported(signal, options.minimumOsVersions);
     subjects.push({
       identity: {

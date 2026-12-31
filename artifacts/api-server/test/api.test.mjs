@@ -3378,6 +3378,8 @@ async function run() {
       ["live-unencrypted", { isEncrypted: false }, "step_up"],
       ["live-old", { osVersion: "17.9" }, "step_up"],
       ["live-ipados", { operatingSystem: "iPadOS" }, "step_up"],
+      ["live-jailbroken", { jailBroken: "True" }, "step_up"],
+      ["live-risky", { userId: "live-user-003" }, "step_up"],
     ];
 
     // ── The SAME server, reading LIVE, against a stub Graph ──────────────────
@@ -3402,6 +3404,7 @@ async function run() {
           ? { value: [
               { id: "live-user-001", userPrincipalName: "live-user-001@stub.invalid", accountEnabled: true },
               { id: "live-user-002", userPrincipalName: "live-user-002@stub.invalid", accountEnabled: false },
+              { id: "live-user-003", userPrincipalName: "live-user-003@stub.invalid", accountEnabled: true },
             ] }
           : url.pathname === "/deviceManagement/managedDevices"
             ? { value: [
@@ -3410,10 +3413,10 @@ async function run() {
                 { id: "live-device-002", userId: "live-user-002", deviceName: "Stub 002", complianceState: "noncompliant",
                   managementState: "managed", deviceRegistrationState: "registered", lastSyncDateTime: "2026-09-18T09:00:00.000Z" },
                 ...liveFacts.map(([id, facts]) => ({ id, userId: "live-user-001", complianceState: "compliant", managementState: "managed",
-                  managedDeviceOwnerType: "company", lastSyncDateTime: new Date().toISOString(), isEncrypted: true, operatingSystem: "iOS", osVersion: "18.0", ...facts })),
+                  managedDeviceOwnerType: "company", lastSyncDateTime: new Date().toISOString(), isEncrypted: true, operatingSystem: "iOS", osVersion: "18.0", jailBroken: "False", ...facts })),
               ] }
             : url.pathname === "/identityProtection/riskyUsers"
-              ? { value: [] }
+              ? { value: [{ id: "live-user-003", riskLevel: "high", riskState: "atRisk" }] }
               : null;
       if (body === null) { httpRes.writeHead(404).end("{}"); return; }
       httpRes.writeHead(200, { "content-type": "application/json" });
@@ -3435,11 +3438,11 @@ async function run() {
     const minimumOs = startLive(PORT14, { SIGNALGRID_ESTATE_MIN_OS: "ios=18.0", SIGNALGRID_ESTATE_SHIFT_CONTEXT_SOURCE: "none" });
     try {
       check("estate minimum OS: a live estate that declares ios=18.0 came up", await waitReady(PORT14));
-      for (const [deviceRef, , want] of liveFacts) {
+      for (const [deviceRef, facts, want] of liveFacts) {
         const answer = await fetch(`http://localhost:${PORT14}/api/v1/authorize`, {
           method: "POST",
           headers: { authorization: `Bearer ${ESTATE_OWNER}`, "content-type": "application/json" },
-          body: JSON.stringify({ identityRef: "live-user-001", deviceRef, workflowKey: "shared-device-session" }),
+          body: JSON.stringify({ identityRef: facts.userId ?? "live-user-001", deviceRef, workflowKey: "shared-device-session" }),
         }).then((r) => r.json()).catch(() => null);
         check(`estate minimum OS: /v1/authorize answers ${want} for ${deviceRef} (got ${answer?.assist} [${answer?.reasons}])`, answer?.assist === want);
       }

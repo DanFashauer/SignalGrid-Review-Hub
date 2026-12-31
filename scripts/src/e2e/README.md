@@ -35,7 +35,7 @@ Everything is localhost and every fixture is the deterministic demo seed, so
 `retries: 0` — a red run is a regression, not a coin-flip. Each spec also
 blocks all non-localhost requests (the consoles' `index.html` references
 Google Fonts), keeping runs hermetic and offline-capable. Full run:
-~40 seconds including all six builds.
+under two minutes including the builds.
 
 ## Servers (booted by `webServer` in `playwright.config.ts`)
 
@@ -47,9 +47,12 @@ Google Fonts), keeping runs hermetic and offline-capable. Full run:
 | 4614 | signalgrid-app (admin console) | `vite build` + `vite preview`, `/api/*` proxied to the live api-server via `API_PROXY_TARGET` |
 | 4615 | signalgrid-desktop (desktop client) | `vite build` + `vite preview`, `/api/*` proxied to the live api-server via `API_PROXY_TARGET` |
 | 4616 | signalgrid-mobile-pwa (mobile PWA) | `vite build` + `vite preview`, `/api/*` proxied to the live api-server via `API_PROXY_TARGET` |
+| 4617 | api-server, estate core | the same built server around its own tenant, on the committed synthetic posture fixtures; its tokens are made for each run |
+| 4618 | signalgrid-app, gateway profile | `vite build` to `dist/gateway` + `vite preview`, `/api/*` proxied to the estate server |
 
 Ports are overridable via `E2E_REVIEW_PORT` / `E2E_WEB_PORT` / `E2E_API_PORT`
-/ `E2E_ADMIN_PORT` / `E2E_DESKTOP_PORT` / `E2E_PWA_PORT` (the specs read the
+/ `E2E_ADMIN_PORT` / `E2E_DESKTOP_PORT` / `E2E_PWA_PORT` /
+`E2E_ESTATE_API_PORT` / `E2E_GATEWAY_PORT` (the specs read the
 same variables). Apps are served from
 their **built** bundles — a green run pins the artifact, not the dev server.
 The exception is `local-only-servers.spec.ts`, which starts each app's own `dev`
@@ -80,6 +83,11 @@ script to show that it answers on this computer only.
   panel POSTing `/v1/decisions/evaluate` and rendering RESTRICT ·
   DEVICE_NONCOMPLIANT with decision/evidence/policy provenance; the
   decisions and policies pages listing the fixture catalogs.
+- **`gateway-connect.spec.ts`** — the console built for the gateway profile
+  against the estate server: no page without a token, each refusal in its own
+  words, one decision with the same number in the list, on its page and in the
+  audit ledger, and the token forgotten on reload and on Disconnect. It does not
+  cover company sign-in, which the console does not have yet.
 
 ## The gap this suite caught on its maiden run (was red; fixed in the same change)
 

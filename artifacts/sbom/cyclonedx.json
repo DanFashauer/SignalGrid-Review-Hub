@@ -14515,6 +14515,20 @@
     },
     {
       "type": "library",
+      "name": "entities",
+      "version": "9.0.0",
+      "bom-ref": "pkg:npm/entities@9.0.0",
+      "purl": "pkg:npm/entities@9.0.0",
+      "licenses": [
+        {
+          "license": {
+            "id": "BSD-2-Clause"
+          }
+        }
+      ]
+    },
+    {
+      "type": "library",
       "name": "es-define-property",
       "version": "1.0.1",
       "bom-ref": "pkg:npm/es-define-property@1.0.1",
@@ -16531,9 +16545,9 @@
     {
       "type": "library",
       "name": "linkify-it",
-      "version": "5.0.2",
-      "bom-ref": "pkg:npm/linkify-it@5.0.2",
-      "purl": "pkg:npm/linkify-it@5.0.2",
+      "version": "5.0.5",
+      "bom-ref": "pkg:npm/linkify-it@5.0.5",
+      "purl": "pkg:npm/linkify-it@5.0.5",
       "licenses": [
         {
           "license": {
@@ -16811,9 +16825,9 @@
     {
       "type": "library",
       "name": "markdown-it",
-      "version": "14.3.0",
-      "bom-ref": "pkg:npm/markdown-it@14.3.0",
-      "purl": "pkg:npm/markdown-it@14.3.0",
+      "version": "14.3.3",
+      "bom-ref": "pkg:npm/markdown-it@14.3.3",
+      "purl": "pkg:npm/markdown-it@14.3.3",
       "licenses": [
         {
           "license": {
@@ -17590,6 +17604,20 @@
       "version": "7.3.0",
       "bom-ref": "pkg:npm/parse5@7.3.0",
       "purl": "pkg:npm/parse5@7.3.0",
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "parse5",
+      "version": "8.1.1",
+      "bom-ref": "pkg:npm/parse5@8.1.1",
+      "purl": "pkg:npm/parse5@8.1.1",
       "licenses": [
         {
           "license": {

@@ -117,6 +117,7 @@ Standing: no new paid services. Anything already decided (OWNER-ITEMS.md, memory
   `Cloud gate evidence: head <40hex> | preflight exit 0 | verify:breadth exit 0` needs no second full run on the Mac;
   the landing job binds it to the head; the reviewer still re-runs the gates.
 - One lockfile pull request queued at a time. The landing job merges reviewed pull requests in tested batches; never hand-merge.
+- A change that conflicts with mainline is repaired by the lane that wrote its branch, in that lane's next timed run: `stream/*-mac` and `mac/*` by Mac, `stream/*-local-codex` and `codex/*` by Codex, `stream/*-mac-local` by Mac Local, `stream/*-second` and `second/*` by Second. For `claude/*` a hold on the pull request names the conflict and a cloud builder repairs it. A session that did not write or repair the change reviews the new head.
 
 ### Where a review verdict goes
 This holds for every session, Claude or Codex, local or cloud.

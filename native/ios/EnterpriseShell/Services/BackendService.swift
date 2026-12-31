@@ -248,6 +248,7 @@ final class BackendService {
         )
         request.httpBody = try encoder.encode(body)
 
+        AuditLogger.writeTrace(DecisionTrace.asking(.signIn))
         let data = try await send(request)
         let wire = try decoder.decode(SessionStartWireResponse.self, from: data)
         AuditLogger.trace(.sessionStart, outcome: wire.decision.outcome,

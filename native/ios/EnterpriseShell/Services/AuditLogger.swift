@@ -198,8 +198,11 @@ final class AuditLogger {
 
     /// Write one decision to the unified log (see `DecisionTrace`).
     static func trace(_ scope: DecisionTrace.Scope, outcome: String, decisionId: String?, reasons: [String], noZoneRule: Bool = false) {
-        os_log(.default, log: decisionLog, "%{public}@",
-               DecisionTrace.line(scope, outcome: outcome, decisionId: decisionId, reasons: reasons, noZoneRule: noZoneRule))
+        writeTrace(DecisionTrace.line(scope, outcome: outcome, decisionId: decisionId, reasons: reasons, noZoneRule: noZoneRule))
+    }
+
+    static func writeTrace(_ line: String) {
+        os_log(.default, log: decisionLog, "%{public}@", line)
     }
 
     /// Log an event with custom metadata

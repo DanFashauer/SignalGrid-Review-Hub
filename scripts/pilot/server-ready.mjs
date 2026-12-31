@@ -150,11 +150,13 @@ function runSelf(args) {
 
 async function runCase(c) {
   const seen = [];
+  const moved = Object.entries(GOOD).map(([path, answer]) => [`/moved${path}`, answer]);
+  const routes = [...Object.entries({ ...GOOD, ...c.answers }), ...moved];
   const server = createServer((req, res) => {
     seen.push(`${req.method} ${req.url}`);
-    const path = req.url.replace(/^\/moved/, "");
-    const answer = (req.url === path && c.answers[path]) || GOOD[path] || text(404, MARK);
-    answer(res, req);
+    // Compared with a fixed list, so that the address of a request never picks a function by its name.
+    const route = routes.find(([path]) => path === req.url);
+    (route ? route[1] : text(404, MARK))(res, req);
   });
   await new Promise((up) => server.listen(0, "127.0.0.1", up));
   const { port } = server.address();

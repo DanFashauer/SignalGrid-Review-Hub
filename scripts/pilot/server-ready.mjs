@@ -56,15 +56,17 @@ function parseOrigin(text) {
 async function runCheck(origin, check) {
   const { good, known } = check;
   const no = (why, says = check.fail) => ({ ok: false, says, why });
+  const limit = AbortSignal.timeout(TIMEOUT_MS);
   let status;
   let raw;
   try {
     // The time limit covers the body too: a server that starts an answer and never ends it is not up.
-    const res = await fetch(origin + check.path, { redirect: "manual", signal: AbortSignal.timeout(TIMEOUT_MS) });
+    const res = await fetch(origin + check.path, { redirect: "manual", signal: limit });
     status = res.status;
     raw = await res.text();
-  } catch (err) {
-    return no(err?.name === "TimeoutError" ? `no full answer in ${TIMEOUT_MS / 1000} seconds` : "no answer, or no trusted certificate");
+  } catch {
+    // Asked of the limit itself, not of the error: the name of the error is not the same everywhere.
+    return no(limit.aborted ? `no full answer in ${TIMEOUT_MS / 1000} seconds` : "no answer, or no trusted certificate");
   }
   if (status !== good.status) {
     const redirect = status >= 300 && status < 400 ? "; it sends us to another address, which we do not follow" : "";
@@ -88,7 +90,7 @@ async function main(argv) {
   }
   const results = await Promise.all(CHECKS.map((check) => runCheck(origin, check)));
   for (const r of results) console.log(`${r.ok ? "good    " : "NOT GOOD"}  ${r.says} (${r.why})`);
-  console.log("Not checked here: that records are kept in a database, that a backup works, and that a real person can sign in.");
+  console.log("Not checked here: that records are kept in a database, that a backup works, that a real person can sign in, and that it decides on your own data and not on sample data.");
   const ready = results.every((r) => r.ok);
   console.log(ready ? "READY" : "NOT READY");
   return ready ? 0 : 1;
@@ -121,6 +123,18 @@ const halfThenNever = (res) => {
   res.write('{"status":');
 };
 
+// Loaded before the command in one case: every failed request or body then fails as "AbortError".
+const RENAME_ERRORS = `data:text/javascript,${encodeURIComponent(`
+  const realFetch = globalThis.fetch;
+  const rename = () => { throw new DOMException("aborted", "AbortError"); };
+  globalThis.fetch = async (...args) => {
+    const res = await realFetch(...args).catch(rename);
+    const text = res.text.bind(res);
+    res.text = () => text().catch(rename);
+    return res;
+  };
+`)}`;
+
 // `bad` names the paths that must be reported NOT GOOD; every other one must be good.
 const CASES = [
   { name: "all good", answers: {}, bad: [] },
@@ -135,12 +149,13 @@ const CASES = [
   { name: "JSON null body", answers: { "/api/readyz": text(200, "null") }, bad: ["/api/readyz"] },
   { name: "never answers", answers: { "/api/readyz": never }, bad: ["/api/readyz"], says: /no full answer in 5 seconds/ },
   { name: "starts a body and never ends it", answers: { "/api/healthz": halfThenNever }, bad: ["/api/healthz"], says: /no full answer in 5 seconds/ },
+  { name: "the time limit arrives under another error name", answers: { "/api/healthz": halfThenNever }, bad: ["/api/healthz"], says: /no full answer in 5 seconds/, preload: RENAME_ERRORS },
   { name: "a redirect to a good answer", answers: { "/api/healthz": redirectToGood }, bad: ["/api/healthz"], says: /sends us to another address/ },
 ];
 
-function runSelf(args) {
+function runSelf(args, preload) {
   return new Promise((done) => {
-    const child = spawn(process.execPath, [fileURLToPath(import.meta.url), ...args], { stdio: ["ignore", "pipe", "pipe"] });
+    const child = spawn(process.execPath, [...(preload ? ["--import", preload] : []), fileURLToPath(import.meta.url), ...args], { stdio: ["ignore", "pipe", "pipe"] });
     let out = "";
     child.stdout.on("data", (d) => (out += d));
     child.stderr.on("data", (d) => (out += d));
@@ -162,7 +177,7 @@ async function runCase(c) {
   const { port } = server.address();
   if (c.down) await new Promise((closed) => server.close(closed));
   const started = Date.now();
-  const { code, out } = await runSelf([`http://127.0.0.1:${port}`]);
+  const { code, out } = await runSelf([`http://127.0.0.1:${port}`], c.preload);
   const seconds = (Date.now() - started) / 1000;
   if (!c.down) {
     server.closeAllConnections();
@@ -188,7 +203,7 @@ async function runCase(c) {
 
 async function runUsageCases() {
   const bad = [[], ["localhost:8080"], ["ftp://127.0.0.1"], ["http://a@127.0.0.1"], ["http://:b@127.0.0.1"], ["http://127.0.0.1/api"], ["http://127.0.0.1", "x"]];
-  const runs = await Promise.all(bad.map(runSelf));
+  const runs = await Promise.all(bad.map((args) => runSelf(args)));
   return runs.flatMap((r, i) => (r.code === 64 && r.out.startsWith("usage:") ? [] : [`usage ${JSON.stringify(bad[i])}: exit code ${r.code}`]));
 }
 

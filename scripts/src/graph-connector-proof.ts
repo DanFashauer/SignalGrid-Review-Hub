@@ -84,6 +84,59 @@ check(`pagination reassembles all ${fixture.users.length} users`, users.length =
 const devices = await connector.listManagedDevices();
 check(`pagination reassembles all ${fixture.devices.length} devices`, devices.length === fixture.devices.length);
 
+// Default pagination limits: the old 50-page cap refused a 5,001-user directory
+// and made a 5,001-entry risk list unknown. A larger incomplete read still refuses.
+{
+  const directory: GraphUserRaw[] = Array.from({ length: 50_001 }, (_, i) => ({
+    id: `default-user-${i + 1}`,
+    accountEnabled: true,
+  }));
+  const defaultConnector = (users: GraphUserRaw[], devices: GraphManagedDeviceRaw[] = [], riskyUsers: GraphRiskyUserRaw[] = []) =>
+    new GraphPostureConnector(
+      { accessToken: fixture.accessToken, baseUrl: BASE_URL },
+      createMockGraphTransport({
+        users, devices, riskyUsers,
+        expectedToken: fixture.accessToken,
+        pageSize: 100,
+        baseUrl: BASE_URL,
+      }),
+    );
+
+  const complete = await defaultConnector(directory.slice(0, 5_001)).listUsers().catch(() => null);
+  check(
+    "default pageLimit: 5,001 users at 100/page read in full with the last user present",
+    complete?.length === 5_001 && complete[5_000]?.id === "default-user-5001",
+  );
+
+  let cappedError: GraphConnectorError | null = null;
+  try {
+    await defaultConnector(directory).listUsers();
+  } catch (err) {
+    cappedError = err instanceof GraphConnectorError ? err : null;
+  }
+  check(
+    "default pageLimit: 50,001 users at 100/page are refused as incomplete_read",
+    cappedError?.code === "incomplete_read" && cappedError.message.includes("pageLimit"),
+  );
+
+  // Only the risk list needs 51 pages here: a capped USER read must not mask the
+  // independent risk-read failure, which would otherwise grade this user unknown.
+  const riskyUsers: GraphRiskyUserRaw[] = directory.slice(0, 5_001).map((u, i) => ({
+    id: u.id,
+    riskLevel: i === 5_000 ? "high" : "low",
+    riskState: "atRisk",
+  }));
+  const riskSignals = await defaultConnector(
+    [{ id: "default-user-5001", accountEnabled: true }],
+    [{ id: "default-risk-device", userId: "default-user-5001" }],
+    riskyUsers,
+  ).fetchPosture(OBSERVED_AT).catch(() => null);
+  check(
+    "default pageLimit: last of 5,001 flagged users at 100/page keeps high risk, not unknown",
+    riskSignals?.length === 1 && riskSignals[0]?.subjectId === "default-user-5001" && riskSignals[0]?.userRisk === "high",
+  );
+}
+
 const signals = await connector.fetchPosture(OBSERVED_AT);
 check("one posture signal emitted per device", signals.length === fixture.devices.length);
 

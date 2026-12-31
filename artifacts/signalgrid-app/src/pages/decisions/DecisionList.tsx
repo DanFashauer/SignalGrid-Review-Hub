@@ -14,6 +14,9 @@ import { listDecisionsV1, type V1DecisionRecord, type V1Outcome } from "@/lib/v1
 import { LiveRegion } from "@/components/LiveRegion";
 import { decisionsToCsv, decisionsSummaryMessage, filterByOutcome, filterBySearch } from "@/lib/decisionsCsv";
 
+// The cells of the header row; a message row spans them all.
+const COLUMNS = 8;
+
 function exportCSV(decisions: V1DecisionRecord[]) {
   if (!decisions.length) return;
   const csv = decisionsToCsv(decisions);
@@ -100,23 +103,23 @@ export function DecisionList() {
           <TableBody>
             {isLoading ? (
               <TableRow>
-                <TableCell colSpan={8} className="h-32 text-center text-muted-foreground">Loading...</TableCell>
+                <TableCell colSpan={COLUMNS} className="h-32 text-center text-muted-foreground">Loading...</TableCell>
               </TableRow>
             ) : error ? (
               <TableRow>
-                <TableCell colSpan={8} className="h-32 text-center text-muted-foreground font-mono text-sm">
+                <TableCell colSpan={COLUMNS} className="h-32 text-center text-muted-foreground font-mono text-sm">
                   {String(error instanceof Error ? error.message : error)}
                 </TableCell>
               </TableRow>
             ) : !decisions ? (
               <TableRow>
-                <TableCell colSpan={8} className="h-32 text-center text-muted-foreground font-mono text-sm">
+                <TableCell colSpan={COLUMNS} className="h-32 text-center text-muted-foreground font-mono text-sm">
                   Decision log not read. This browser may be offline.
                 </TableCell>
               </TableRow>
             ) : filtered.length === 0 ? (
               <TableRow>
-                <TableCell colSpan={8} className="h-32 text-center text-muted-foreground">
+                <TableCell colSpan={COLUMNS} className="h-32 text-center text-muted-foreground">
                   {decisions?.length ? search.trim() ? "No decisions in this list match this search." : "No decisions match this outcome filter." : "No decisions yet — evaluate one from the dashboard's live panel."}
                 </TableCell>
               </TableRow>

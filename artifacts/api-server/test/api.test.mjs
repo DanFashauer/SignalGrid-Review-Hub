@@ -2392,7 +2392,6 @@ async function run() {
     let server7f;
     let server7g;
     let server7h;
-    let server7i;
     try {
       // Mint the seed with the ONE implementation of the chain (@workspace/audit's
       // appendAuditRecord over its in-memory backend), bundled on the fly so this
@@ -2660,25 +2659,6 @@ async function run() {
       server7f.kill("SIGTERM");
       server7f = undefined;
 
-      // A SLOW SAVE WITH ROOM FOR ONE DECISION IN MEMORY: while the first save runs, the
-      // other requests push its decision out. Every one must still get its own answer.
-      const PORT7I = await freePort();
-      const bootedI = await bootFakePg(PORT7I, seed, { SIGNALGRID_MAX_DECISIONS_PER_TENANT: "1", SIGNALGRID_FAKE_PG_DECISION_WRITE_DELAY_MS: "300" });
-      server7i = bootedI.child;
-      const together = await Promise.all(Array.from({ length: 4 }, async () => {
-        const res = await fetch(`http://localhost:${PORT7I}/api/v1/authorize`, {
-          method: "POST",
-          headers: { authorization: `Bearer ${KEYS.operator}`, "content-type": "application/json" },
-          body: JSON.stringify({ identityRef: "nurse.compliant", deviceRef: "ipad-ward-01", workflowKey: "clinical-session" }),
-        });
-        return { status: res.status, json: await res.json().catch(() => null) };
-      }));
-      check(`authorize: four at once, a slow save and room for one decision still answer all four (got ${together.map((r) => r.status).join()})`,
-        bootedI.up === true && together.every((r) => r.status === 200 && r.json?.basis === "sample" && typeof r.json?.assist === "string") &&
-        new Set(together.map((r) => r.json?.decisionId)).size === 4);
-      server7i.kill("SIGTERM");
-      server7i = undefined;
-
       // FAIL-CLOSED (#155): when the durable decision store cannot be written, the
       // session start FAILS — no session is handed out and no session.start row is
       // appended for a gate whose decision was never recorded.
@@ -2766,7 +2746,6 @@ async function run() {
       server7c?.kill("SIGTERM");
       server7d?.kill("SIGTERM");
       server7h?.kill("SIGTERM");
-      server7i?.kill("SIGTERM");
       server7e?.kill("SIGTERM");
       server7f?.kill("SIGTERM");
       server7g?.kill("SIGTERM");

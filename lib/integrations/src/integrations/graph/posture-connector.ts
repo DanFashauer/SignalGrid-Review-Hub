@@ -156,6 +156,7 @@ export class GraphPostureConnector {
         operatingSystem: nonBlank(device.operatingSystem),
         osVersion: nonBlank(device.osVersion),
         jailBroken: readJailBroken(device.jailBroken),
+        enrollmentProfileUnassigned: device.enrollmentProfileName === "",
       };
     });
   }

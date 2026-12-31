@@ -678,9 +678,13 @@ export function evidenceWorlds(evidence: DecisionEvidence): { worlds: DecisionEv
     judged.push({ ...world, criticalSignalsPresent: own } as unknown as DecisionEvidence);
     if (own && !base.criticalSignalsPresent) judged.push({ ...world, criticalSignalsPresent: false } as unknown as DecisionEvidence);
   }
+  // The owner is a device fact, not a signal: a pre-strict reading is judged with the last known owner too.
+  const lastOwners = axes.find(([key]) => key === "ownerType")?.[1] ?? [];
   for (const fields of preStrict?.worlds ?? []) {
-    const world = { ...base, ...fields } as DecisionEvidence;
-    judged.push({ ...world, criticalSignalsPresent: deriveCriticalSignalsPresent(world) });
+    for (const owner of [{}, ...lastOwners.map((ownerType) => ({ ownerType }))]) {
+      const world = { ...base, ...fields, ...owner } as DecisionEvidence;
+      judged.push({ ...world, criticalSignalsPresent: deriveCriticalSignalsPresent(world) });
+    }
   }
   const bounded = truncated || preStrict?.bounded === true;
   // In a combination the backstop can differ from every single-family world's; the bound must see both values.

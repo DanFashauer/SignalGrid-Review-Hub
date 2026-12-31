@@ -1,3 +1,4 @@
+import { trimTrailingSlashes } from "../../utils/trimTrailingSlashes";
 import {
   PolicyBindingConnector,
   type PolicyBindingConnectorConfig,
@@ -52,7 +53,7 @@ export function resolvePolicyBindingConnector(
 
 /** Build a live inventory transport bound to a specific base URL (honors config). */
 export function makeDefaultPolicyBindingTransport(baseUrl: string): PolicyBindingTransport {
-  const root = baseUrl.replace(/\/+$/, "");
+  const root = trimTrailingSlashes(baseUrl);
   return async ({ deviceRef, token }) => {
     const res = await fetch(`${root}/${encodeURIComponent(deviceRef)}`, {
       method: "GET",

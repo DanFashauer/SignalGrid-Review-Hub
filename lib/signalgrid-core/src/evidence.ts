@@ -863,6 +863,43 @@ function legacyLowByteDigest(input: string): string {
   return hash.toString(16).padStart(16, "0");
 }
 
+/** Copy the active badge window and the observations that still support its
+ * current reading/reset. Raw history stays in the store: a later policy may
+ * author a longer window, and a late tied accusation may invalidate a reset.
+ * Uncertain clocks/readings keep their complete evidence rather than guessing
+ * which old accusation is dispensable. This is a time-window bound on ordinary
+ * snapshot copies, not a fixed event cap or destructive feed retention. */
+function badgeSnapshotSignals(
+  signals: NormalizedSignal[],
+  evidence: DecisionEvidence,
+  capturedAt: string,
+  version: PolicyVersion,
+): NormalizedSignal[] {
+  const settings = badgeSettingsFor(version);
+  const history = evidence.badgeEscalation;
+  if (!settings || !history || history.historyUncertain ||
+      evidence.preStrictReadings || evidence.retainedAccusations) return signals;
+  const now = parseObservedInstant(capturedAt);
+  const start = now - settings.badgeIssueWindow;
+  const badges = signals.filter((s) => s.category === "badge_binding");
+  if (!Number.isFinite(start) || !preStrictReading(capturedAt).agrees || badges.some((s) =>
+    !Number.isFinite(parseObservedInstant(s.observedAt)) ||
+    !preStrictReading(s.observedAt).agrees || isAfterClock(s.observedAt, capturedAt))) return signals;
+  // The newest FRESH reading is authoritative; later nonfresh accusations and
+  // same-millisecond conflicts must survive too. Use the reader itself.
+  const reading = groupLatest(badges).get("badge_binding");
+  const support = new Set([
+    ...(reading?.ordered ? [reading.ordered.id] : []),
+    ...(reading?.tied.map((s) => s.id) ?? []),
+  ]);
+  // Preserve the entire reset millisecond, including submillisecond peers and
+  // conflicting freshness. lastPresentAt deliberately has millisecond precision.
+  const resetAt = history.lastPresentAt === undefined ? Number.NaN : parseObservedInstant(history.lastPresentAt);
+  return signals.filter((s) => s.category !== "badge_binding" ||
+    parseObservedInstant(s.observedAt) >= start ||
+    parseObservedInstant(s.observedAt) === resetAt || support.has(s.id));
+}
+
 export function buildSnapshot(
   tenantId: string,
   decisionId: string,
@@ -871,6 +908,7 @@ export function buildSnapshot(
   signalsUsed: NormalizedSignal[],
   version: PolicyVersion,
 ): EvidenceSnapshot {
+  signalsUsed = badgeSnapshotSignals(signalsUsed, evidence, capturedAt, version);
   const sourceReferences = [
     ...new Set(signalsUsed.map((signal) => signal.sourceReference)),
   ].sort();

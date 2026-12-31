@@ -139,7 +139,7 @@ export function evaluateDecision(
     policyVersion: version.version,
     matchedRules: evaluation.matchedRules,
     reasonCodes: evaluation.reasonCodes,
-    signalIds: signalsUsed.map((signal) => signal.id),
+    signalIds: snapshot.signalsUsed.map((signal) => signal.id),
     evidenceSnapshotId: snapshot.id,
     requestContext: request.requestContext ?? {},
     latencyMs,

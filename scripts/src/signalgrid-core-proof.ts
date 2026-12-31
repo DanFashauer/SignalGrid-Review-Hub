@@ -20,6 +20,7 @@ import {
   authenticate,
   authorize,
   buildEvidence,
+  buildSnapshot,
   buildResolutionPlan,
   computeMetrics,
   runDockSync,
@@ -38,6 +39,7 @@ import {
   type EvidenceSnapshot,
   CoreError,
   evaluatePolicy,
+  evaluateDecision,
   fixedClock,
   MAX_POLICY_RULES,
   MAX_RULE_CONDITIONS,
@@ -1024,6 +1026,87 @@ check(
     check(`badge V6: ${value} retains ${outcome} ${reason} after escalation history`,
       result.outcome === outcome && result.reasonCodes.includes(reason));
   }
+  // Snapshot copies must not grow with the lifetime of a reader. The raw feed
+  // remains available for a later policy with a longer authored window.
+  const captureBadgeHistory = (rows: NormalizedSignal[], version = v4, at = now) => {
+    const all = [...healthy, ...rows];
+    return buildSnapshot(tenantId, "badge-history-copy", at,
+      buildEvidence(identity, device, workflow, all, at, version), all, version);
+  };
+  const longHistory = failures(6100);
+  const historyCopy = captureBadgeHistory(longHistory);
+  check("badge V6 snapshot: 6100 one-second readings copy only the inclusive 900-second window",
+    historyCopy.signalsUsed.filter((s) => s.category === "badge_binding").length === 900);
+  check("badge V6 snapshot: window projection preserves both exact counts and replayed evidence",
+    historyCopy.evidence.badgeEscalation?.failedAttempts === 900 &&
+      historyCopy.evidence.badgeEscalation.issueCount === 900 &&
+      canonicalJson(buildEvidence(identity, device, workflow, historyCopy.signalsUsed, now, v4)) ===
+        canonicalJson(historyCopy.evidence) && verifySnapshot(historyCopy));
+  check("badge V6 snapshot: obsolete badge provenance is not copied into every decision",
+    !historyCopy.sourceReferences.includes(longHistory[0]!.sourceReference) &&
+      historyCopy.sourceReferences.includes(longHistory[6099]!.sourceReference));
+  const longerWindow = { ...v4, rules: v4.rules.map((rule) => ({ ...rule, match: rule.match.map((condition) =>
+    condition.field === "badgeEscalation" ? { ...condition,
+      settings: { ...condition.settings, badgeIssueWindow: 30 * 60 * 1000 } } : condition) })) };
+  const longerCopy = captureBadgeHistory(longHistory, longerWindow);
+  check("badge V6 snapshot: a later authored 30-minute window still sees all 1800 failures",
+    longHistory.length === 6100 && longerCopy.signalsUsed.filter((s) => s.category === "badge_binding").length === 1800 &&
+      longerCopy.evidence.badgeEscalation?.issueCount === 1800);
+  for (const [label, rows] of [
+    ["old clean reset", [badge("present", "2026-07-13T13:00:00.000Z"), ...longHistory]],
+    ["latest fresh accusation before newer stale reads", [
+      badge("forced", "2026-07-13T12:00:00.000Z"),
+      { ...badge("absent", "2026-07-13T12:10:00.000Z"), freshness: "stale" as const },
+      { ...badge("present", "2026-07-13T12:20:00.000Z"), freshness: "expired" as const },
+    ]],
+    ["submillisecond tied conflict", [
+      ...longHistory, badge("present", "2026-07-13T14:59:59.000001Z", "fine-good"),
+      badge("forced", "2026-07-13T14:59:59.000001Z", "fine-forced"),
+    ]],
+    ["unordered fresh read with old nonfresh accusations", [
+      { ...badge("forced", "2026-07-13T12:00:00.000Z"), freshness: "stale" as const },
+      { ...badge("absent", "2026-07-13T12:10:00.000Z"), freshness: "stale" as const },
+      badge("present", "2026-07-13T11:00:00"),
+    ]],
+    ["legacy fixed stamp with old nonfresh accusations", [
+      { ...badge("forced", "2026-07-13T12:00:00.000Z"), freshness: "stale" as const },
+      { ...badge("absent", "2026-07-13T12:10:00.000Z"), freshness: "stale" as const },
+      badge("present", "Mon, 13 Jul 2026 11:00:00 GMT"),
+    ]],
+    ["future good read cannot erase a past accusation", [
+      badge("forced", "2026-07-13T12:00:00.000Z"), badge("present", "2026-07-13T15:00:00.000001Z"),
+    ]],
+  ] as const) {
+    const copy = captureBadgeHistory([...rows]);
+    check(`badge V6 snapshot: ${label} preserves the full evidence and verdict`,
+      canonicalJson(buildEvidence(identity, device, workflow, copy.signalsUsed, now, v4)) === canonicalJson(copy.evidence) &&
+        canonicalJson(evaluatePolicy(v4, copy.evidence)) === canonicalJson(evaluate([...rows])) && verifySnapshot(copy));
+  }
+  for (const version of historyVersions) {
+    const copy = captureBadgeHistory(longHistory, version);
+    check(`badge legacy V${version.version} snapshot: historical policy retains its original signal set`,
+      copy.signalsUsed.length === healthy.length + 6100);
+  }
+  const pipeline = seedDemoStore(fixedClock(now));
+  pipeline.store.putSignal({ ...template, value: "present", observedAt: "2026-07-13T12:00:00.000Z" });
+  for (const row of longHistory) pipeline.store.putSignal(row);
+  const minted = evaluateDecision(pipeline.store, fixedClock(now), tenantId, "fixture:badge-copy", {
+    identityRef: identity.externalRef, deviceRef: device.externalRef, workflowKey: workflow.key,
+  });
+  const mintedSnapshot = pipeline.store.getSnapshot(tenantId, minted.decision.evidenceSnapshotId)!;
+  check("badge V6 snapshot: decision signal ids match the projected snapshot and both counts remain exact",
+    canonicalJson(minted.decision.signalIds) === canonicalJson(mintedSnapshot.signalsUsed.map((s) => s.id)) &&
+      mintedSnapshot.evidence.badgeEscalation?.failedAttempts === 900 &&
+      mintedSnapshot.evidence.badgeEscalation.issueCount === 900 &&
+      mintedSnapshot.signalsUsed.filter((s) => s.category === "badge_binding").length === 901 && verifySnapshot(mintedSnapshot));
+  const savedSnapshot = canonicalJson(mintedSnapshot);
+  const pipelineDock = pipeline.store.getConnector(tenantId, template.connectorId)!;
+  const laterRecord = pipeline.dockRecords[pipelineDock.id]!.find((row) => row.deviceRef === device.externalRef)!;
+  runDockSync(pipeline.store, fixedClock(now), pipelineDock, [{ ...laterRecord,
+    badgeBinding: "forced", observedAt: now, sourceReference: "fixture:badge-copy:later" }]);
+  check("badge V6 snapshot: later sync leaves recorded replay evidence intact and raw history available",
+    canonicalJson(mintedSnapshot) === savedSnapshot &&
+      pipeline.store.listSignalsForSubject(tenantId, "device", device.id).filter((s) => s.category === "badge_binding").length === 6102);
   const dock = seeded.store.listConnectors(tenantId).find((c) => c.kind === "dockbridge-custody" &&
     seeded.dockRecords[c.id]?.some((record) => record.deviceRef === device.externalRef));
   const record = dock ? seeded.dockRecords[dock.id]?.find((row) => row.deviceRef === device.externalRef) : undefined;

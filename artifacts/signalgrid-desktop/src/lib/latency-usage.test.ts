@@ -22,7 +22,6 @@ test("a measured latency carries its unit, and a missing one is the dash alone",
 // Latencies that still add their own "ms", per file under src/. Every other file
 // has none. When you convert one, lower its number; never raise one.
 const UNCONVERTED: Record<string, number> = {
-  "components/DesktopLayout.tsx": 2,
   "pages/Dashboard.tsx": 3,
   "pages/Decisions.tsx": 1,
   "pages/Handoff.tsx": 1,

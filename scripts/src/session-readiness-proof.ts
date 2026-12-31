@@ -197,6 +197,38 @@ check(
   !clean.some(({ state }) => state.sessionOrigin === "reconnected" && state.workflowRisk === "critical"),
 );
 
+check(
+  "no critical workflow is clean unless its session is fresh — an unknown origin counts no more than a reconnect",
+  !clean.some(({ state }) => state.sessionOrigin !== "fresh" && state.workflowRisk === "critical"),
+);
+
+// Isolate origin: every other input corroborates readiness. Print the actual
+// verdict so the same case is an executed counterexample on the base and the fix.
+{
+  const unknownOrigin = evaluateSessionReadiness({
+    ...SESSION_READINESS_FIXTURES["clinician-ready"]!,
+    sessionOrigin: "unknown",
+  });
+  check(
+    `critical workflow with unknown origin requires step_up / SESSION_ORIGIN_UNKNOWN / unassessed (${unknownOrigin.recommendedAction} / ${unknownOrigin.reasonCode} / ${unknownOrigin.posture})`,
+    unknownOrigin.recommendedAction === "step_up" &&
+      unknownOrigin.reasonCode === "SESSION_ORIGIN_UNKNOWN" &&
+      unknownOrigin.posture === "unassessed",
+  );
+  // Both reasons ask for the same step; the record must name the fault that was measured.
+  const alsoDegraded = evaluateSessionReadiness({
+    ...SESSION_READINESS_FIXTURES["clinician-ready"]!,
+    sessionOrigin: "unknown",
+    appReadiness: "degraded",
+  });
+  check(
+    `unknown origin never hides a degraded app: step_up / APP_DEGRADED / degraded (${alsoDegraded.recommendedAction} / ${alsoDegraded.reasonCode} / ${alsoDegraded.posture})`,
+    alsoDegraded.recommendedAction === "step_up" &&
+      alsoDegraded.reasonCode === "APP_DEGRADED" &&
+      alsoDegraded.posture === "degraded",
+  );
+}
+
 // ── 2. THE SAME MEASUREMENT, DIFFERENT WORKFLOW RISK ─────────────────────────
 //
 // The law that makes this a decision rather than a dashboard tile. 42 seconds against
@@ -353,6 +385,7 @@ check(
     APP_DEGRADED: "degraded",
     READINESS_BUDGET_UNPOSED: "degraded",
     SESSION_RECONNECTED_UNVERIFIED: "degraded",
+    SESSION_ORIGIN_UNKNOWN: "unassessed",
   };
   const observed = new Map<string, Set<string>>();
   for (const { verdict } of verdicts) {

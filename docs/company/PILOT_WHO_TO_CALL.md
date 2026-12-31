@@ -34,16 +34,18 @@ The pilot comes with no SLA and no on-call support, so this page promises no res
 Do this on the machine that runs the server, in the folder with `docker-compose.prod.yml`. If yours has another address,
 use it in place of `http://localhost:8080`.
 
-1. **Is it up?** `curl -i http://localhost:8080/api/healthz`. A 200 means that the server runs. No answer means that it
-   is down, or that the network is.
-2. **Can it take work?** `curl -i http://localhost:8080/api/readyz`. A 200 means yes. A 503 means that it is up but
-   should take no work. The usual reasons:
-   - sign-in (OIDC) is not set up, or is set up wrongly
+1. **Is it up?** `curl -i -m 10 http://localhost:8080/api/healthz`. A 200 means that the server runs. No answer means
+   that it is down, or that the network is. If sign-in (OIDC) is set up wrongly, the server refuses to start, and the log
+   (step 3) says which setting.
+2. **Can it take work?** `curl -i -m 10 http://localhost:8080/api/readyz`. A 200 means yes. If step 1 gave a 200 and this
+   gives no answer within 10 seconds, look at the database first: it may accept the connection and never reply. A 503
+   means that the server is up but should take no work. The usual reasons:
+   - sign-in (OIDC) is not set up at all
    - the database address is not valid
    - the database can't be reached, or the server lacks the rights it needs there
 3. **What does the log say?** `docker compose -f docker-compose.prod.yml logs --since 15m api`, and the same with `db`
-   for the database. In a pilot the 503 answer says only "Not ready.", and the log does not name the reason either, so
-   go through the list in step 2.
+   for the database. After a 503, neither the answer ("Not ready.") nor the log names the reason, so go through the list
+   in step 2.
 4. **Are staff held up?** Turn off the request to SignalGrid in your app.
 5. **Call** the first person in section 1 and read out what steps 1 to 3 showed.
 
@@ -97,6 +99,8 @@ When the server gave no answer, there is no decision number.
 | 2 | The Android app never contacts a server | [`MainActivity.kt`](../../native/android/app/src/main/kotlin/com/signalgrid/assist/MainActivity.kt), the fixed sample answer in `onCreate` |
 | 2 | Shadow mode blocks nothing, if the app does not act on a missing answer | [`PILOT_PACKAGE.md`](../PILOT_PACKAGE.md) "What you get"; [`PILOT_PROBLEM_SHEET.md`](PILOT_PROBLEM_SHEET.md) § 3 |
 | 3 | Up and ready are two questions; the reasons for 503; "Not ready." is all that a pilot server says | [`health.ts`](../../artifacts/api-server/src/routes/health.ts), `/healthz` and `/readyz` |
+| 3 | With sign-in set up wrongly, the server refuses to start and the log names the setting | [`context.ts`](../../artifacts/api-server/src/middlewares/context.ts), "Enterprise OIDC is configured but invalid" |
+| 3 | A database that accepts the connection and never replies leaves `/readyz` without an answer | Measured on the built server: no answer in 10 seconds. [`health.ts`](../../artifacts/api-server/src/routes/health.ts), `runProbes`, sets no time limit |
 | 3 | The address, the file and the services `api` and `db` | [`DEPLOYMENT.md`](../DEPLOYMENT.md) "One command"; [`docker-compose.prod.yml`](../../docker-compose.prod.yml) |
 | 3 | Turn off the request if staff are held up; save the log and the records before a restart; what a restart loses | [`PILOT_PROBLEM_SHEET.md`](PILOT_PROBLEM_SHEET.md) §§ 3 and 4 |
 | 3 | The log command | Docker, [docker compose logs](https://docs.docker.com/reference/cli/docker/compose/logs/) |

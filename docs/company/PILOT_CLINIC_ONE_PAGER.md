@@ -49,8 +49,10 @@ name, but it is still personal data. If your app sends extra text with a request
 references, never names or email addresses.
 
 **Can we have a worker's records deleted?** Not today. A deletion path for persisted records is not yet built for you
-to use: code that erases one person's decision records exists and is tested in memory, but nothing runs it, and it has
-not been run against a real database. The audit ledger is append-only and is not erased.
+to use: code that erases one person's decision records exists, but no service offers it and nothing runs it for a
+customer. Our automated tests run its database commands against a throwaway Postgres with sample data; no customer data
+was ever in it. Those tests also report 6 known gaps, not yet fixed: when a database command fails part-way, records can
+be gone without an audit record. The audit ledger is append-only and is not erased.
 
 **Can we stop?** Yes, with one email.
 
@@ -85,6 +87,7 @@ When a shared tablet last opened a chart, could you say how old its "compliant" 
 | The answer uses device evidence, whether the account is enabled, and how sensitive the workflow is | `lib/signalgrid-core/src/policy.ts`, fields `identityEnabled` and `workflowRiskTier` |
 | Person, device, workflow, time, answer and reasons in the record; account state in the saved evidence | `lib/signalgrid-core/src/types.ts`, `Decision` (`identityId`, `deviceId`, `workflowId`, `createdAt`) and `DecisionEvidence` (`identityEnabled`) |
 | References are personal data; extra text is stored; deletion | [`DATA_RETENTION_AND_PERSONAL_DATA.md`](../DATA_RETENTION_AND_PERSONAL_DATA.md), the 2026-09-18 section and "Per-store inventory" |
+| The deletion code is tested against a throwaway Postgres with sample data; 6 known gaps when a command fails part-way | `scripts/src/decision-store-pg-proof.ts`, part 9: its output prints 6 lines that start with "KNOWN GAP"; `.github/workflows/review-hub-ci.yml`, step "Durable decision-store proof on Postgres" |
 | Fleet and Intune wording | [`POSITIONING.md`](../POSITIONING.md) § 2 |
 | The Fleet runs were in a lab | [`FLEET_LIVE_INTEGRATION.md`](../FLEET_LIVE_INTEGRATION.md) |
 | Not an MDM, not a sign-in product, clinical rules stay in your apps | [`POSITIONING.md`](../POSITIONING.md) § 3 |

@@ -44,8 +44,10 @@ during the pilot". It includes data about your staff, so read it together with t
   references only.
 - **How long is it kept?** No retention period is in force today. An expired session stops being valid, but its row
   stays.
-- **Can you delete a person's records?** Not as a service today. Code for it exists and is tested in memory. It has not
-  been run against a real database, and nothing runs it for you. The audit ledger only grows and is never edited.
+- **Can you delete a person's records?** Not as a service today, and nothing runs it for you. Code for it exists. Its
+  SQL runs in our automated checks against a throwaway Postgres with sample data, never with real customer data. That
+  test reports 6 known gaps: when a statement fails part-way, records can be gone without an audit record. The audit
+  ledger only grows and is never edited.
 - **Can we export our own data?** Not by yourself today. There is an export command for the operator, for the audit
   ledger only, and it cannot separate one customer from another.
 
@@ -90,7 +92,8 @@ Found a problem? [`SECURITY.md`](../../SECURITY.md) says how to report it.
 | The pilot reads data about staff | [`PILOT_PACKAGE.md`](../PILOT_PACKAGE.md), "What we will never do during the pilot" |
 | The four records; references are personal data; extra text; expired sessions stay | [`DATA_RETENTION_AND_PERSONAL_DATA.md`](../DATA_RETENTION_AND_PERSONAL_DATA.md), "The one-paragraph truth" and "Per-store inventory" |
 | The reference can be the sign-in name | [`posture-connector.ts`](../../lib/integrations/src/integrations/graph/posture-connector.ts), `subjectId` |
-| No retention period in force; deletion code exists, tested in memory, nothing runs it; the ledger is never edited | [`DATA_RETENTION_AND_PERSONAL_DATA.md`](../DATA_RETENTION_AND_PERSONAL_DATA.md), the 2026-09-18 section |
+| No retention period in force; deletion code exists, nothing runs it; the ledger is never edited | [`DATA_RETENTION_AND_PERSONAL_DATA.md`](../DATA_RETENTION_AND_PERSONAL_DATA.md), the 2026-09-18 section |
+| The deletion SQL runs in our automated checks on a throwaway Postgres; 6 known gaps when a statement fails | [`decision-store-pg-proof.ts`](../../scripts/src/decision-store-pg-proof.ts), part 9, lines printed as `KNOWN GAP`; [`review-hub-ci.yml`](../../.github/workflows/review-hub-ci.yml), "Durable decision-store proof on Postgres" |
 | Export only for the operator, without a customer filter | [`DATA_RETENTION_AND_PERSONAL_DATA.md`](../DATA_RETENTION_AND_PERSONAL_DATA.md), "What this means for claims" |
 | This repository is public; the private core is not in it | [`NOTICE`](../../NOTICE), opening paragraph; [`SECURITY_REVIEW_PACKAGE.md`](../SECURITY_REVIEW_PACKAGE.md) § 2, "Explicitly out of scope, and why" |
 | Node 22, then `pnpm install` | [`SECURITY_REVIEW_PACKAGE.md`](../SECURITY_REVIEW_PACKAGE.md) § 5; [`package.json`](../../package.json), `engines` |

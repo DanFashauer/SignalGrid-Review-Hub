@@ -13,6 +13,8 @@
 //
 // No network, no live tenant — runs in the standard CI job.
 import { readFile } from "node:fs/promises";
+import { mock } from "node:test";
+import * as graphExports from "@workspace/integrations/graph";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
@@ -25,6 +27,7 @@ import {
   guardReadOnly,
   resolveGraphPostureConnector,
   toEstateSubjects,
+  type GraphHttpResponse,
   type GraphManagedDeviceRaw,
   type GraphPostureSignal,
   type GraphRequest,
@@ -83,6 +86,59 @@ const users = await connector.listUsers();
 check(`pagination reassembles all ${fixture.users.length} users`, users.length === fixture.users.length);
 const devices = await connector.listManagedDevices();
 check(`pagination reassembles all ${fixture.devices.length} devices`, devices.length === fixture.devices.length);
+
+// Default pagination limits: the old 50-page cap refused a 5,001-user directory
+// and made a 5,001-entry risk list unknown. A larger incomplete read still refuses.
+{
+  const directory: GraphUserRaw[] = Array.from({ length: 50_001 }, (_, i) => ({
+    id: `default-user-${i + 1}`,
+    accountEnabled: true,
+  }));
+  const defaultConnector = (users: GraphUserRaw[], devices: GraphManagedDeviceRaw[] = [], riskyUsers: GraphRiskyUserRaw[] = []) =>
+    new GraphPostureConnector(
+      { accessToken: fixture.accessToken, baseUrl: BASE_URL },
+      createMockGraphTransport({
+        users, devices, riskyUsers,
+        expectedToken: fixture.accessToken,
+        pageSize: 100,
+        baseUrl: BASE_URL,
+      }),
+    );
+
+  const complete = await defaultConnector(directory.slice(0, 5_001)).listUsers().catch(() => null);
+  check(
+    "default pageLimit: 5,001 users at 100/page read in full with the last user present",
+    complete?.length === 5_001 && complete[5_000]?.id === "default-user-5001",
+  );
+
+  let cappedError: GraphConnectorError | null = null;
+  try {
+    await defaultConnector(directory).listUsers();
+  } catch (err) {
+    cappedError = err instanceof GraphConnectorError ? err : null;
+  }
+  check(
+    "default pageLimit: 50,001 users at 100/page are refused as incomplete_read",
+    cappedError?.code === "incomplete_read" && cappedError.message.includes("pageLimit"),
+  );
+
+  // Only the risk list needs 51 pages here: a capped USER read must not mask the
+  // independent risk-read failure, which would otherwise grade this user unknown.
+  const riskyUsers: GraphRiskyUserRaw[] = directory.slice(0, 5_001).map((u, i) => ({
+    id: u.id,
+    riskLevel: i === 5_000 ? "high" : "low",
+    riskState: "atRisk",
+  }));
+  const riskSignals = await defaultConnector(
+    [{ id: "default-user-5001", accountEnabled: true }],
+    [{ id: "default-risk-device", userId: "default-user-5001" }],
+    riskyUsers,
+  ).fetchPosture(OBSERVED_AT).catch(() => null);
+  check(
+    "default pageLimit: last of 5,001 flagged users at 100/page keeps high risk, not unknown",
+    riskSignals?.length === 1 && riskSignals[0]?.subjectId === "default-user-5001" && riskSignals[0]?.userRisk === "high",
+  );
+}
 
 const signals = await connector.fetchPosture(OBSERVED_AT);
 check("one posture signal emitted per device", signals.length === fixture.devices.length);
@@ -447,6 +503,393 @@ checkLiveGateIsolated({
   check("ownership: the fixture devices carry the new fields (company, personal and a null profile all present)",
     [...fx.values()].some((x) => x.ownership === "corporate") && [...fx.values()].some((x) => x.ownership === "personal") &&
     [...fx.values()].some((x) => x.enrollmentProfileName === null) && [...fx.values()].some((x) => typeof x.enrollmentProfileName === "string"));
+}
+
+// Renewal is opt-in: no resolver or environment behavior changes. Fake milliseconds
+// and in-memory token sources exercise the exported wrapper without network/waits.
+const createRenewingGraphTransport = graphExports.createRenewingGraphTransport;
+check("renewal: wrapper is exported (DR-061 counterexample)", typeof createRenewingGraphTransport === "function");
+if (typeof createRenewingGraphTransport === "function") {
+  const response = (status = 200): GraphHttpResponse => ({ status, ok: status === 200, json: async () => ({ value: [] }) });
+  const request = (): GraphRequest => ({ method: "GET", url: `${BASE_URL}/users`, headers: { authorization: "Bearer obsolete", Authorization: "Bearer obsolete-capitalized", accept: "application/json" } });
+  const caught = async (run: () => Promise<unknown>): Promise<unknown> => {
+    try { await run(); return null; } catch (err) { return err; }
+  };
+  const isAuthFailure = (err: unknown): boolean => err instanceof GraphConnectorError && err.code === "auth_failed";
+  const deferred = <T>() => {
+    let resolve!: (value: T) => void;
+    let reject!: (reason: unknown) => void;
+    const promise = new Promise<T>((yes, no) => { resolve = yes; reject = no; });
+    return { promise, resolve, reject };
+  };
+  const token = (accessToken = "renewal-test-token", expiresInSeconds = 3600) => ({ accessToken, expiresInSeconds });
+
+  // 1: the exact five-minute boundary, immutable caller headers, short lifetimes.
+  {
+    let now = 0, fetches = 0;
+    const seen: GraphRequest[] = [];
+    const renewing = createRenewingGraphTransport(async (req) => { seen.push(req); return response(); }, () => now,
+      async () => token(`token-${++fetches}`));
+    const original = request();
+    await renewing(original);
+    now = 3_299_999;
+    await renewing(original);
+    check("renewal: reuse until just before the five-minute margin", fetches === 1 && seen[1]?.headers.authorization === "Bearer token-1");
+    now = 3_300_000;
+    await renewing(original);
+    check("renewal: fetch at exactly five minutes before expiry", fetches === 2 && seen[2]?.headers.authorization === "Bearer token-2");
+    check("renewal: replace authorization without mutating the caller or losing other headers",
+      original.headers.authorization === "Bearer obsolete" && seen.every((req) => req.headers.accept === "application/json" && !("Authorization" in req.headers)));
+  }
+  for (const lifetime of [120, 300]) {
+    let now = 0, fetches = 0;
+    const seen: string[] = [];
+    const renewing = createRenewingGraphTransport(async (req) => { seen.push(req.headers.authorization!); return response(); }, () => now,
+      async () => token(`short-${++fetches}`, lifetime));
+    await Promise.all([renewing(request()), renewing(request()), renewing(request())]);
+    check(`renewal: ${lifetime}s token serves one concurrent batch without a refresh loop`, fetches === 1 && seen.every((v) => v === "Bearer short-1"));
+    now = lifetime * 1000 - 1;
+    await renewing(request());
+    check(`renewal: ${lifetime}s token is renewed for the next separate read`, fetches === 2 && seen.at(-1) === "Bearer short-2");
+    now = lifetime * 2000;
+    await renewing(request());
+    check(`renewal: ${lifetime}s token is never cached at or past expiry`, fetches === 3 && seen.at(-1) === "Bearer short-3");
+  }
+
+  // 2: all three first reads wait on the same pending fetch; full paged posture
+  // survives expiry during the read and preserves every device, not a partial list.
+  {
+    let now = 0, fetches = 0, reads = 0;
+    const pending = deferred<ReturnType<typeof token>>();
+    const renewing = createRenewingGraphTransport(async () => { reads += 1; return response(); }, () => now,
+      () => { fetches += 1; return pending.promise; });
+    const batch = Promise.all([renewing(request()), renewing(request()), renewing(request())]);
+    await Promise.resolve();
+    check("renewal: simultaneous cold reads share one pending fetch and send nothing early", fetches === 1 && reads === 0);
+    pending.resolve(token());
+    await batch;
+    check("renewal: all waiting reads proceed after the shared fetch", reads === 3);
+  }
+  {
+    let now = 0, fetches = 0, crossed = false;
+    const mockGraph = createMockGraphTransport({ users: fixture.users, devices: fixture.devices, riskyUsers: fixture.riskyUsers,
+      expectedToken: fixture.accessToken, pageSize: 2, baseUrl: BASE_URL });
+    const renewing = createRenewingGraphTransport(async (req) => {
+      const res = await mockGraph({ ...req, headers: { ...req.headers, authorization: `Bearer ${fixture.accessToken}` } });
+      check("renewal: every paginated read carries the current token", req.headers.authorization === `Bearer page-${fetches}`);
+      return { ...res, json: async () => {
+        const body = await res.json();
+        if (!crossed) { crossed = true; now = 3_600_000; }
+        return body;
+      } };
+    }, () => now, async () => token(`page-${++fetches}`));
+    const postures = await new GraphPostureConnector({ accessToken: "unused", baseUrl: BASE_URL }, renewing).fetchPosture(OBSERVED_AT);
+    check("renewal: fetchPosture crosses expiry with one shared renewal and returns every device",
+      fetches === 2 && postures.length === fixture.devices.length && fixture.devices.every((d) => postures.some((p) => p.deviceId === d.id)));
+  }
+
+  // 3: one retry, shared replacement, delayed rejection of an older generation.
+  {
+    let fetches = 0, reads = 0;
+    const renewing = createRenewingGraphTransport(async (req) => {
+      reads += 1;
+      return response(req.headers.authorization === "Bearer retry-1" ? 401 : 200);
+    }, () => 0, async () => token(`retry-${++fetches}`));
+    const results = await Promise.all([renewing(request()), renewing(request()), renewing(request())]);
+    check("renewal: simultaneous 401s share one replacement and retry each read once", fetches === 2 && reads === 6 && results.every((r) => r.status === 200));
+  }
+  {
+    let fetches = 0, reads = 0;
+    const terminal = response(401);
+    const renewing = createRenewingGraphTransport(async () => { reads += 1; return reads <= 2 ? terminal : response(); }, () => 0,
+      async () => token(`terminal-${++fetches}`));
+    const result = await renewing(request());
+    check("renewal: a second 401 is returned unchanged with exactly two reads", result === terminal && reads === 2 && fetches === 2);
+    await renewing(request());
+    check("renewal: the token rejected by the second 401 is discarded", fetches === 3);
+  }
+  {
+    let fetches = 0, primed = false;
+    const first401 = deferred<GraphHttpResponse>(), late401 = deferred<GraphHttpResponse>();
+    const arrived = deferred<void>();
+    let oldReads = 0;
+    const renewing = createRenewingGraphTransport(async (req) => {
+      if (!primed) { primed = true; return response(); }
+      if (oldReads < 2) {
+        oldReads += 1;
+        if (oldReads === 2) arrived.resolve();
+        return oldReads === 1 ? first401.promise : late401.promise;
+      }
+      return response();
+    }, () => 0, async () => { fetches += 1; return token("same-bearer-new-generation", fetches === 1 ? 3600 : 120); });
+    await renewing(request());
+    const first = renewing(request()), late = renewing(request());
+    await arrived.promise;
+    first401.resolve(response(401));
+    await first;
+    late401.resolve(response(401));
+    const result = await late;
+    check("renewal: a delayed old 401 uses a still-valid short-lived replacement without another fetch", result.status === 200 && fetches === 2);
+  }
+
+  // 4: forbidden is not expiration, and does not poison a usable token.
+  {
+    let fetches = 0;
+    const forbidden = response(403);
+    const renewing = createRenewingGraphTransport(async () => forbidden, () => 0, async () => { fetches += 1; return token(); });
+    check("renewal: 403 is returned unchanged without fetching a replacement", await renewing(request()) === forbidden && fetches === 1);
+    await renewing(request());
+    check("renewal: 403 does not invalidate the token", fetches === 1);
+  }
+
+  // 5-7: strict token validation, no expired fallback, no cached failures or leaks.
+  for (const invalid of [token(""), token("  "), token("leak-marker", 0), token("leak-marker", -1),
+    token("leak-marker", NaN), token("leak-marker", Infinity), token("leak-marker", "3600" as never),
+    token(7 as never), null, undefined]) {
+    let reads = 0;
+    const renewing = createRenewingGraphTransport(async () => { reads += 1; return response(); }, () => 0, async () => invalid as ReturnType<typeof token>);
+    const err = await caught(() => renewing(request()));
+    check(`renewal: invalid token result ${JSON.stringify(invalid)} fails closed before reading`, isAuthFailure(err) && reads === 0);
+    check("renewal: invalid-result errors contain no token or original cause", err instanceof Error && !String(err).includes("leak-marker") && !("cause" in err));
+  }
+  {
+    let now = 0, fetches = 0, reads = 0;
+    const renewing = createRenewingGraphTransport(async () => { reads += 1; return response(); }, () => now, () => {
+      fetches += 1;
+      if (fetches === 2) throw new Error("private-fetch-error leak-marker");
+      return Promise.resolve(token(`recover-${fetches}`));
+    });
+    await renewing(request());
+    now = 3_600_000;
+    const err = await caught(() => renewing(request()));
+    check("renewal: failed fetch never sends a read with the expired token", isAuthFailure(err) && reads === 1);
+    check("renewal: thrown fetch error is sanitized without cause or token", err instanceof Error && !String(err).includes("private-fetch-error") && !String(err).includes("leak-marker") && !("cause" in err));
+    await renewing(request());
+    check("renewal: a failed fetch is forgotten so the next read tries again", fetches === 3 && reads === 2);
+  }
+  {
+    let fetches = 0, reads = 0;
+    const pending = deferred<ReturnType<typeof token>>();
+    const renewing = createRenewingGraphTransport(async () => { reads += 1; return response(); }, () => 0, () => {
+      fetches += 1; return fetches === 1 ? pending.promise : Promise.resolve(token());
+    });
+    const batch = Promise.all([caught(() => renewing(request())), caught(() => renewing(request())), caught(() => renewing(request()))]);
+    pending.reject(new Error("private-rejected-fetch"));
+    const errors = await batch;
+    check("renewal: concurrent callers share a sanitized rejected fetch without sending reads", fetches === 1 && reads === 0 && errors.every(isAuthFailure) && errors.every((e) => !String(e).includes("private-rejected-fetch")));
+    await renewing(request());
+    check("renewal: rejected shared fetch does not poison the next read", fetches === 2 && reads === 1);
+  }
+
+  {
+    let now = 0, reads = 0;
+    const delayed = deferred<ReturnType<typeof token>>();
+    const renewing = createRenewingGraphTransport(async () => { reads += 1; return response(); }, () => now, () => delayed.promise);
+    const first = caught(() => renewing(request()));
+    await Promise.resolve();
+    now = 120_000;
+    delayed.resolve(token("expired-during-fetch", 120));
+    check("renewal: acquisition time cannot extend a token already expired at completion", isAuthFailure(await first) && reads === 0);
+  }
+  for (const lifetime of [Number.MAX_VALUE, Number.MIN_VALUE]) {
+    let reads = 0;
+    const renewing = createRenewingGraphTransport(async () => { reads += 1; return response(); }, () => 1000, async () => token("invalid-computed-expiry", lifetime));
+    check("renewal: overflowing or unrepresentable expiry fails closed", isAuthFailure(await caught(() => renewing(request()))) && reads === 0);
+  }
+  for (const limit of [0, -1, NaN, Infinity, 2_147_483_648]) {
+    let fetches = 0, reads = 0;
+    const renewing = createRenewingGraphTransport(async () => { reads += 1; return response(); }, () => 0, async () => { fetches += 1; return token(); }, limit);
+    check(`renewal: invalid timeout ${String(limit)} fails closed before acquisition`, isAuthFailure(await caught(() => renewing(request()))) && fetches === 0 && reads === 0);
+  }
+
+  {
+    const renewing = createRenewingGraphTransport(async (req) => { throw new Error(`inner failure: ${req.headers.authorization}`); },
+      () => 0, async () => token("inner-leak-marker"));
+    const err = await caught(() => renewing(request()));
+    check("renewal: inner transport errors cannot expose the bearer header", err instanceof GraphConnectorError && err.code === "upstream_error" &&
+      !String(err).includes("inner-leak-marker") && !("cause" in err));
+  }
+
+  // 8: runtime guard, including noncanonical/missing methods, before any token I/O.
+  for (const method of ["POST", "PUT", "PATCH", "DELETE", "get", "", undefined]) {
+    let fetches = 0, reads = 0;
+    const renewing = createRenewingGraphTransport(async () => { reads += 1; return response(); }, () => 0, async () => { fetches += 1; return token(); });
+    const err = await caught(() => renewing({ ...request(), method } as GraphRequest));
+    check(`renewal: method ${String(method)} is refused before fetching or reading`, err instanceof GraphConnectorError && err.code === "read_only_violation" && fetches === 0 && reads === 0);
+  }
+
+  // 9: injected limit, no actual wait; even a late success cannot replace recovery.
+  mock.timers.enable({ apis: ["setTimeout"] });
+  try {
+    for (const limit of [25, undefined]) {
+      let fetches = 0, reads = 0;
+      const hung = deferred<ReturnType<typeof token>>();
+      const seen: string[] = [];
+      const renewing = createRenewingGraphTransport(async (req) => { reads += 1; seen.push(req.headers.authorization!); return transport({ ...req, headers: { authorization: `Bearer ${fixture.accessToken}` } }); },
+        () => 0, () => { fetches += 1; return fetches === 1 ? hung.promise : Promise.resolve(token("recovered")); }, limit);
+      const first = caught(() => renewing(request()));
+      let result: unknown = "pending";
+      void first.then((err) => { result = err; });
+      // Allow token acquisition to start, then drive the deadline deterministically.
+      await Promise.resolve();
+      mock.timers.tick((limit ?? 10_000) - 1);
+      for (let i = 0; i < 20; i += 1) await Promise.resolve();
+      check("renewal: pending token fetch does not fail or send a read before its deadline", result === "pending" && reads === 0 && fetches === 1);
+      mock.timers.tick(1);
+      // Drain settled promises; removing the timeout must fail, not hang this proof.
+      for (let i = 0; i < 20; i += 1) await Promise.resolve();
+      check(`renewal: unanswered token fetch fails auth_failed at the ${limit ?? "default 10000"}ms deadline`, isAuthFailure(result));
+      if (result !== "pending") {
+        const postures = await new GraphPostureConnector({ accessToken: "unused", baseUrl: BASE_URL }, renewing).fetchPosture(OBSERVED_AT);
+        check("renewal: after timeout the next fetchPosture retries and returns every device", fetches === 2 && postures.length === fixture.devices.length);
+        if (limit === undefined) hung.reject(new Error("late-rejected-fetch"));
+        else hung.resolve(token("late-timeout-token"));
+        await new Promise<void>((resolve) => setImmediate(resolve));
+        await renewing(request());
+        check(`renewal: late timed-out ${limit === undefined ? "rejection" : "success"} cannot overwrite recovery`, fetches === 2 && seen.every((v) => v === "Bearer recovered"));
+      }
+    }
+  } finally { mock.timers.reset(); }
+}
+
+// Client credentials remain opt-in. Synthetic credentials and injected transports only.
+const createGraphClientCredentialTokenFetcher = graphExports.createGraphClientCredentialTokenFetcher;
+check("client credentials: fetcher is exported (DR-061 counterexample)", typeof createGraphClientCredentialTokenFetcher === "function");
+if (typeof createGraphClientCredentialTokenFetcher === "function") {
+  const config = { tenantId: "tenant.example.test", clientId: "fixture-client", clientSecret: "fixture-secret +&=/%" };
+  const good = { access_token: "fixture-issued-token", expires_in: 3600, token_type: "Bearer" };
+  const response = (body: unknown, status = 200): GraphHttpResponse => ({ status, ok: status === 200, json: async () => body });
+  const caught = async (run: () => Promise<unknown>): Promise<unknown> => {
+    try { await run(); return null; } catch (err) { return err; }
+  };
+  const sanitized = (err: unknown): boolean => err instanceof GraphConnectorError && err.code === "auth_failed" &&
+    err.message === "Graph token acquisition failed." && err.status === 0 && !("cause" in err) &&
+    ![config.clientSecret, config.tenantId, good.access_token, "provider-private-text"].some((s) => String(err).includes(s));
+  type TokenRequest = Parameters<Parameters<typeof createGraphClientCredentialTokenFetcher>[1]>[0];
+  const seen: TokenRequest[] = [];
+  const fetchToken = createGraphClientCredentialTokenFetcher(config, async (req) => { seen.push(req); return response(good); });
+  check("client credentials: construction performs no I/O", seen.length === 0);
+  const acquired = await fetchToken();
+  const req = seen[0]!;
+  const form = new URLSearchParams(req.body);
+  check("client credentials: exactly one POST to fixed tenant token endpoint", seen.length === 1 && req.method === "POST" &&
+    req.url === "https://login.microsoftonline.com/tenant.example.test/oauth2/v2.0/token");
+  check("client credentials: form encodes one secret, client id, grant and Graph default scope",
+    req.headers["content-type"] === "application/x-www-form-urlencoded" && [...form].length === 4 &&
+    form.get("client_id") === config.clientId && form.get("client_secret") === config.clientSecret &&
+    form.get("grant_type") === "client_credentials" && form.get("scope") === "https://graph.microsoft.com/.default" &&
+    !req.url.includes(config.clientSecret) && !("authorization" in req.headers));
+  check("client credentials: redirects forbidden; cancellation signal supplied", req.redirect === "error" && !req.signal.aborted);
+  check("client credentials: result has renewal wrapper token shape", acquired.accessToken === good.access_token && acquired.expiresInSeconds === 3600);
+  await fetchToken();
+  check("client credentials: one POST per invocation, no token retained", seen.length === 2);
+  for (const tenantId of ["00000000-0000-0000-0000-000000000001", "Fixture-Org.onmicrosoft.com"]) {
+    let address = "";
+    await createGraphClientCredentialTokenFetcher({ ...config, tenantId }, async (r) => { address = r.url; return response(good); })();
+    check("client credentials: GUID/domain keeps fixed host and path", address === `https://login.microsoftonline.com/${tenantId}/oauth2/v2.0/token`);
+  }
+  for (const tenantId of ["", " ", "common", "../other", "tenant/other", "tenant%2fother", "tenant\\other", "https://evil.test", "evil.test@evil.test",
+    "tenant.test?x=y", "tenant.test#fragment", "tenant.test:443", "tenant..test", "-tenant.test", "tenant-.test", ".tenant.test", "tenant.test.",
+    "tenant_test.test", "tenant.test\n", "a".repeat(64) + ".test", "a.".repeat(127) + "test", null, 7]) {
+    let calls = 0;
+    const err = await caught(() => createGraphClientCredentialTokenFetcher({ ...config, tenantId: tenantId as string },
+      async () => { calls += 1; return response(good); })());
+    check("client credentials: malformed tenant refused before POST", sanitized(err) && calls === 0);
+  }
+  for (const fields of [{ clientId: "" }, { clientId: null }, { clientSecret: " " }, { clientSecret: undefined }]) {
+    let calls = 0;
+    const err = await caught(() => createGraphClientCredentialTokenFetcher({ ...config, ...fields } as typeof config,
+      async () => { calls += 1; return response(good); })());
+    check("client credentials: incomplete credentials fail before POST", sanitized(err) && calls === 0);
+  }
+  {
+    let calls = 0, exact = false;
+    const fetch = createGraphClientCredentialTokenFetcher({ ...config, clientSecretNext: "fixture-staged-unused", tokenUrl: "https://evil.test/token" } as typeof config,
+      async (r) => { calls += 1; exact = r.url === req.url && new URLSearchParams(r.body).get("client_secret") === config.clientSecret;
+        return response({ error_description: "provider-private-text" }, 401); });
+    check("client credentials: fixed endpoint, one secret, no successor fallback", sanitized(await caught(fetch)) && calls === 1 && exact);
+  }
+  for (const status of [201, 204, 301, 302, 303, 307, 308, 400, 401, 403, 429, 500]) {
+    let calls = 0, parsed = 0;
+    const err = await caught(() => createGraphClientCredentialTokenFetcher(config, async () => {
+      calls += 1;
+      return { status, ok: status >= 200 && status < 300, json: async () => { parsed += 1; return { error: "provider-private-text" }; } };
+    })());
+    check(`client credentials: HTTP ${status} sanitized without parsing/retry`, sanitized(err) && calls === 1 && parsed === 0);
+  }
+  const invalidBodies: unknown[] = [null, undefined, [], "provider-private-text", {},
+    ...[undefined, null, 7, "", "  "].map((access_token) => ({ ...good, access_token })),
+    ...[undefined, null, "3600", 0, -1, NaN, Infinity].map((expires_in) => ({ ...good, expires_in })),
+    ...[undefined, null, 7, "", "Basic", " Bearer"].map((token_type) => ({ ...good, token_type }))];
+  for (const body of invalidBodies) {
+    const err = await caught(() => createGraphClientCredentialTokenFetcher(config, async () => response(body))());
+    check("client credentials: malformed response fails closed with fixed error", sanitized(err));
+  }
+  for (const token_type of ["bearer", "BEARER", "bEaReR"]) {
+    const got = await createGraphClientCredentialTokenFetcher(config, async () => response({ ...good, token_type }))();
+    check("client credentials: Bearer type is case insensitive", got.accessToken === good.access_token);
+  }
+  for (const mode of ["sync-throw", "reject", "bad-json"] as const) {
+    const err = await caught(() => createGraphClientCredentialTokenFetcher(config, () => {
+      const failure = new Error(`${config.clientSecret} ${config.tenantId} ${good.access_token} provider-private-text`);
+      if (mode === "sync-throw") throw failure;
+      if (mode === "reject") return Promise.reject(failure);
+      return Promise.resolve({ status: 200, ok: true, json: async () => { throw failure; } });
+    })());
+    check(`client credentials: ${mode} hides credentials and provider text`, sanitized(err));
+  }
+  for (const limit of [0, -1, NaN, Infinity, 2_147_483_648]) {
+    let calls = 0;
+    const err = await caught(() => createGraphClientCredentialTokenFetcher(config, async () => { calls += 1; return response(good); }, limit)());
+    check("client credentials: invalid time limit fails before POST", sanitized(err) && calls === 0);
+  }
+  // Deadline covers both a hung transport and a hung JSON body, even if abort is ignored.
+  mock.timers.enable({ apis: ["setTimeout"] });
+  try {
+    for (const phase of ["transport", "body"] as const) {
+      for (const limit of [25, undefined]) {
+        let calls = 0, lateResolve!: (value: never) => void;
+        const requests: TokenRequest[] = [];
+        const hung = new Promise<never>((resolve) => { lateResolve = resolve; });
+        const fetch = createGraphClientCredentialTokenFetcher(config, async (r) => {
+          calls += 1; requests.push(r);
+          if (calls > 1) return response(good);
+          return phase === "transport" ? hung : { status: 200, ok: true, json: () => hung };
+        }, limit);
+        let outcome: unknown = "pending";
+        void caught(fetch).then((e) => { outcome = e; });
+        for (let i = 0; i < 20; i += 1) await Promise.resolve();
+        mock.timers.tick((limit ?? 10_000) - 1);
+        for (let i = 0; i < 20; i += 1) await Promise.resolve();
+        check(`client credentials: ${phase} pending before deadline`, outcome === "pending" && calls === 1);
+        mock.timers.tick(1);
+        for (let i = 0; i < 20; i += 1) await Promise.resolve();
+        check(`client credentials: ${phase} deadline fails auth_failed and aborts (${limit ?? 10_000}ms)`, sanitized(outcome) && requests[0]?.signal.aborted === true);
+        if (outcome !== "pending") {
+          const got = await fetch();
+          check("client credentials: timeout forgotten; next invocation succeeds", calls === 2 && got.accessToken === good.access_token);
+        }
+        lateResolve((phase === "transport" ? response(good) : good) as never);
+        for (let i = 0; i < 20; i += 1) await Promise.resolve();
+        check("client credentials: late success cannot change timed-out result", sanitized(outcome));
+      }
+    }
+  } finally { mock.timers.reset(); }
+  {
+    let calls = 0, now = 0, crossed = false;
+    const fetch = createGraphClientCredentialTokenFetcher(config, async () => {
+      calls += 1;
+      return calls === 1 ? response({}, 401) : response({ ...good, access_token: fixture.accessToken });
+    });
+    check("client credentials: refused fetch fails closed", sanitized(await caught(fetch)));
+    const renewing = createRenewingGraphTransport(async (r) => {
+      const res = await transport(r);
+      return { ...res, json: async () => { const body = await res.json(); if (!crossed) { crossed = true; now = 3_600_000; } return body; } };
+    }, () => now, fetch);
+    const postures = await new GraphPostureConnector({ accessToken: "unused", baseUrl: BASE_URL }, renewing).fetchPosture(OBSERVED_AT);
+    check("client credentials: recovery and expiry return every device via renewal", calls === 3 && postures.length === fixture.devices.length &&
+      fixture.devices.every((d) => postures.some((p) => p.deviceId === d.id)));
+  }
 }
 
 const total = passed + failures.length;

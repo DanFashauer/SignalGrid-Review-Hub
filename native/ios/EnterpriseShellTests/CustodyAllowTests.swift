@@ -61,7 +61,7 @@ final class CustodyAllowTests: XCTestCase {
             let all = [Signal.authenticated, .postureObserved] + extra
             XCTAssertEqual(DecisionEngine.evaluate(all).outcome, .allow)
             return try await LocalDecisionService().evaluate(
-                AppDecisionRequest(integrationId: "i", identityRef: "u", deviceRef: "d", localSignals: all))
+                AppDecisionRequest(workflowKey: "w", identityRef: "u", deviceRef: "d", localSignals: all))
         }
         let undock = Signal("dock.device_undocked", attributes: ["deviceRef": "a"])
         func session(_ attributes: [String: String]) -> Signal { Signal("workflow.assignment_changed", attributes: attributes) }

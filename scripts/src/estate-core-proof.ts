@@ -12,9 +12,9 @@
 //   1. Subjects come from the posture read. A device the source reported with no
 //      resolvable owner is skipped and COUNTED; a subject the source never
 //      reported is `not_found` to `evaluate`, never guessed.
-//   2. Graph reads no encryption or OS-support fact, so the core holds none, and
-//      `allow` never fires for any estate subject: every verdict is step_up,
-//      restrict or deny. A disabled identity and an unknown-compliance device
+//   2. The fixture devices carry no encryption fact and no OS version is declared, so
+//      the core holds neither, and `allow` never fires for any of them: every verdict
+//      is step_up, restrict or deny. A disabled identity and an unknown-compliance device
 //      are never allowed; a disabled identity is denied or restricted outright.
 //   3. Not a demo core: `demoApiKeys()` refuses (403), `isDemo()` is false, and
 //      a demo-shaped or short principal token is refused at build time.
@@ -27,12 +27,24 @@
 //      CRITICAL_WORKFLOW_UNTRUSTED_DEVICE (and is still never allowed); personal
 //      and unknown stay denied; `shared` needs a corporate device AND an exact,
 //      operator-declared enrollment profile name.
+//   7. A Graph-read device can be allowed only when it is healthy and fresh, its
+//      owner is known, Graph says it is encrypted, AND its version meets the line the operator
+//      declared for its system. Without either fact it steps up, on every workflow tier;
+//      so does a standard workflow when the owner is unknown.
 //
 // --self-test plants two loosenings in the Graph→estate mapping (unknown
 // compliance read as compliant, unknown ownership read as corporate) and passes
 // only if claim 2's and claim 6's checks each catch theirs.
 import { CoreError, type MemoryStore, SignalGridCore, fixedClock, type EstateSpec, type EstateSubject } from "@workspace/signalgrid-core";
-import { createFixtureGraphPostureConnector, toEstateSubjects, type GraphPostureSignal } from "@workspace/integrations/graph";
+import {
+  createFixtureGraphPostureConnector,
+  createMockGraphTransport,
+  GraphPostureConnector,
+  parseMinimumOsVersions,
+  toEstateSubjects,
+  type GraphManagedDeviceRaw,
+  type GraphPostureSignal,
+} from "@workspace/integrations/graph";
 
 const SELF_TEST = process.argv.includes("--self-test");
 const CLOCK_ISO = "2026-06-16T12:00:00.000Z";
@@ -233,6 +245,51 @@ async function main(): Promise<void> {
   const hostile = (["personal", "unknown", undefined] as const).map((ownership) => ({ ...base, ownership, enrollmentProfileName: "Shared ward profile" }));
   ok("a declared profile on a personal, unknown or unstated owner never reads as shared", sharedIds(hostile, ["Shared ward profile"]).length === 0);
   ok("a missing profile name never reads as shared", sharedIds([{ ...base, enrollmentProfileName: null }, { ...base, enrollmentProfileName: undefined }], ["Shared ward profile"]).length === 0);
+
+  // 7. raw Graph record -> connector -> mapping -> core: allow needs encryption and a version at the declared line
+  const decide = async (raw: Record<string, unknown>, declaredOs = "ios=18.0,android=14", again?: Record<string, unknown>) => {
+    const healthy = {
+      id: "d1", userId: "u1", complianceState: "compliant", managementState: "managed", lastSyncDateTime: CLOCK_ISO,
+      managedDeviceOwnerType: "company", isEncrypted: true, operatingSystem: "iOS", osVersion: "18.0",
+    };
+    const devices = [{ ...healthy, ...raw }, ...(again ? [{ ...healthy, ...again }] : [])] as GraphManagedDeviceRaw[];
+    const graph = new GraphPostureConnector({ accessToken: "t" }, createMockGraphTransport({ users: [{ id: "u1", accountEnabled: true }], devices, expectedToken: "t" }));
+    const { subjects } = toEstateSubjects(await graph.fetchPosture(CLOCK_ISO), { minimumOsVersions: parseMinimumOsVersions(declaredOs) ?? undefined });
+    const estate = SignalGridCore.fromEstate(fixedClock(CLOCK_ISO), { ...spec(subjects, "fixture"), shiftContextSource: "none" });
+    return ["shared-device-session", "med-admin"].map((workflowKey) => estate.evaluate(OPERATOR, { identityRef: "u1", deviceRef: "d1", workflowKey }).outcome).join();
+  };
+  for (const [name, raw] of [
+    ["at the declared version", {}],
+    ["above it, compared as numbers", { osVersion: "18.10" }],
+    ["on another declared system", { operatingSystem: "Android", osVersion: "14.0" }],
+  ] as const) {
+    const got = await decide(raw);
+    ok(`a healthy, encrypted company device ${name} is allowed`, got === "allow,allow", got);
+  }
+  for (const [name, raw, declaredOs, again] of [
+    ["reported unencrypted", { isEncrypted: false }],
+    ["with no encryption fact", { isEncrypted: undefined }],
+    ["with encryption as the text \"true\"", { isEncrypted: "true" }],
+    ["below the declared version", { osVersion: "17.9" }],
+    ["with no version", { osVersion: undefined }],
+    ["with an unreadable version", { osVersion: "18.0 beta" }],
+    ["on iPadOS when only iOS is declared", { operatingSystem: "iPadOS" }],
+    ["with no declared version at all", {}, ""],
+    ["listed again without encryption", {}, undefined, { isEncrypted: false }],
+  ] as const) {
+    const got = await decide(raw, declaredOs, again);
+    ok(`the same device ${name} steps up`, got === "step_up,step_up", got);
+  }
+  const noOwner = await decide({ managedDeviceOwnerType: undefined });
+  ok("a healthy, encrypted device whose owner is unknown steps up on a standard workflow and is denied on a critical one", noOwner === "step_up,deny", noOwner);
+  for (const [name, raw] of [
+    ["personal", { managedDeviceOwnerType: "personal" }],
+    ["non-compliant", { complianceState: "noncompliant" }],
+    ["stale", { lastSyncDateTime: "2026-05-01T08:00:00.000Z" }],
+  ] as const) {
+    const got = await decide(raw);
+    ok(`encryption and a supported version do not carry a ${name} device to allow on a critical workflow`, got.split(",")[1] !== "allow", got);
+  }
 
   console.log(`\nestate-core proof: ${checks - failed}/${checks} checks passed (${mapped.subjects.length} subjects from ${signals.length} Graph signals, ${mapped.skippedOwnerless} ownerless skipped)`);
   // The line check-proof-counts.mjs reads to hold "(N checks)" in the docs against the proof.

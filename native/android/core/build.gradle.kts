@@ -13,8 +13,8 @@
 //      that is a real maintenance cost, and Android does not pay it because Android
 //      does not decide anything.
 plugins {
-    kotlin("jvm") version "2.1.0"
-    kotlin("plugin.serialization") version "2.1.0"
+    kotlin("jvm") version "2.4.21"
+    kotlin("plugin.serialization") version "2.4.21"
 }
 
 // A coordinate so the app build can depend on this via composite substitution.

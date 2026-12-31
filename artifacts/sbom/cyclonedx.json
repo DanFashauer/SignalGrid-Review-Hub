@@ -8016,118 +8016,61 @@
     {
       "type": "library",
       "name": "org.jetbrains.kotlin.android:org.jetbrains.kotlin.android.gradle.plugin",
-      "version": "2.1.0",
-      "bom-ref": "pkg:maven/org.jetbrains.kotlin.android/org.jetbrains.kotlin.android.gradle.plugin@2.1.0",
-      "purl": "pkg:maven/org.jetbrains.kotlin.android/org.jetbrains.kotlin.android.gradle.plugin@2.1.0",
-      "licenses": [
-        {
-          "license": {
-            "id": "Apache-2.0"
-          }
-        }
-      ],
+      "version": "2.4.21",
+      "bom-ref": "pkg:maven/org.jetbrains.kotlin.android/org.jetbrains.kotlin.android.gradle.plugin@2.4.21",
+      "purl": "pkg:maven/org.jetbrains.kotlin.android/org.jetbrains.kotlin.android.gradle.plugin@2.4.21",
       "properties": [
         {
           "name": "signalgrid:gradle-plugin-id",
           "value": "org.jetbrains.kotlin.android"
-        },
-        {
-          "name": "signalgrid:licence-basis",
-          "value": "Gradle plugin marker https://plugins.gradle.org/m2/org/jetbrains/kotlin/android/org.jetbrains.kotlin.android.gradle.plugin/2.1.0/org.jetbrains.kotlin.android.gradle.plugin-2.1.0.pom resolves to org.jetbrains.kotlin:kotlin-gradle-plugin:2.1.0; POM <licenses> at https://repo.maven.apache.org/maven2/org/jetbrains/kotlin/kotlin-gradle-plugin/2.1.0/kotlin-gradle-plugin-2.1.0.pom, recorded 2026-09-30 (POM names it 'The Apache License, Version 2.0' — normalised to its SPDX id)"
         }
       ]
     },
     {
       "type": "library",
       "name": "org.jetbrains.kotlin.jvm:org.jetbrains.kotlin.jvm.gradle.plugin",
-      "version": "2.1.0",
-      "bom-ref": "pkg:maven/org.jetbrains.kotlin.jvm/org.jetbrains.kotlin.jvm.gradle.plugin@2.1.0",
-      "purl": "pkg:maven/org.jetbrains.kotlin.jvm/org.jetbrains.kotlin.jvm.gradle.plugin@2.1.0",
-      "licenses": [
-        {
-          "license": {
-            "id": "Apache-2.0"
-          }
-        }
-      ],
+      "version": "2.4.21",
+      "bom-ref": "pkg:maven/org.jetbrains.kotlin.jvm/org.jetbrains.kotlin.jvm.gradle.plugin@2.4.21",
+      "purl": "pkg:maven/org.jetbrains.kotlin.jvm/org.jetbrains.kotlin.jvm.gradle.plugin@2.4.21",
       "properties": [
         {
           "name": "signalgrid:gradle-plugin-id",
           "value": "org.jetbrains.kotlin.jvm"
-        },
-        {
-          "name": "signalgrid:licence-basis",
-          "value": "Gradle plugin marker https://plugins.gradle.org/m2/org/jetbrains/kotlin/jvm/org.jetbrains.kotlin.jvm.gradle.plugin/2.1.0/org.jetbrains.kotlin.jvm.gradle.plugin-2.1.0.pom resolves to org.jetbrains.kotlin:kotlin-gradle-plugin:2.1.0; POM <licenses> at https://repo.maven.apache.org/maven2/org/jetbrains/kotlin/kotlin-gradle-plugin/2.1.0/kotlin-gradle-plugin-2.1.0.pom, recorded 2026-09-30 (POM names it 'The Apache License, Version 2.0' — normalised to its SPDX id)"
         }
       ]
     },
     {
       "type": "library",
       "name": "org.jetbrains.kotlin.plugin.compose:org.jetbrains.kotlin.plugin.compose.gradle.plugin",
-      "version": "2.1.0",
-      "bom-ref": "pkg:maven/org.jetbrains.kotlin.plugin.compose/org.jetbrains.kotlin.plugin.compose.gradle.plugin@2.1.0",
-      "purl": "pkg:maven/org.jetbrains.kotlin.plugin.compose/org.jetbrains.kotlin.plugin.compose.gradle.plugin@2.1.0",
-      "licenses": [
-        {
-          "license": {
-            "id": "Apache-2.0"
-          }
-        }
-      ],
+      "version": "2.4.21",
+      "bom-ref": "pkg:maven/org.jetbrains.kotlin.plugin.compose/org.jetbrains.kotlin.plugin.compose.gradle.plugin@2.4.21",
+      "purl": "pkg:maven/org.jetbrains.kotlin.plugin.compose/org.jetbrains.kotlin.plugin.compose.gradle.plugin@2.4.21",
       "properties": [
         {
           "name": "signalgrid:gradle-plugin-id",
           "value": "org.jetbrains.kotlin.plugin.compose"
-        },
-        {
-          "name": "signalgrid:licence-basis",
-          "value": "Gradle plugin marker https://plugins.gradle.org/m2/org/jetbrains/kotlin/plugin/compose/org.jetbrains.kotlin.plugin.compose.gradle.plugin/2.1.0/org.jetbrains.kotlin.plugin.compose.gradle.plugin-2.1.0.pom resolves to org.jetbrains.kotlin:compose-compiler-gradle-plugin:2.1.0; POM <licenses> at https://repo.maven.apache.org/maven2/org/jetbrains/kotlin/compose-compiler-gradle-plugin/2.1.0/compose-compiler-gradle-plugin-2.1.0.pom, recorded 2026-09-30 (POM names it 'The Apache License, Version 2.0' — normalised to its SPDX id)"
         }
       ]
     },
     {
       "type": "library",
       "name": "org.jetbrains.kotlin.plugin.serialization:org.jetbrains.kotlin.plugin.serialization.gradle.plugin",
-      "version": "2.1.0",
-      "bom-ref": "pkg:maven/org.jetbrains.kotlin.plugin.serialization/org.jetbrains.kotlin.plugin.serialization.gradle.plugin@2.1.0",
-      "purl": "pkg:maven/org.jetbrains.kotlin.plugin.serialization/org.jetbrains.kotlin.plugin.serialization.gradle.plugin@2.1.0",
-      "licenses": [
-        {
-          "license": {
-            "id": "Apache-2.0"
-          }
-        }
-      ],
+      "version": "2.4.21",
+      "bom-ref": "pkg:maven/org.jetbrains.kotlin.plugin.serialization/org.jetbrains.kotlin.plugin.serialization.gradle.plugin@2.4.21",
+      "purl": "pkg:maven/org.jetbrains.kotlin.plugin.serialization/org.jetbrains.kotlin.plugin.serialization.gradle.plugin@2.4.21",
       "properties": [
         {
           "name": "signalgrid:gradle-plugin-id",
           "value": "org.jetbrains.kotlin.plugin.serialization"
-        },
-        {
-          "name": "signalgrid:licence-basis",
-          "value": "Gradle plugin marker https://plugins.gradle.org/m2/org/jetbrains/kotlin/plugin/serialization/org.jetbrains.kotlin.plugin.serialization.gradle.plugin/2.1.0/org.jetbrains.kotlin.plugin.serialization.gradle.plugin-2.1.0.pom resolves to org.jetbrains.kotlin:kotlin-serialization:2.1.0; POM <licenses> at https://repo.maven.apache.org/maven2/org/jetbrains/kotlin/kotlin-serialization/2.1.0/kotlin-serialization-2.1.0.pom, recorded 2026-09-30 (POM names it 'The Apache License, Version 2.0' — normalised to its SPDX id)"
         }
       ]
     },
     {
       "type": "library",
       "name": "org.jetbrains.kotlin:kotlin-test",
-      "version": "2.1.0",
-      "bom-ref": "pkg:maven/org.jetbrains.kotlin/kotlin-test@2.1.0",
-      "purl": "pkg:maven/org.jetbrains.kotlin/kotlin-test@2.1.0",
-      "licenses": [
-        {
-          "license": {
-            "id": "Apache-2.0"
-          }
-        }
-      ],
-      "properties": [
-        {
-          "name": "signalgrid:licence-basis",
-          "value": "POM <licenses> at https://repo.maven.apache.org/maven2/org/jetbrains/kotlin/kotlin-test/2.1.0/kotlin-test-2.1.0.pom, recorded 2026-09-30 (POM names it 'The Apache License, Version 2.0' — normalised to its SPDX id)"
-        }
-      ]
+      "version": "2.4.21",
+      "bom-ref": "pkg:maven/org.jetbrains.kotlin/kotlin-test@2.4.21",
+      "purl": "pkg:maven/org.jetbrains.kotlin/kotlin-test@2.4.21"
     },
     {
       "type": "library",

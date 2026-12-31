@@ -104,6 +104,8 @@ export interface Device {
   osPlatform: string;
   osVersion: string;
   ownerType: OwnerType;
+  /** Set only while `ownerType` is unknown because its source went silent: what it said last. */
+  lastKnownOwnerType?: OwnerType;
   managementAgent: ManagementAgent;
 }
 
@@ -620,6 +622,7 @@ export interface RetainedAccusations {
   identityEnabled?: readonly (boolean | "unknown")[];
   deviceManaged?: readonly (boolean | "unknown")[];
   deviceEncrypted?: readonly (boolean | "unknown")[];
+  ownerType?: readonly OwnerType[];
   osSupported?: readonly (boolean | "unknown")[];
   deviceCompliance?: readonly ComplianceState[];
   postureFreshness?: readonly Freshness[];

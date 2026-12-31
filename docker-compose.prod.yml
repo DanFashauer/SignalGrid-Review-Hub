@@ -112,6 +112,13 @@ services:
       SIGNALGRID_ESTATE_OWNER_TOKEN:
       SIGNALGRID_ESTATE_OPERATOR_TOKEN:
       GRAPH_ACCESS_TOKEN:
+      # Reserved for future Graph client credentials; none of these settings is read yet.
+      # Passing them through does not activate that flow. Both secrets stay key-only.
+      GRAPH_TENANT_ID: ${GRAPH_TENANT_ID:-}
+      GRAPH_CLIENT_ID: ${GRAPH_CLIENT_ID:-}
+      GRAPH_CLIENT_SECRET:
+      # Staged only, with explicit promotion; no automatic fallback (as GRAPH_ACCESS_TOKEN_NEXT).
+      GRAPH_CLIENT_SECRET_NEXT:
       # ROTATION SUCCESSORS (DR-010, docs/SECRET_MODEL.md). Key-only for the same
       # reason their base variables are: an empty string is a misconfiguration the
       # server refuses, not a value. While a base variable and its _NEXT are BOTH set

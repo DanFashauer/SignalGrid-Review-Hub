@@ -1,5 +1,6 @@
 // Candidate-only manifest mapping: fixed fixtures, no transport or evaluator.
 import { parseSourceManifest, mapSourceEvent } from "@workspace/integrations/adapters/source-manifest";
+import { currentSourceReadings } from "@workspace/integrations/adapters/source-manifest";
 
 let passed = 0;
 const failures: string[] = [];
@@ -128,6 +129,38 @@ const throwing = Object.defineProperty({}, "data", { get() { throw new Error("fi
 unknownReading("accessor is not a data field", throwing, "missing_time");
 check("mapping is deterministic", JSON.stringify(mapSourceEvent(event(), manifest, REFERENCE)) === JSON.stringify(fresh));
 check("input remains unchanged", JSON.stringify(freshEvent) === eventBefore && JSON.stringify(manifest) === manifestBefore);
+
+const reading = (result: string, published: string, logKey: string) => {
+  const raw = event(result, published);
+  raw.data.event.log_key = logKey;
+  return mapSourceEvent(raw, manifest, REFERENCE);
+};
+const granted = reading("ACCESS", "2026-12-13T09:00:00Z", "log-1");
+const denied = reading("BLOCKED", "2026-12-13T09:00:30Z", "log-2, door B");
+const grantedAgain = reading("ACCESS", "2026-12-13T09:00:45Z", "log-3");
+const staleDenied = reading("BLOCKED", "2026-12-13T08:55:00Z", "log-4");
+const reduced = (...readings: ReturnType<typeof mapSourceEvent>[]) => currentSourceReadings(readings);
+const conflicts = (result: ReturnType<typeof mapSourceEvent>[], sources: string) => result.length === 1
+  && result[0]?.value === "unknown" && result[0].reason === "conflicting" && result[0].sourceReference === sources;
+const BOTH = "unifi-access-site-a:log-1, unifi-access-site-a:log-2, door B";
+check("conflict: fresh granted and denied -> unknown (conflicting), in either order",
+  conflicts(reduced(granted, denied), BOTH) && conflicts(reduced(denied, granted), BOTH));
+check("agreement: equal fresh values count as one reading, the newest, in either order",
+  JSON.stringify(reduced(granted, grantedAgain)) === JSON.stringify([grantedAgain])
+  && JSON.stringify(reduced(grantedAgain, granted)) === JSON.stringify([grantedAgain]));
+check("conflict beside a stale reading stays conflicting, in either order",
+  conflicts(reduced(granted, denied, staleDenied), BOTH) && conflicts(reduced(staleDenied, denied, granted), BOTH));
+check("conflict passed in again with its own readings names each source once",
+  conflicts(reduced(...reduced(granted, denied), granted), BOTH) && conflicts(reduced(denied, ...reduced(granted, denied)), BOTH)
+  && conflicts(reduced(...reduced(granted, denied), grantedAgain), `${BOTH}, unifi-access-site-a:log-3`));
+const sourceLike = reading("BLOCKED", "2026-12-13T09:00:30Z", "log-2, other:log-9");
+const names = (result: ReturnType<typeof mapSourceEvent>[]) => JSON.stringify(result.map((signal) =>
+  signal.reason === "conflicting" ? [signal.sourceReference, signal.conflictingSources] : signal.reason));
+const twoSources = ["unifi-access-site-a:log-1", "unifi-access-site-a:log-2, other:log-9"];
+const once = reduced(granted, sourceLike);
+check("an event id that looks like a second source stays one source when the conflict is passed in again",
+  [once, reduced(...once), reduced(...once, sourceLike), reduced(granted, ...once)]
+    .every((result) => names(result) === JSON.stringify([[twoSources.join(", "), twoSources]])));
 
 console.log(`summary=${failures.length === 0 ? "pass" : "FAIL"} (${passed}/${passed + failures.length})`);
 if (failures.length > 0) process.exitCode = 1;

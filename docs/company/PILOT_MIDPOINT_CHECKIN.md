@@ -74,7 +74,6 @@ If the log is missing, or does not show these lines and counts, the source does 
 | `metrics.window.capped` in `GET /v1/metrics` is `false` | `________` | The server's memory has dropped its oldest decisions. Without a database they are gone |
 | `total` in `GET /v1/decisions` equals the number of decisions returned | `________` | With a database, the list holds only the newest 100. The rest are stored but not listed |
 | The server has not restarted since the pilot began | `________` | Without a database, every earlier decision is gone, and neither check above shows it |
-| The host app asks for decisions through a route that saves them | `________` | With a database, decisions made through `POST /v1/app-workflows/evaluate` and `POST /v1/app-workflows/complete-step-up` are not saved, and `total` does not count them |
 
 ### 3. Which questions can be answered today?
 
@@ -174,7 +173,6 @@ Date: `________` Attendees: `________`
 | A2 | `capped` means the memory has dropped older decisions | [`v1-openapi.yaml`](../../lib/api-spec/v1-openapi.yaml), `/v1/metrics`; [`store.ts`](../../lib/signalgrid-core/src/store.ts), `maxDecisionsPerTenant` |
 | A2 | With a database, the list holds the newest 100 and `total` counts every stored decision | [`decision-store.ts`](../../lib/persistence/src/decision-store.ts), `listDecisions` and `countDecisions` |
 | A2 | Without a database, a restart loses the decisions | [`lifecycle.ts`](../../lib/persistence/src/lifecycle.ts), the note on the in-memory core's decisions |
-| A2 | The two app-workflow routes decide without saving to the database | [`v1.ts`](../../artifacts/api-server/src/routes/v1.ts): `saveDecision` is called in the evaluate, authorize and session-start routes only |
 | A3 | Which questions can be answered today | [`PILOT_RESULTS_REPORT_TEMPLATE.md`](PILOT_RESULTS_REPORT_TEMPLATE.md) § 3 |
 | A4 | Sync runs, manual ones included, are listed by a route and held in memory | [`v1.ts`](../../artifacts/api-server/src/routes/v1.ts), `/v1/connectors/:id/sync-runs`; [`store.ts`](../../lib/signalgrid-core/src/store.ts), `syncRuns` |
 | A5 | The pilot page sets the target for escapes at zero | [`PILOT_PACKAGE.md`](../PILOT_PACKAGE.md) "Success measure zero" |

@@ -57,7 +57,6 @@ const SELF_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 // happens to be on disk cannot tell you what it missed.
 export const ESTATE = [
   { name: "SignalGrid-Review-Hub", path: SELF_ROOT, sibling: "SignalGrid-Review-Hub", note: "this repository — the product surface" },
-  { name: "signalgrid-mcp", path: "/workspace/signalgrid-mcp", note: "read-only macOS posture MCP server" },
   {
     name: "signalgrid",
     path: "/workspace/signalgrid",
@@ -383,6 +382,7 @@ function selfTest() {
       notClean.scanned.length === 0 && notClean.unscanned.length === 1 && notClean.firstPartyBroken.length === 0 && notClean.exitCode === 0,
     ],
     ["(viii) …and next to a CLEAN one it is still only the clean one that counts as scanned", mixed.scanned.length === 1 && mixed.unscanned.length === 1],
+    ["(x) the MCP package is a folder of this repository (native/macos/signalgrid-mcp), so it is not an entry of its own", !ESTATE.some((e) => e.name === "signalgrid-mcp")],
   ];
 
   const failed = checks.filter(([, ok]) => !ok);

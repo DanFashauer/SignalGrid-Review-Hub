@@ -26,6 +26,7 @@ import http from "node:http";
 import net from "node:net";
 import os from "node:os";
 import path from "node:path";
+import { PassThrough } from "node:stream";
 import { isMainModule } from "../lib/is-main.mjs";
 
 const ROOT = path.resolve(import.meta.dirname, "../..");
@@ -196,27 +197,40 @@ function run(cmd, args, opts = {}) {
   return r.stdout;
 }
 
+/**
+ * The app's log, one stream per start. Each stream writes only into its own text: a stopped one can still
+ * hand over lines, and those must neither count for the next start nor pass for its "I listen now".
+ */
+export function logReader(open, tries = 100) {
+  let current = null;
+  const stop = () => { current?.child.kill(); };
+  return {
+    stop,
+    lines: () => (current?.text ?? "").split("\n").filter((l) => !l.startsWith("Filtering the log data")),
+    async start() {
+      stop();
+      const mine = (current = { child: open(), text: "" });
+      mine.child.stdout.setEncoding("utf8").on("data", (d) => { mine.text += d; });
+      for (let i = 0; i < tries && mine.text === ""; i++) await sleep(100); // its header line: it listens now
+      if (mine.text === "") throw new Error("the simulator's log did not start");
+    },
+  };
+}
+
 function startSimulator(app, name) {
   const udid = run("xcrun", ["simctl", "create", name, process.env.SIM_NAME ?? "iPhone 17"]).trim();
-  let log = null;
-  let text = "";
-  const stopLog = () => { log?.kill(); log = null; };
-  const remove = () => { stopLog(); spawnSync("xcrun", ["simctl", "shutdown", udid]); spawnSync("xcrun", ["simctl", "delete", udid]); };
+  const log = logReader(() => spawn("xcrun", ["simctl", "spawn", udid, "log", "stream", "--style", "compact", "--predicate", `subsystem == "${BUNDLE}"`], { stdio: ["ignore", "pipe", "ignore"] }));
+  const { lines } = log;
+  const remove = () => { log.stop(); spawnSync("xcrun", ["simctl", "shutdown", udid]); spawnSync("xcrun", ["simctl", "delete", udid]); };
   try {
     run("xcrun", ["simctl", "bootstatus", udid, "-b"]);
     run("xcrun", ["simctl", "install", udid, app]);
   } catch (e) { remove(); throw e; }
-  const lines = () => text.split("\n").filter((l) => !l.startsWith("Filtering the log data"));
   return {
     remove, lines,
     async launch(args) {
       spawnSync("xcrun", ["simctl", "terminate", udid, BUNDLE]);
-      stopLog();
-      text = "";
-      log = spawn("xcrun", ["simctl", "spawn", udid, "log", "stream", "--style", "compact", "--predicate", `subsystem == "${BUNDLE}"`], { stdio: ["ignore", "pipe", "ignore"] });
-      log.stdout.setEncoding("utf8").on("data", (d) => { text += d; });
-      for (let i = 0; i < 100 && text === ""; i++) await sleep(100); // its header line: it listens now
-      if (text === "") throw new Error("the simulator's log did not start");
+      await log.start();
       run("xcrun", ["simctl", "launch", udid, BUNDLE, ...args]);
     },
     async sawLockScreen(ms) {
@@ -265,12 +279,24 @@ export async function openAddresses(port) {
   return answers.filter(Boolean);
 }
 
-export async function startServer() {
+/** Everything to stop at the end, noted the moment it starts. */
+export function holder() {
+  const stops = [];
+  return { add: (stop) => { stops.push(stop); }, release: () => { while (stops.length) stops.pop()(); } };
+}
+
+async function spawnServer() {
   run("pnpm", ["--filter", "@workspace/api-server", "run", "build"], { cwd: ROOT });
   const port = await freePort();
   // No inherited settings: a DATABASE_URL of the machine would turn this into another test.
   const env = { PATH: process.env.PATH, HOME: process.env.HOME, NODE_ENV: "development", SIGNALGRID_LAUNCH_PROFILE: "review-demo", PORT: String(port) };
-  const child = spawn(process.execPath, ["--import", `data:text/javascript,${encodeURIComponent(ONLY_HERE)}`, "dist/index.mjs"], { cwd: path.join(ROOT, "artifacts/api-server"), env, stdio: "ignore" });
+  return { port, child: spawn(process.execPath, ["--import", `data:text/javascript,${encodeURIComponent(ONLY_HERE)}`, "dist/index.mjs"], { cwd: path.join(ROOT, "artifacts/api-server"), env, stdio: "ignore" }) };
+}
+
+/** `own` gets the way to stop the server before the wait for it: a run broken off meanwhile leaves nothing behind. */
+export async function startServer(own = () => {}, begin = spawnServer) {
+  const { port, child } = await begin();
+  own(() => child.kill());
   for (let i = 0; i < 100; i++) {
     if (child.exitCode !== null) throw new Error(`the server ended with ${child.exitCode}`);
     const r = await fetch(`http://127.0.0.1:${port}/api/v1/context`).catch(() => null);
@@ -299,20 +325,21 @@ async function real(argv) {
       "-configuration", "Debug", "-derivedDataPath", path.join(out, "build"), "build"], { cwd: path.join(ROOT, "native/ios") });
     app = path.join(out, "build/Build/Products/Debug-iphonesimulator/EnterpriseShell.app");
   }
-  let server; let relay; let phone;
-  const cleanUp = () => { phone?.remove(); server?.stop(); phone = server = undefined; };
-  for (const s of ["SIGINT", "SIGTERM"]) process.on(s, () => { cleanUp(); process.exit(130); });
+  let relay;
+  const held = holder();
+  for (const s of ["SIGINT", "SIGTERM"]) process.on(s, () => { held.release(); process.exit(130); });
   try {
-    server = await startServer();
+    const server = await startServer(held.add);
     relay = await startRelay(server.port);
-    phone = startSimulator(app, path.basename(out));
+    const phone = startSimulator(app, path.basename(out));
+    held.add(phone.remove);
     const result = await walk({ phone, relay, serverPort: server.port, times: REAL_TIMES, say: console.log });
     fs.writeFileSync(path.join(out, "decisions.json"), `${JSON.stringify(result, null, 2)}\n`);
     console.log(`Decision numbers: ${path.join(out, "decisions.json")}`);
     return result.failed;
   } finally {
     await relay?.close();
-    cleanUp();
+    held.release();
   }
 }
 
@@ -423,6 +450,25 @@ async function selfCheck() {
   report(honest.failed === 0, `an honest app passes all ${honest.said.length} checks`);
   if (honest.failed) console.log(honest.said.filter((l) => l.startsWith("FAIL")).join("\n"));
   lies.forEach((lie, i) => report(caught[i].failed > 0, `an app or server that "${lie}" is caught`));
+
+  // The two parts that only the real run uses, with streams and a process that are played.
+  const streams = [];
+  const log = logReader(() => { const child = { stdout: new PassThrough(), kill() {} }; streams.push(child.stdout); return child; }, 3);
+  streams.length = 0;
+  const first = log.start(); streams[0].write("header one\n"); await first;
+  const second = log.start().then(() => "listens", () => "does not listen");
+  streams[0].write("a late line of the start before\n");
+  report((await second) === "does not listen" && log.lines().every((l) => l === ""), "a late line of the start before counts for nothing, not even for \"it listens now\"");
+  const third = log.start(); streams[2].write("header\nown line\n"); await third;
+  report(log.lines().includes("own line"), "the lines of this start are read");
+
+  const held = holder();
+  let killed = 0;
+  const waiting = startServer(held.add, async () => ({ port: 1, child: { get exitCode() { return killed ? 1 : null; }, kill: () => { killed += 1; } } })).then(() => "up", () => "ended");
+  await sleep(50); // broken off while the server is still coming up
+  held.release();
+  const stopped = killed;
+  report(stopped === 1 && (await waiting) === "ended", "a run broken off while the server starts stops the server");
   return bad;
 }
 

@@ -11,6 +11,7 @@
 // SignalGrid enrolls no credential, installs no client, and executes no ceremony —
 // challenge execution stays with the HOST app.
 
+import { trimTrailingSlashes } from "../../utils/trimTrailingSlashes";
 import {
   ChallengeCapabilityConnector,
   type ChallengeCapabilityConnectorConfig,
@@ -63,7 +64,7 @@ export function resolveChallengeCapabilityConnector(
 
 /** Build a live bridge transport bound to a specific base URL (honors config). */
 export function makeDefaultChallengeCapabilityTransport(baseUrl: string): ChallengeCapabilityTransport {
-  const root = baseUrl.replace(/\/+$/, "");
+  const root = trimTrailingSlashes(baseUrl);
   return async ({ deviceRef, token }) => {
     const res = await fetch(`${root}/${encodeURIComponent(deviceRef)}`, {
       method: "GET",

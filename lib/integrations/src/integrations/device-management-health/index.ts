@@ -1,3 +1,4 @@
+import { trimTrailingSlashes } from "../../utils/trimTrailingSlashes";
 import {
   DeviceManagementHealthConnector,
   type DeviceManagementHealthConnectorConfig,
@@ -99,7 +100,7 @@ export function resolveDeviceManagementHealthConnector(
 
 /** Build a live bridge transport bound to a specific base URL (honors config). */
 export function makeDefaultDeviceManagementHealthTransport(baseUrl: string): DeviceManagementHealthTransport {
-  const root = baseUrl.replace(/\/+$/, "");
+  const root = trimTrailingSlashes(baseUrl);
   return async ({ deviceId, token }) => {
     const res = await fetch(`${root}/${encodeURIComponent(deviceId)}`, {
       method: "GET",

@@ -1,7 +1,8 @@
-import { defineConfig } from "vite";
+import { defineConfig, loadEnv } from "vite";
 import react from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
 import path from "path";
+import { resolveV1Profile } from "./src/lib/v1.ts";
 
 const rawPort = process.env.PORT;
 const port = rawPort ? Number(rawPort) : 5173;
@@ -21,8 +22,14 @@ const apiProxy = {
   "/api": { target: apiProxyTarget, changeOrigin: true },
 };
 
-export default defineConfig({
+export default defineConfig(({ mode }) => ({
   base: basePath,
+  define: {
+    // A constant, so a build for any other profile drops the demo keys from the bundle.
+    __REVIEW_DEMO_BUILD__: JSON.stringify(
+      resolveV1Profile(loadEnv(mode, import.meta.dirname, "VITE_").VITE_SIGNALGRID_PRODUCT_PROFILE) === "review-demo",
+    ),
+  },
   plugins: [
     react(),
     tailwindcss(),
@@ -67,4 +74,4 @@ export default defineConfig({
     host: "127.0.0.1",
     proxy: apiProxy,
   },
-});
+}));

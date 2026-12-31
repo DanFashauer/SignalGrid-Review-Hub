@@ -152,6 +152,7 @@ export class GraphPostureConnector {
         ownership: device.managedDeviceOwnerType === "company" ? "corporate" : device.managedDeviceOwnerType === "personal" ? "personal" : "unknown",
         enrollmentType: nonBlank(device.deviceEnrollmentType),
         enrollmentProfileName: nonBlank(device.enrollmentProfileName),
+        enrollmentProfileUnassigned: device.enrollmentProfileName === "",
       };
     });
   }

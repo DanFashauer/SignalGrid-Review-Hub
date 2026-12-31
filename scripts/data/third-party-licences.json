@@ -1904,6 +1904,30 @@
     "pkg:npm/lightningcss-linux-arm64-gnu@1.33.0": {
       "licence": "MPL-2.0",
       "basis": "installed manifest read on linux-arm64 (the CI VM, where these binaries install since !269 kept the linux-arm64-gnu toolchain), taken from the committed artifacts/sbom/cyclonedx.json; recorded 2026-12-16 so darwin regeneration stays platform-independent (#376)"
+    },
+    "pkg:npm/%40rolldown/binding-darwin-arm64@1.6.0": {
+      "licence": "MIT",
+      "basis": "registry.npmjs.org manifest for @rolldown/binding-darwin-arm64@1.6.0 (platform binary, not installed on every platform; npm view license -> MIT), recorded 2026-12-30 for the vite 8.4.6 update"
+    },
+    "pkg:npm/%40rolldown/binding-linux-arm64-gnu@1.6.0": {
+      "licence": "MIT",
+      "basis": "registry.npmjs.org manifest for @rolldown/binding-linux-arm64-gnu@1.6.0 (platform binary, not installed on every platform; npm view license -> MIT), recorded 2026-12-30 for the vite 8.4.6 update"
+    },
+    "pkg:npm/%40rolldown/binding-linux-x64-gnu@1.6.0": {
+      "licence": "MIT",
+      "basis": "registry.npmjs.org manifest for @rolldown/binding-linux-x64-gnu@1.6.0 (platform binary, not installed on every platform; npm view license -> MIT), recorded 2026-12-30 for the vite 8.4.6 update"
+    },
+    "pkg:npm/%40rolldown/binding-win32-arm64-msvc@1.6.0": {
+      "licence": "MIT",
+      "basis": "registry.npmjs.org manifest for @rolldown/binding-win32-arm64-msvc@1.6.0 (platform binary, not installed on every platform; npm view license -> MIT), recorded 2026-12-30 for the vite 8.4.6 update"
+    },
+    "pkg:npm/%40rolldown/binding-win32-x64-msvc@1.6.0": {
+      "licence": "MIT",
+      "basis": "registry.npmjs.org manifest for @rolldown/binding-win32-x64-msvc@1.6.0 (platform binary, not installed on every platform; npm view license -> MIT), recorded 2026-12-30 for the vite 8.4.6 update"
+    },
+    "pkg:npm/napi-windows-process-start-time@0.1.0": {
+      "licence": "MIT",
+      "basis": "registry.npmjs.org manifest for napi-windows-process-start-time@0.1.0 (Windows only, optional dependency of vite; npm view license -> MIT), recorded 2026-12-30 for the vite 8.4.6 update"
     }
   }
 }

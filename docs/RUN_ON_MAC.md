@@ -219,6 +219,9 @@ pnpm --filter signalgrid-app run build
 PORT=5173 pnpm --filter signalgrid-app exec vite preview
 ```
 
+The app answers on this Mac only. To open it from another device on a network you
+trust, add `--host` yourself: `pnpm --filter signalgrid-app run dev --host`.
+
 Open **http://localhost:5173** — the dashboard populates with decision
 telemetry, the volume chart, integration health, and signals (deterministic,
 public-safe **fixtures** — clearly labelled; the `/v1` core is the source of

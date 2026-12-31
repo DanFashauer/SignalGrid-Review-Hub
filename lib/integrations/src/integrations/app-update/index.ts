@@ -1,3 +1,4 @@
+import { trimTrailingSlashes } from "../../utils/trimTrailingSlashes";
 import {
   AppUpdateConnector,
   type AppUpdateConnectorConfig,
@@ -55,7 +56,7 @@ export function resolveAppUpdateConnector(
 
 /** Build a live manifest transport bound to a specific base URL (honors config). */
 export function makeDefaultAppUpdateTransport(baseUrl: string): AppUpdateTransport {
-  const root = baseUrl.replace(/\/+$/, "");
+  const root = trimTrailingSlashes(baseUrl);
   return async ({ deviceRef, appRef, token }) => {
     const res = await fetch(`${root}/${encodeURIComponent(deviceRef)}/${encodeURIComponent(appRef)}`, {
       method: "GET",

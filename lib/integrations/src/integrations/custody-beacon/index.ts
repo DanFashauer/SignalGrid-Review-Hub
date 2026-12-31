@@ -1,3 +1,4 @@
+import { trimTrailingSlashes } from "../../utils/trimTrailingSlashes";
 import {
   CustodyBeaconConnector,
   type CustodyBeaconConnectorConfig,
@@ -51,7 +52,7 @@ export function resolveCustodyBeaconConnector(
 
 /** Build a live beacon-network transport bound to a specific base URL (honors config). */
 export function makeDefaultCustodyBeaconTransport(baseUrl: string): CustodyBeaconTransport {
-  const root = baseUrl.replace(/\/+$/, "");
+  const root = trimTrailingSlashes(baseUrl);
   return async ({ deviceRef, token }) => {
     const res = await fetch(`${root}/${encodeURIComponent(deviceRef)}`, {
       method: "GET",

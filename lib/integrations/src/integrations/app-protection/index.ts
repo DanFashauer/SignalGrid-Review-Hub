@@ -10,6 +10,7 @@
 // applied, clean and current for the app the worker is using. SignalGrid assigns no
 // policy, wraps no app, and — the capability MAM is best known for — NEVER wipes one.
 
+import { trimTrailingSlashes } from "../../utils/trimTrailingSlashes";
 import {
   AppProtectionConnector,
   type AppProtectionConnectorConfig,
@@ -62,7 +63,7 @@ export function resolveAppProtectionConnector(
 
 /** Build a live MAM transport bound to a specific base URL (honors config). */
 export function makeDefaultAppProtectionTransport(baseUrl: string): AppProtectionTransport {
-  const root = baseUrl.replace(/\/+$/, "");
+  const root = trimTrailingSlashes(baseUrl);
   return async ({ appRef, userRef, deviceRef, token }) => {
     // The query names the worker and device the registration is read FOR; the connector
     // still validates the returned record's own echo against them before normalizing.

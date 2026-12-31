@@ -9,17 +9,19 @@
 // as the least-privileged database role, and tokens made for this run, then five parts, each PASS or FAIL. Exit 0 only when all
 // five pass.
 //
-// SAMPLE DATA. The posture is the committed Graph sample dataset: synthetic people and
-// devices, no tenant and no real device is read.
+// SAMPLE DATA. The server makes its real live Graph read, against a stand-in for Microsoft
+// Graph on this computer (scripts/lib/graph-stand-in.mjs): made-up people and devices, no
+// real device or tenant is read.
 //
 // WHAT IT DOES NOT PROVE. No host app and no console page. The `shared-device-gateway`
-// profile and its enterprise sign-in, a live Graph read, a TLS front, a restart of
-// Postgres itself are not exercised.
+// profile and its enterprise sign-in, Microsoft Graph itself, a TLS front and a restart
+// of Postgres itself are not exercised.
 import { spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import http from "node:http";
 import net from "node:net";
 import path from "node:path";
+import { SAMPLE, startGraphStandIn } from "./lib/graph-stand-in.mjs";
 import { isMainModule } from "./lib/is-main.mjs";
 import { freePort, startApiServer } from "./lib/local-server.mjs";
 import { startDatabase } from "./lib/throwaway-postgres.mjs";
@@ -28,11 +30,7 @@ const ROOT = path.resolve(import.meta.dirname, "..");
 const WORKFLOW = "shared-device-session";
 /** A published fixture key of the demo seed. A customer's server must not know it. */
 const DEMO_KEY = { operator: "sgk_demo_northwind_operator", owner: "sgk_demo_northwind_owner" };
-/** Which sample person and device is asked for which answer. */
-const SAMPLE = { allow: "001", step_up: "004", restrict: "003", deny: "002" };
-const person = (n) => `synthetic-user-${n}`;
-const device = (n) => `synthetic-device-${n}`;
-export const FIRST_LINE = "SAMPLE DATA: the posture is the committed Graph sample dataset (synthetic); no real device or tenant is read.";
+export const FIRST_LINE = "SAMPLE DATA from a stand-in for Microsoft Graph on this computer; no real device or tenant is read.";
 export const PARTS = ["one authorize for each of allow, step_up, restrict, deny", "the same numbers in the decision record and the audit log, ledger check passes",
   "the numbers are still there after a restart", "an unknown device and an unknown person are never allowed", "a demo key is refused"];
 
@@ -63,14 +61,12 @@ export async function walk({ server, tokens, say }) {
   const numbers = [];
   await part(async () => {
     const wrong = [];
-    for (const [wanted, n] of Object.entries(SAMPLE)) {
-      const r = await ask(person(n), device(n));
+    for (const [wanted, sample] of Object.entries(SAMPLE)) {
+      const r = await ask(sample.person, sample.device);
       const { assist, decisionId, reasons } = r.json ?? {};
       if (r.status === 200 && typeof decisionId === "string" && decisionId) numbers.push({ wanted, said: assist, id: decisionId });
       else wrong.push(`${wanted}: no decision number (HTTP ${r.status})`);
-      if (assist !== wanted) wrong.push(`${wanted}: asked about ${device(n)}, the server said ${assist ?? "nothing"}${reasons ? ` [${reasons.join(", ")}]` : ""}`);
-      // Said here because the reason code alone would suggest that a fresher check-in is enough.
-      if (wanted === "allow" && assist !== wanted) wrong.push("an estate server cannot say allow today: the Graph read has no encryption or OS-support fact");
+      if (assist !== wanted) wrong.push(`${wanted}: asked about ${sample.device}, the server said ${assist ?? "nothing"}${reasons ? ` [${reasons.join(", ")}]` : ""}`);
     }
     return wrong;
   });
@@ -113,7 +109,7 @@ export async function walk({ server, tokens, say }) {
 
   await part(async () => {
     const wrong = [];
-    for (const [what, who, what2] of [["an unknown device", person(SAMPLE.allow), "walk-unknown-device"], ["an unknown person", "walk-unknown-person", device(SAMPLE.allow)]]) {
+    for (const [what, who, what2] of [["an unknown device", SAMPLE.allow.person, "walk-unknown-device"], ["an unknown person", "walk-unknown-person", SAMPLE.allow.device]]) {
       const r = await ask(who, what2);
       const assist = r.json?.assist;
       // Refused as not found, or answered with something other than allow. Any other failure shows nothing.
@@ -124,7 +120,7 @@ export async function walk({ server, tokens, say }) {
 
   await part(async () => {
     const wrong = [];
-    const asked = await ask(person(SAMPLE.allow), device(SAMPLE.allow), DEMO_KEY.operator);
+    const asked = await ask(SAMPLE.allow.person, SAMPLE.allow.device, DEMO_KEY.operator);
     if (asked.status !== 401) wrong.push(`authorize with a demo key: HTTP ${asked.status}, not 401`);
     const read = await call("/v1/audit", DEMO_KEY.owner);
     if (read.status !== 401) wrong.push(`audit log with a demo key: HTTP ${read.status}, not 401`);
@@ -141,19 +137,24 @@ export async function walk({ server, tokens, say }) {
 
 // ── the real server ──────────────────────────────────────────────────────────
 
-// The estate's own bearer tokens, made now (docs/DEPLOYMENT.md). The product profile is
+// Graph is read live from `graph.url`. The estate's own bearer tokens, made now (docs/DEPLOYMENT.md). The product profile is
 // left unset: the gateway profile takes enterprise sign-in only and would refuse them.
-export function customerSettings(databaseUrl) {
+export function customerSettings(databaseUrl, graph) {
   const tokens = { owner: randomBytes(32).toString("hex"), operator: randomBytes(32).toString("hex") };
   return {
     tokens,
     env: {
       NODE_ENV: "production",
+      SIGNALGRID_TIER: "beta", // the live read needs beta or prod, the flag and a token
+      SIGNALGRID_LIVE_INTEGRATIONS: "true",
+      GRAPH_ACCESS_TOKEN: graph.token,
+      GRAPH_BASE_URL: graph.url,
       SIGNALGRID_CORE: "estate",
       SIGNALGRID_ESTATE_TENANT: "walk-estate",
       SIGNALGRID_ESTATE_OWNER_TOKEN: tokens.owner,
       SIGNALGRID_ESTATE_OPERATOR_TOKEN: tokens.operator,
       SIGNALGRID_ESTATE_SHIFT_CONTEXT_SOURCE: "none", // the sample estate declares no labor source
+      SIGNALGRID_ESTATE_MIN_OS: "ios=18.0", // the oldest OS this estate declares as supported
       DATABASE_URL: databaseUrl,
     },
   };
@@ -191,14 +192,19 @@ export async function real({ say = console.log, entry, build = true } = {}) {
   await pnpm(["run", "db:migrate"], { DATABASE_URL: database.url });
   if (build) await pnpm(["--filter", "@workspace/api-server", "run", "build"]);
   // As docs/DEPLOYMENT.md has it: migrate with the admin credential, serve as the runtime role.
-  const { tokens, env } = customerSettings(await database.runAs(database.url));
+  const graphToken = randomBytes(32).toString("hex");
+  const graph = await startGraphStandIn({ token: graphToken });
+  own(graph.stop);
+  const { tokens, env } = customerSettings(await database.runAs(database.url), { url: graph.url, token: graphToken });
   const port = await freePort();
   let current;
   const server = {
     async start() {
+      graph.asked.clear();
       current = await startApiServer({ env, port, entry });
       const { stop } = current;
       own(stop);
+      if (!graph.asked.has("/users") || !graph.asked.has("/deviceManagement/managedDevices")) throw new Error("the server did not read the stand-in for Graph");
       return current;
     },
   };
@@ -210,7 +216,7 @@ export async function real({ say = console.log, entry, build = true } = {}) {
 /** Behaves as the server should, or breaks one named rule. */
 export function pretend(lie, tokens) {
   const records = new Map();
-  const answerFor = Object.fromEntries(Object.entries(SAMPLE).map(([outcome, n]) => [device(n), outcome]));
+  const answerFor = Object.fromEntries(Object.entries(SAMPLE).map(([outcome, x]) => [x.device, outcome]));
   let count = 0;
   let starts = 0;
   const handle = async (req, res) => {
@@ -224,7 +230,7 @@ export function pretend(lie, tokens) {
     if (!known) return send(401, {});
     if (url === "/api/v1/authorize") {
       const { identityRef, deviceRef } = JSON.parse(raw);
-      const strange = [!identityRef.startsWith("synthetic-"), !(deviceRef in answerFor)];
+      const strange = [!identityRef.startsWith("sample-"), !(deviceRef in answerFor)];
       if ((strange[0] && lie === "allows an unknown person") || (strange[1] && lie === "allows an unknown device")) return send(200, { assist: "allow", decisionId: `dec_${++count}` });
       if (strange[0] || strange[1]) return send(404, {});
       const assist = lie === "never says allow" && answerFor[deviceRef] === "allow" ? "step_up" : answerFor[deviceRef];

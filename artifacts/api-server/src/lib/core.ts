@@ -338,6 +338,7 @@ if (estateRefreshSeconds !== undefined && built.estate !== null) {
             identityRef: subject.identity.externalRef,
             identityState: subject.identity.state,
             ownerType: subject.device.ownerType,
+            otherOwnerTypes: subject.device.otherOwnerTypes,
             ...subject.posture,
           })),
         );

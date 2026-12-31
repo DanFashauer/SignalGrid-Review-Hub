@@ -46,6 +46,8 @@ export interface GraphManagedDeviceRaw {
   deviceEnrollmentType?: string;
   /** Graph v1.0 managedDevice: empty string means no enrollment profile is assigned. */
   enrollmentProfileName?: string;
+  /** Graph v1.0 managedDevice: Boolean, "Device encryption status". */
+  isEncrypted?: boolean;
 }
 
 /** A Graph collection response (`{ value: [...], "@odata.nextLink"?: "..." }`). */
@@ -98,6 +100,12 @@ export interface GraphPostureSignal {
   enrollmentType?: string | null;
   /** `enrollmentProfileName` verbatim, or null (Graph documents an empty string as "none assigned"). */
   enrollmentProfileName?: string | null;
+  /** `isEncrypted` when it is exactly true or false, else null. Same rule: `undefined` reads as null. */
+  encrypted?: boolean | null;
+  /** `operatingSystem` verbatim (Graph documents a free String, "Windows, iOS, etc."), or null. */
+  operatingSystem?: string | null;
+  /** `osVersion` verbatim, or null. */
+  osVersion?: string | null;
 }
 
 export type GraphConnectorErrorCode =

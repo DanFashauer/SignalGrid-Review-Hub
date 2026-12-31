@@ -16,8 +16,12 @@ import type { GraphPostureSignal } from "./types";
  *   - `in_grace_period`, `missing` and `unknown` compliance never read as
  *     compliant; only `compliant` does, and only `unknown`/`missing` stay unknown;
  *   - only `managed` reads as managed; `retire_pending` and `unknown` do not;
- *   - encryption and OS support are NOT read by the posture connector, so they
- *     are left absent — the core evaluates absent as "unknown" and allow refuses.
+ *   - encryption is handed on only when Graph says exactly `true` for a device whose
+ *     owner is known and that is listed once. Anything else, a reported `false`
+ *     included, stays absent: the core evaluates absent as "unknown", and allow
+ *     refuses it for every workflow tier;
+ *   - OS support is the operator's declared line per operating system compared with
+ *     `osVersion`, never compliance. No line, or an unreadable version: absent.
  */
 export interface GraphEstateMapping {
   subjects: EstateSubject[];
@@ -25,12 +29,56 @@ export interface GraphEstateMapping {
   skippedOwnerless: number;
 }
 
+/** Lowest accepted version per operating system: lower-case `operatingSystem` name to version components. */
+export type MinimumOsVersions = ReadonlyMap<string, readonly number[]>;
+
+/** Dotted digits, at most six components of nine digits (so every one is an exact number), else null. */
+function versionComponents(text: string): number[] | null {
+  return /^\d{1,9}(\.\d{1,9}){0,5}$/.test(text) ? text.split(".").map(Number) : null;
+}
+
+/**
+ * Read `ios=18.0,android=14`. Returns null when any part is malformed: an empty entry, a
+ * name declared twice (names ignore case), a version that is not dotted digits, or an
+ * all-zero one, which would accept every device. Never a partial map.
+ */
+export function parseMinimumOsVersions(text: string): MinimumOsVersions | null {
+  const minimums = new Map<string, readonly number[]>();
+  for (const entry of text.split(",")) {
+    const [, name, version] = /^([A-Za-z](?:[A-Za-z0-9 ()/-]*[A-Za-z0-9)])?)=([0-9.]+)$/.exec(entry) ?? [];
+    const components = version === undefined ? null : versionComponents(version);
+    if (name === undefined || components === null || components.every((n) => n === 0)) return null;
+    const key = name.toLowerCase();
+    if (minimums.has(key)) return null;
+    minimums.set(key, components);
+  }
+  return minimums;
+}
+
+/**
+ * True or false only when the operator declared this exact `operatingSystem` name and the
+ * version reads; else undefined. `iPadOS` is its own name: an `ios` line never covers it.
+ * Intune adds the build to macOS versions (`10.15.3 (19D2064)`); only that suffix is dropped.
+ */
+function readOsSupported(signal: GraphPostureSignal, minimums: MinimumOsVersions | undefined): boolean | undefined {
+  const minimum = minimums?.get((signal.operatingSystem ?? "").toLowerCase());
+  const actual = versionComponents((signal.osVersion ?? "").replace(/ \([0-9A-Za-z]+\)$/, ""));
+  if (minimum === undefined || actual === null) return undefined;
+  for (let i = 0; i < Math.max(minimum.length, actual.length); i += 1) {
+    const difference = (actual[i] ?? 0) - (minimum[i] ?? 0);
+    if (difference !== 0) return difference > 0;
+  }
+  return true;
+}
+
 export function toEstateSubjects(
   signals: readonly GraphPostureSignal[],
-  options: { sharedEnrollmentProfiles?: readonly string[] } = {},
+  options: { sharedEnrollmentProfiles?: readonly string[]; minimumOsVersions?: MinimumOsVersions } = {},
 ): GraphEstateMapping {
   const subjects: EstateSubject[] = [];
   let skippedOwnerless = 0;
+  const rows = new Map<string, number>();
+  for (const { deviceId } of signals) rows.set(deviceId, (rows.get(deviceId) ?? 0) + 1);
   for (const signal of signals) {
     if (signal.subjectId === null) {
       skippedOwnerless += 1;
@@ -47,6 +95,8 @@ export function toEstateSubjects(
       ownership === "corporate" &&
       !!signal.enrollmentProfileName &&
       (options.sharedEnrollmentProfiles?.includes(signal.enrollmentProfileName) ?? false);
+    const encrypted = signal.encrypted === true && ownership !== "unknown" && rows.get(signal.deviceId) === 1;
+    const osSupported = readOsSupported(signal, options.minimumOsVersions);
     subjects.push({
       identity: {
         externalRef: signal.subjectId,
@@ -66,6 +116,8 @@ export function toEstateSubjects(
         identityEnabled: signal.identityStatus === "enabled",
         managed: signal.deviceManagementState === "managed",
         compliance,
+        ...(encrypted ? { encrypted } : {}),
+        ...(osSupported === undefined ? {} : { osSupported }),
         lastSyncAt: signal.deviceLastSeenAt,
         sourceReference: `${signal.sourceSystem}:managedDevices#${signal.deviceId}`,
       },

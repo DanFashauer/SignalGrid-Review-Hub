@@ -51,8 +51,8 @@ sign-in name, whether the account is enabled) and the users Microsoft has flagge
 whole tenant, not only the devices in the pilot.
 
 **What can it not judge yet, with Microsoft as the source?** A device with no user in your device-management system is
-left out and counted. Shared handhelds may have no user, so check this first. And no device gets allow yet, because
-SignalGrid does not read encryption or whether the operating system is still supported.
+left out and counted. Shared handhelds may have no user, so check this first. And a device gets allow only when
+Microsoft reports it as encrypted and its version meets the lowest one you set for its operating system.
 
 **What does a decision record hold about a worker?** A reference for the person and one for the device, the workflow,
 the exact time, the answer and the reasons for it, with the evidence behind it. Together these show which device
@@ -97,7 +97,7 @@ When a handheld last came back to the depot, could you say how old its "complian
 | Your app asks over the network | `artifacts/api-server/src/routes/v1.ts`, `POST /v1/authorize` |
 | No test yet cuts the link | [`PILOT_PACKAGE.md`](../PILOT_PACKAGE.md), "How organizations run it", row "Isolated" |
 | With Microsoft: managed devices, directory users and risky users are read, for the whole tenant | [`posture-connector.ts`](../../lib/integrations/src/integrations/graph/posture-connector.ts), `listManagedDevices`, `listUsers` and `listRiskyUsers` |
-| A device with no user is left out and counted; encryption and system support are not read, so nothing gets allow | [`estate.ts`](../../lib/integrations/src/integrations/graph/estate.ts), `toEstateSubjects`; `lib/signalgrid-core/src/policy.ts`, rule `healthy-allow` |
+| A device with no user is left out and counted; without encryption and a version at the declared line, nothing gets allow | [`estate.ts`](../../lib/integrations/src/integrations/graph/estate.ts), `toEstateSubjects`; `lib/signalgrid-core/src/policy.ts`, rule `healthy-allow` |
 | The reference can be the sign-in name | [`posture-connector.ts`](../../lib/integrations/src/integrations/graph/posture-connector.ts), `subjectId` |
 | Person, device, workflow, time, answer and reasons in the record; saved evidence | `lib/signalgrid-core/src/types.ts`, `Decision` and `DecisionEvidence` |
 | References are personal data; extra text is stored | [`DATA_RETENTION_AND_PERSONAL_DATA.md`](../DATA_RETENTION_AND_PERSONAL_DATA.md), "Per-store inventory" |

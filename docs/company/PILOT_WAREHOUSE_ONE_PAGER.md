@@ -35,8 +35,8 @@ Only the ones your device-management source lists. With Microsoft as the source,
 
 - **A device with no user in the source is left out.** Shared devices may well have none, so each pilot
   device has to be looked up in the source before the start.
-- **No device gets allow yet.** The connector does not read whether a device is encrypted or its system version is
-  supported. SignalGrid does not assume that either is fine, so the best answer is step_up. The pilot can still show
+- **Allow needs two more facts.** Microsoft must report the device as encrypted, and its version must meet the lowest
+  one you set for its operating system. SignalGrid does not assume either, so without them the best answer is step_up. The pilot can still show
   which records were current and which were too old, but not their age in hours.
 
 ## What it touches
@@ -87,7 +87,7 @@ When someone last picked up a shared scanner, could you say how old its "complia
 | Shadow mode; the four answers; nothing blocked | [`PILOT_PACKAGE.md`](../PILOT_PACKAGE.md), "What you get" |
 | Size, length, sessions, price, read-only account, no writes | [`PILOT_PACKAGE.md`](../PILOT_PACKAGE.md), "What it costs you" and "What we will never do during the pilot" |
 | With Microsoft: only listed devices, and a device with no user is left out | [`posture-connector.ts`](../../lib/integrations/src/integrations/graph/posture-connector.ts), `fetchPosture`; [`estate.ts`](../../lib/integrations/src/integrations/graph/estate.ts), `toEstateSubjects` and `skippedOwnerless` |
-| With Microsoft: encryption and system support are not read, so allow becomes step_up | [`estate.ts`](../../lib/integrations/src/integrations/graph/estate.ts), `toEstateSubjects`; [`evidence.ts`](../../lib/signalgrid-core/src/evidence.ts), `deriveCriticalSignalsPresent`; [`policy.ts`](../../lib/signalgrid-core/src/policy.ts), the `criticalSignalsPresent` check on `allow` |
+| With Microsoft: without encryption and a version at the declared line, allow becomes step_up | [`estate.ts`](../../lib/integrations/src/integrations/graph/estate.ts), `toEstateSubjects`; [`evidence.ts`](../../lib/signalgrid-core/src/evidence.ts), `deriveCriticalSignalsPresent`; [`policy.ts`](../../lib/signalgrid-core/src/policy.ts), the `criticalSignalsPresent` check on `allow` |
 | The pilot shows which records were current or too old, not the age in hours | [`PILOT_RESULTS_REPORT_TEMPLATE.md`](PILOT_RESULTS_REPORT_TEMPLATE.md), questions 1 and 3; [`connector.ts`](../../lib/signalgrid-core/src/connector.ts), `postureFreshness`: the check-in time becomes a group |
 | With Microsoft: managed devices, directory users and risky users are read, for the whole tenant | [`posture-connector.ts`](../../lib/integrations/src/integrations/graph/posture-connector.ts), `listManagedDevices`, `listUsers` and `listRiskyUsers`: none of the three requests has a filter |
 | Person, device, workflow, time, answer and reasons in the record; saved evidence | [`types.ts`](../../lib/signalgrid-core/src/types.ts), `Decision` and `DecisionEvidence` |

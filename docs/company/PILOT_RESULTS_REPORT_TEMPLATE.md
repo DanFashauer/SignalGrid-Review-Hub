@@ -80,8 +80,8 @@ when at least one of the fields it reads has the value shown:
 | `postureFreshness` | `missing` or `unknown` | Yes | `____` |
 | `identityEnabled` | `unknown` | Yes, but an unknown account state is recorded as `false` | `____` |
 | `deviceManaged` | `unknown` | Yes, but an unknown management state is recorded as `false` | `____` |
-| `deviceEncrypted` | `unknown` | No | `____` |
-| `osSupported` | `unknown` | No | `____` |
+| `deviceEncrypted` | `unknown` | Yes, but a device reported unencrypted is recorded as `unknown` | `____` |
+| `osSupported` | `unknown` | Only for systems with a version in `SIGNALGRID_ESTATE_MIN_OS` | `____` |
 | `managementHealthState` | `unknown` | No | `____` |
 | `localAuthorityState` | `unverified` | No | `____` |
 
@@ -92,7 +92,8 @@ always give 100%. Leave it out of the count and name it here:
 
 Report the count for each field too, so the reader sees which context was missing. Say that the number covers
 only the fields the source reads. With the Graph connector it can also be too low, because an unknown account
-or management state looks the same as a real `false`. Two mistakes to avoid:
+or management state looks the same as a real `false`. For `deviceEncrypted` it can be too high, because a device
+reported unencrypted counts as missing. Two mistakes to avoid:
 
 - Do not use `criticalSignalsPresent`. It is also `false` for a stale device, so it mixes old with missing.
 - Do not count every `unknown` in the answer. It also lists fields for signals that are not shipping, such as
@@ -116,9 +117,9 @@ requested fix worked, so do not report it as this number.
 | `allow` decisions with `managementHealthState` as `unknown` or `localAuthorityState` as `unverified` | `____` of `____` `allow` decisions | Measured, only if there are `allow` decisions |
 
 **First check that there is something to test.** If no decision was `allow`, write "nothing to test" in both
-rows. `0` of `0` is not a pass. With the Graph connector this is always the case today: it does not read
-`deviceEncrypted` or `osSupported`, so `criticalSignalsPresent` is always `false` and the engine turns every
-`allow` into `step_up`. Before these rows can test anything, the live source has to supply both of those fields.
+rows. `0` of `0` is not a pass. With the Graph connector this is always the case when
+`SIGNALGRID_ESTATE_MIN_OS` is not set: `osSupported` is then never known, so `criticalSignalsPresent` is always
+`false` and no device gets `allow`. Set it before the pilot, or these rows cannot test anything.
 
 The pilot page sets the target for unknown-to-trusted escapes at zero. When there are `allow` decisions, the
 first row must be zero; if it is not, stop and report it as a fault. The second row can be more than zero.
@@ -163,7 +164,7 @@ Every path below is in this repository.
 | The evidence is saved when the decision is made | `lib/signalgrid-core/src/decision.ts`, `buildSnapshot` and `putSnapshot` |
 | The values that mean "missing" | `lib/signalgrid-core/src/types.ts`, `ComplianceState`, `Freshness`, `ManagementHealthState`, `LocalAuthorityGrantState` |
 | The only served source that can report `live` is the Graph connector | `artifacts/api-server/src/lib/core.ts`, `buildCore` and `resolveGraphPostureConnector` |
-| The Graph connector does not supply `deviceEncrypted`, `osSupported`, `managementHealthState` or `localAuthorityState`, and records an unknown account or management state as `false` | `lib/integrations/src/integrations/graph/estate.ts`, `toEstateSubjects` |
+| The Graph connector supplies `deviceEncrypted` only when it is true and `osSupported` only against the version the operator declared, does not supply `managementHealthState` or `localAuthorityState`, and records an unknown account or management state as `false` | `lib/integrations/src/integrations/graph/estate.ts`, `toEstateSubjects` |
 | A fact the source did not read stays `unknown` in the evidence | `lib/signalgrid-core/src/connector.ts`, `runPostureSync` |
 | `criticalSignalsPresent` is `false` when encryption or OS support is unknown | `lib/signalgrid-core/src/evidence.ts`, `deriveCriticalSignalsPresent` |
 | `criticalSignalsPresent` is also `false` for stale evidence, and does not cover management health or local authority | `lib/signalgrid-core/src/evidence.ts`, `deriveCriticalSignalsPresent` |

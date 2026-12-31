@@ -432,6 +432,64 @@ async function main(): Promise<void> {
       ok(`with ${ruleName}, a device listed twice is never answered milder than one of its rows alone${refresh ? ", after a refresh too" : ""}`, milder.length === 0, milder.slice(0, 6).join(" | "));
     }
   }
+  // The same for every fact a row states: the shipped rules, then one customer deny rule at a time against each value of each fact.
+  const hoursBefore = (hours: number) => new Date(Date.parse(CLOCK_ISO) - hours * 3_600_000).toISOString();
+  const rowKinds: [string, Record<string, unknown>][] = [...worlds, ["compliance unread", { ...good, complianceState: undefined }], ["in grace", { ...good, complianceState: "inGracePeriod" }], ["management unread", { ...good, managementState: undefined }],
+    ["check-in 2 days ago", { ...good, lastSyncDateTime: hoursBefore(48) }], ["check-in 2 months ago", { ...good, lastSyncDateTime: hoursBefore(24 * 60) }], ["never checked in", { ...good, lastSyncDateTime: undefined }],
+    ["check-in in the future", { ...good, lastSyncDateTime: hoursBefore(-5) }], ["jailbroken", { ...good, jailBroken: "True" }], ["encryption unread", { ...good, isEncrypted: undefined }],
+    ["person disabled", { ...good, person: { identityStatus: "disabled" } }], ["person not found", { ...good, person: { identityStatus: "unknown" } }], ["person at risk", { ...good, person: { userRisk: "high" } }],
+    ["another, disabled person", { ...good, userId: "u2", person: { subjectId: "u2", identityStatus: "disabled" } }]];
+  const each = (field: string, values: readonly unknown[], as: "in" | "equals") => values.map((value) => ({ field, [as]: as === "in" ? [value] : value }) as unknown as PolicyRuleSpec["match"][number]);
+  const factRules = [...each("deviceCompliance", ["compliant", "non_compliant", "unknown"], "in"), ...each("postureFreshness", ["fresh", "stale", "expired", "missing", "unknown"], "in"),
+    ...each("ownerType", ["corporate", "personal", "shared", "unknown"], "in"), ...["deviceManaged", "osSupported", "deviceEncrypted", "identityEnabled"].flatMap((field) => each(field, [true, false, "unknown"], "equals")),
+    ...each("criticalSignalsPresent", [true, false], "equals")];
+  const personOf = (row: Record<string, unknown>) => String(row.userId);
+  // One decision for each person and workflow; every rule set then judges the evidence that decision was made on, with the evaluator that made it.
+  const underEachRule = async (rows: Record<string, unknown>[], when: "start" | "refresh" | "30 hours later" | "80 hours later") => {
+    let now = CLOCK_ISO;
+    const read = async (devices: Record<string, unknown>[]) => toEstateSubjects((await new GraphPostureConnector({ accessToken: "t" }, createMockGraphTransport({ users: ["u1", "u2"].map((id) => ({ id, accountEnabled: true })),
+      devices: devices as unknown as GraphManagedDeviceRaw[], riskyUsers: [], expectedToken: "t" })).fetchPosture(CLOCK_ISO)).map((signal, i) => ({ ...signal, ...(devices[i]!.person as Partial<GraphPostureSignal> | undefined) })), { minimumOsVersions: parseMinimumOsVersions("ios=18.0") ?? undefined, sharedEnrollmentProfiles: ["ward"] }).subjects;
+    const subjects = await read(rows);
+    const people = [...new Set(rows.map(personOf))];
+    const estate = SignalGridCore.fromEstate({ now: () => new Date(now) }, { ...spec(when === "refresh" ? await read(people.map((userId) => ({ ...good, userId }))) : subjects, "fixture"), shiftContextSource: "none" });
+    if (when === "refresh") estate.refreshEstatePosture(subjects.map((s) => ({ ...s.posture, identityRef: s.identity.externalRef, deviceRef: s.device.externalRef, ownerType: s.device.ownerType, otherOwnerTypes: s.device.otherOwnerTypes, identityState: s.identity.state })));
+    if (when === "30 hours later" || when === "80 hours later") now = hoursBefore(when === "30 hours later" ? -30 : -80);
+    const policy = estate.listPolicies(OWNER)[0]!;
+    const active = estate.listPolicyVersions(OWNER, policy.id).find((v) => v.id === policy.activeVersionId)!;
+    const versions = [undefined, ...factRules].map((against) => against === undefined ? active : { ...active, rules: [...active.rules, { id: "customer-rule", description: "A customer's own rule.", match: [against], outcome: "deny" as const, reasonCode: "CUSTOMER_DENIED", severity: "high" as const }] });
+    return new Map(people.map((identityRef) => {
+      const asked = ["shared-device-session", "med-admin"].map((workflowKey) => estate.evaluate(OPERATOR, { identityRef, deviceRef: "d1", workflowKey }));
+      const answers = versions.map((version) => asked.map((decision) => RANK.indexOf(evaluatePolicy(version, estate.getSnapshot(OWNER, decision.evidenceSnapshotId).evidence).outcome)));
+      if (asked.some((decision, w) => RANK.indexOf(decision.outcome) !== answers[0]![w])) throw new Error("the evidence does not give the answer the decision gave");
+      return [identityRef, answers] as const;
+    }));
+  };
+  for (const when of ["start", "refresh", "30 hours later", "80 hours later"] as const) {
+    const alone = new Map(await Promise.all(rowKinds.map(async ([name, row]) => [name, (await underEachRule([row], when)).get(personOf(row))!] as const)));
+    const milder: string[] = [];
+    let compared = 0;
+    for (const [a, rowA] of rowKinds) for (const [b, rowB] of rowKinds) {
+      const pair = await underEachRule([rowA, rowB], when);
+      for (const [name, row] of [[a, rowA], [b, rowB]] as const) pair.get(personOf(row))!.forEach((answer, r) => answer.forEach((o, w) => {
+        compared += 1;
+        if (o < alone.get(name)![r]![w]!) milder.push(`${a}+${b} under ${r === 0 ? "the shipped rules" : JSON.stringify(factRules[r - 1])}: ${RANK[o]}, ${name} alone ${RANK[alone.get(name)![r]![w]!]}`);
+      }));
+    }
+    ok(`every pair of ${rowKinds.length} kinds of row, under the shipped rules and a customer's deny rule against each of ${factRules.length} values, is never milder than either row alone (${when}, ${compared} comparisons)`,
+      compared === rowKinds.length ** 2 * (factRules.length + 1) * 4 && milder.length === 0, `${milder.length}: ${milder.slice(0, 5).join(" | ")}`);
+    const later = rowKinds.find(([name]) => name === "check-in in the future")![1];
+    const two = await Promise.all([[good, later], [later, good], [later]].map(async (rows) => (await underEachRule(rows, when)).get("u1")![0]!));
+    ok(`a good row beside one whose check-in lies in the future is answered as strictly as that row alone, with the shipped rules (${when})`, two.every((answer) => answer.join() === two[2]!.join()), two.join(" | "));
+  }
+  // What earlier rows said ends with the listing that said it: listed once again and good, the device is trusted again.
+  const readOnce = async (devices: Record<string, unknown>[]) => toEstateSubjects(await new GraphPostureConnector({ accessToken: "t" }, createMockGraphTransport({ users: [{ id: "u1", accountEnabled: true }],
+    devices: devices as unknown as GraphManagedDeviceRaw[], riskyUsers: [], expectedToken: "t" })).fetchPosture(CLOCK_ISO), { minimumOsVersions: parseMinimumOsVersions("ios=18.0") ?? undefined }).subjects;
+  const relisted = SignalGridCore.fromEstate(fixedClock(CLOCK_ISO), { ...spec(await readOnce([good, { ...good, complianceState: "noncompliant" }]), "fixture"), shiftContextSource: "none" });
+  const askAgain = () => relisted.evaluate(OPERATOR, { identityRef: "u1", deviceRef: "d1", workflowKey: "shared-device-session" });
+  const whileTwice = askAgain().outcome;
+  relisted.refreshEstatePosture((await readOnce([good])).map((s) => ({ ...s.posture, identityRef: s.identity.externalRef, deviceRef: s.device.externalRef, ownerType: s.device.ownerType, identityState: s.identity.state })));
+  const listedOnce = askAgain();
+  ok("listed once again, a device keeps nothing of what its earlier rows said", whileTwice !== "allow" && listedOnce.outcome === "allow" && relisted.getSnapshot(OWNER, listedOnce.evidenceSnapshotId).evidence.retainedAccusations === undefined, `${whileTwice} then ${listedOnce.outcome}`);
   const enabledRow = { id: "u1", accountEnabled: true };
   const disabledRow = { id: "u1", accountEnabled: false };
   for (const [name, answer, want] of [

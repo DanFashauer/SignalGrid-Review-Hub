@@ -19,14 +19,14 @@ import type { GraphPostureSignal } from "./types";
  *   - `in_grace_period`, `missing` and `unknown` compliance never read as
  *     compliant; only `compliant` does, and only `unknown`/`missing` stay unknown;
  *   - only `managed` reads as managed; `retire_pending` and `unknown` do not;
- *   - a device listed more than once keeps the strictest of its rows, whatever their order: managed only
+ *   - a device listed more than once keeps the strictest of its rows, whatever their order, and hands on
+ *     what each row says, so a rule against any of it still fires: managed only
  *     when every row says so, the worst compliance, the oldest sync, and none when one row's is unreadable;
- *     personal when any row says so, and an unknown owner when the rows disagree in another way, with
- *     every other reading handed on, so a rule against one still fires; a supported OS only when every row's version reads as supported;
+ *     personal when any row says so, and an unknown owner when the rows disagree in another way; a supported OS only when every row's version reads as supported;
  *   - encryption is handed on only when Graph says exactly `true` for a device whose
  *     owner is known and that is listed once. Anything else, a reported `false` included,
  *     stays absent: the core evaluates absent as "unknown", and allow refuses it for every workflow tier;
- *   - a person is `enabled` only when every row that names them says enabled AND reads their
+ *   - a person's rows are handed on in the same way. A person is `enabled` only when every row that names them says enabled AND reads their
  *     risk as `none` or `low`. A flagged or unread risk makes the PERSON unknown, so it stops
  *     an allow on every device, a colleague's or a shared one included, not only on their own;
  *   - OS support is the operator's declared line per operating system compared with
@@ -136,12 +136,14 @@ export function toEstateSubjects(
   let skippedOwnerless = 0;
   const rows = new Map<string, GraphPostureSignal[]>();
   const people = new Map<string, IdentityState>();
+  const personRows = new Map<string, (boolean | "unknown")[]>();
   for (const signal of signals) {
     const { subjectId, identityStatus, userRisk } = signal;
     rows.set(deviceKey(signal), [...(rows.get(deviceKey(signal)) ?? []), signal]);
     if (subjectId === null) continue;
     const vouched = identityStatus === "enabled" && !isLowRisk(userRisk) ? "unknown" : identityStatus;
     people.set(subjectId, strictestIdentity([people.get(subjectId) ?? "enabled", vouched]));
+    personRows.set(subjectId, [...(personRows.get(subjectId) ?? []), identityStatus !== "enabled" ? false : vouched === "enabled" ? true : "unknown"]);
   }
   for (const signal of signals) {
     if (signal.subjectId === null) {
@@ -154,7 +156,16 @@ export function toEstateSubjects(
     const ownerType = strictestOwner(owners);
     const otherOwnerTypes = [...new Set(owners)].filter((owner) => owner !== ownerType).sort();
     const encrypted = signal.encrypted === true && ownerType !== "unknown" && listed.length === 1;
-    const osSupported = allSupported(listed.map((row) => readOsSupported(row, options.minimumOsVersions)));
+    const supported = listed.map((row) => readOsSupported(row, options.minimumOsVersions));
+    const osSupported = allSupported(supported);
+    const said = personRows.get(signal.subjectId) ?? [];
+    const each = listed.map((row, i) => ({
+      managed: row.deviceManagementState === "managed",
+      compliance: worstCompliance([row]),
+      encrypted: row.encrypted === true && owners[i] !== "unknown" ? true : undefined,
+      osSupported: supported[i],
+      lastSyncAt: oldestSync([row]),
+    }));
     subjects.push({
       identity: {
         externalRef: signal.subjectId,
@@ -172,12 +183,14 @@ export function toEstateSubjects(
         managementAgent: managed ? "intune" : "unknown",
       },
       posture: {
-        identityEnabled: signal.identityStatus === "enabled",
+        identityEnabled: !said.includes(false),
+        ...(said.length > 1 ? { personRows: said } : {}),
         managed,
         compliance: worstCompliance(listed),
         ...(encrypted ? { encrypted } : {}),
         ...(osSupported === undefined ? {} : { osSupported }),
         lastSyncAt: oldestSync(listed),
+        ...(listed.length > 1 ? { rows: each } : {}),
         sourceReference: `${signal.sourceSystem}:managedDevices#${signal.deviceId}`,
       },
     });

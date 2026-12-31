@@ -12,9 +12,9 @@
 //   1. Subjects come from the posture read. A device the source reported with no
 //      resolvable owner is skipped and COUNTED; a subject the source never
 //      reported is `not_found` to `evaluate`, never guessed.
-//   2. Graph reads no encryption or OS-support fact, so the core holds none, and
-//      `allow` never fires for any estate subject: every verdict is step_up,
-//      restrict or deny. A disabled identity and an unknown-compliance device
+//   2. The fixture devices carry no encryption fact and no OS version is declared, so
+//      the core holds neither, and `allow` never fires for any of them: every verdict
+//      is step_up, restrict or deny. A disabled identity and an unknown-compliance device
 //      are never allowed; a disabled identity is denied or restricted outright.
 //   3. Not a demo core: `demoApiKeys()` refuses (403), `isDemo()` is false, and
 //      a demo-shaped or short principal token is refused at build time.
@@ -24,21 +24,33 @@
 //   5. Deterministic: two builds on the same clock and the same read produce the
 //      same decision ids and the same verdicts.
 //
-// --self-test plants a loosening in the Graph→estate mapping (an unknown
-// compliance state read as compliant) and shows claim 2's check catches it.
+// --self-test plants loosenings in the Graph→estate mapping (`plantLoosening`) and
+// passes only if each one fails the check that is there for it (`CATCHES`):
+//   - unknown compliance read as compliant: claim 2.
 import { CoreError, SignalGridCore, fixedClock, type EstateSpec, type EstateSubject } from "@workspace/signalgrid-core";
-import { createFixtureGraphPostureConnector, toEstateSubjects, type GraphPostureSignal } from "@workspace/integrations/graph";
+import {
+  createFixtureGraphPostureConnector,
+  toEstateSubjects,
+  type GraphPostureSignal,
+} from "@workspace/integrations/graph";
 
 const SELF_TEST = process.argv.includes("--self-test");
 const CLOCK_ISO = "2026-06-16T12:00:00.000Z";
 let checks = 0;
 let failed = 0;
+const failedNames: string[] = [];
+const UNKNOWN_COMPLIANCE_CHECK = "an unknown-compliance device is never allowed (the policy's own rule decides between step_up and restrict)";
+/** The checks that must fail under --self-test, one for each planted loosening. */
+const CATCHES = [
+  UNKNOWN_COMPLIANCE_CHECK,
+];
 function ok(name: string, cond: boolean, detail = ""): void {
   checks += 1;
   if (cond) {
     console.log(`  ok — ${name}`);
   } else {
     failed += 1;
+    failedNames.push(name);
     console.log(`  FAIL — ${name}${detail ? `: ${detail}` : ""}`);
   }
 }
@@ -99,7 +111,7 @@ async function main(): Promise<void> {
   ok("a disabled identity is denied or restricted, never merely stepped up", disabled.length > 0 && disabled.every((s) => ["deny", "restrict"].includes(verdicts.get(s.device.externalRef)!)),
     disabled.map((s) => `${s.device.externalRef}=${verdicts.get(s.device.externalRef)}`).join(" "));
   const unknownCompliance = mapped.subjects.filter((s) => s.posture.compliance === "unknown");
-  ok("an unknown-compliance device is never allowed (the policy's own rule decides between step_up and restrict)", unknownCompliance.length > 0 && unknownCompliance.every((s) => verdicts.get(s.device.externalRef) !== "allow"),
+  ok(UNKNOWN_COMPLIANCE_CHECK, unknownCompliance.length > 0 && unknownCompliance.every((s) => verdicts.get(s.device.externalRef) !== "allow"),
     unknownCompliance.map((s) => `${s.device.externalRef}=${verdicts.get(s.device.externalRef)}`).join(" "));
   const nonCompliantFromGrace = signals.filter((s) => s.deviceComplianceState === "in_grace_period" && s.subjectId !== null);
   ok("in_grace_period never maps to compliant", nonCompliantFromGrace.every((s) => mapped.subjects.find((m) => m.device.externalRef === s.deviceId)?.posture.compliance === "non_compliant"));
@@ -144,17 +156,18 @@ async function main(): Promise<void> {
   // The line check-proof-counts.mjs reads to hold "(N checks)" in the docs against the proof.
   console.log(`summary=${failed === 0 ? "pass" : "fail"} (${checks - failed}/${checks})`);
   if (SELF_TEST) {
-    if (failed > 0) {
-      console.log("self-test: the planted loosening (unknown compliance read as compliant) was CAUGHT — the proof can fail.");
+    const missed = CATCHES.filter((name) => !failedNames.includes(name));
+    if (missed.length === 0) {
+      console.log(`self-test: every planted loosening (${CATCHES.length}) was CAUGHT by its own check — the proof can fail.`);
       process.exit(0);
     }
-    console.log("self-test: the planted loosening was NOT caught — the proof cannot fail.");
+    console.log(`self-test: a planted loosening was NOT caught — the proof cannot fail: ${missed.join("; ")}`);
     process.exit(1);
   }
   process.exit(failed > 0 ? 1 : 0);
 }
 
-/** Self-test mutation: an unknown compliance state read as compliant — the loosening claim 2 exists to catch. */
+/** Self-test mutations: the loosenings that the checks in `CATCHES` exist to catch. */
 function plantLoosening(signals: readonly GraphPostureSignal[]): ReturnType<typeof toEstateSubjects> {
   const mapped = toEstateSubjects(signals);
   for (const subject of mapped.subjects) {

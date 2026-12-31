@@ -129,6 +129,9 @@ router.post("/v1/authorize", async (req: Request, res: Response, next: NextFunct
   try {
     const body = parseEvaluate(req.body);
     const result = core.evaluate(token(req), body);
+    // Read before the first await: the memory keeps a bounded number of decisions, so another
+    // request may push this one out while its save is still running.
+    const basis = core.decisionBasis(token(req), result.decisionId);
     decisionsTotal.inc({ outcome: result.outcome });
     const store = getDecisionStore();
     if (store) {
@@ -143,7 +146,7 @@ router.post("/v1/authorize", async (req: Request, res: Response, next: NextFunct
         assist: result.outcome,
         decisionId: result.decisionId,
         reasons: result.reasonCodes,
-        basis: core.decisionBasis(token(req), result.decisionId),
+        basis,
       }),
     );
   } catch (err) {

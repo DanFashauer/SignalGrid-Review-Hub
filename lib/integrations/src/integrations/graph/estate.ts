@@ -98,8 +98,14 @@ function worstCompliance(rows: readonly GraphPostureSignal[]): "compliant" | "no
 function oldestSync(rows: readonly GraphPostureSignal[]): string | null {
   const times = rows.map((row) => row.deviceLastSeenAt);
   if (times.length === 1) return times[0] ?? null;
-  const readable = times.filter((time): time is string => typeof time === "string" && !Number.isNaN(Date.parse(time)));
-  return readable.length === times.length ? readable.reduce((a, b) => (Date.parse(b) < Date.parse(a) ? b : a)) : null;
+  let oldest: string | null = null;
+  let oldestMs = Number.POSITIVE_INFINITY;
+  for (const time of times) {
+    const ms = typeof time === "string" ? Date.parse(time) : Number.NaN;
+    if (!Number.isFinite(ms)) return null;
+    if (ms < oldestMs) [oldest, oldestMs] = [time, ms];
+  }
+  return oldest;
 }
 
 /** Unread, hidden, medium, high: none of these is low. */

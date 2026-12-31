@@ -120,6 +120,7 @@ const STEPS = [
   { name: "Proof: link-usability (associated vs usable — the network link's expiry, gated)", cmd: ["pnpm", "run", "proof:link-usability"] },
   { name: "Proof: task-exception (WMS/task-plane exceptions, gated)", cmd: ["pnpm", "run", "proof:task-exception"] },
   { name: "Proof: telemetry-up", cmd: ["pnpm", "run", "proof:telemetry-up"] },
+  { name: "Routine-silence alarm self-test (one comment per outage, one when it is over)", cmd: ["node", "scripts/routine-silence-alarm.mjs", "--self-test"] },
 ];
 
 // ── Membership enforcement, before anything runs ────────────────────────────

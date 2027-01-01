@@ -24,9 +24,10 @@
 //      pg_restore replaces anything, proven by a sentinel row on the live ledger
 //      that a restore would have erased.
 
-import { mkdtemp, readFile, writeFile, rm } from "node:fs/promises";
+import { execFileSync } from "node:child_process";
+import { mkdtemp, mkdir, readdir, readFile, writeFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { delimiter, join } from "node:path";
 
 import {
   appendAuditRecord,
@@ -41,6 +42,7 @@ import {
   verifyBackup,
   describeDatabase,
   manifestPathFor,
+  passwordOutOfUrl,
   BackupError,
 } from "./lib/backup";
 import { requireDisposableCluster } from "./lib/db-guard";
@@ -178,6 +180,106 @@ async function main() {
       acceptedGood = false;
     }
     check("a good archive is ACCEPTED (the verifier is not simply refusing everything)", acceptedGood);
+
+    // ── The password never travels as an argument ───────────────────────────
+    // Arguments are readable by every account on the server. Stand-ins on PATH record
+    // what each client was handed, then run the real tool.
+    const bin = join(workdir, "bin");
+    const seen = join(workdir, "seen");
+    await mkdir(bin);
+    await mkdir(seen);
+    for (const tool of ["pg_dump", "pg_restore"]) {
+      const real = execFileSync("sh", ["-c", `command -v ${tool}`], { encoding: "utf8" }).trim();
+      await writeFile(
+        join(bin, tool),
+        // One file per call, NUL-separated: a password may hold any other character.
+        `#!/bin/sh\nprintf '%s\\0' ${tool} "$PGPASSWORD" "$@" > '${seen}'/${tool}.$$\nexec '${real}' "$@"\n`,
+        { mode: 0o755 },
+      );
+    }
+    const path = process.env.PATH;
+    process.env.PATH = `${bin}${delimiter}${path}`;
+    try {
+      await createBackup(url!, archive, "2026-08-08T00:00:00Z");
+      await restoreBackup(url!, archive);
+    } finally {
+      process.env.PATH = path;
+    }
+    const calls = async () =>
+      Promise.all(
+        (await readdir(seen)).map(async (file) => {
+          const [name, env, ...args] = (await readFile(join(seen, file), "utf8")).split("\0").slice(0, -1);
+          return { name, env, args };
+        }),
+      );
+    // The literal cases below pin the helper; this pins that both calls use it.
+    const password = passwordOutOfUrl(url!).env.PGPASSWORD ?? "";
+    const handed = (await calls()).filter(({ args }) => args.some((arg) => arg.includes("://")));
+    check(
+      "pg_dump and pg_restore were both handed the database address",
+      ["pg_dump", "pg_restore"].every((tool) => handed.some(({ name }) => name === tool)),
+    );
+    check(
+      "no argument to either carries a password",
+      handed.every(({ args }) => args.every((arg) => !/:\/\/[^/\s]*:[^/\s]*@|[?&]password=/.test(arg))),
+    );
+    check("each is given the password in its environment instead", handed.every(({ env }) => env === password));
+
+    await rm(seen, { recursive: true });
+    await mkdir(seen);
+    execFileSync(join(bin, "pg_dump"), ["--version"], { env: { ...process.env, PGPASSWORD: "a|b\nc" } });
+    const [odd] = await calls();
+    check("the stand-in records a password holding a pipe and a newline exactly", odd?.env === "a|b\nc");
+
+    // An inherited PGSERVICE would refuse every made-up password below.
+    const serviceBefore = process.env.PGSERVICE;
+    const refusesService = (address: string) => {
+      try {
+        passwordOutOfUrl(address);
+        return false;
+      } catch (e) {
+        return e instanceof BackupError && !String(e).includes("made-up");
+      }
+    };
+    try {
+      delete process.env.PGSERVICE;
+      const split = passwordOutOfUrl("postgres://sg:a%40%7C@db:5432/x?sslmode=require");
+      check(
+        "an encoded password is decoded, and the rest of the address is untouched",
+        split.url === "postgres://sg@db:5432/x?sslmode=require" && split.env.PGPASSWORD === "a@|",
+      );
+      const param = passwordOutOfUrl("postgresql://sg@/x?host=%2Frun%2Fpg&password=p%2Bq");
+      check(
+        "a password given as a parameter is taken out too",
+        param.url === "postgresql://sg@/x?host=%2Frun%2Fpg" && param.env.PGPASSWORD === "p+q",
+      );
+      check(
+        "the parameter wins over a password in the userinfo",
+        passwordOutOfUrl("postgres://sg:one@db/x?password=two").env.PGPASSWORD === "two",
+      );
+
+      check("a password with service= is refused", refusesService("postgres://sg:made-up@db/x?service=s"));
+      check(
+        "a service without a password passes through",
+        passwordOutOfUrl("postgres://sg@db/x?service=s").url === "postgres://sg@db/x?service=s",
+      );
+      process.env.PGSERVICE = "s";
+      check("a password with PGSERVICE set is refused", refusesService("postgres://sg@db/x?password=made-up"));
+    } finally {
+      if (serviceBefore === undefined) delete process.env.PGSERVICE;
+      else process.env.PGSERVICE = serviceBefore;
+    }
+
+    let unreadable: unknown;
+    try {
+      passwordOutOfUrl("host=db password=made-up");
+    } catch (e) {
+      unreadable = e;
+    }
+    check(
+      "an address that cannot be taken apart is refused, without echoing it",
+      unreadable instanceof BackupError && !String(unreadable).includes("made-up"),
+    );
 
     // ── Archive shape: foreign machinery is refused UP FRONT ────────────────
     // The archive is checksum-valid and manifest-valid — it is the SHAPE that is

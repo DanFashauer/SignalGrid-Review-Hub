@@ -1,0 +1,16 @@
+{
+  "id": "2027-01-01-pr-3349-waits-for-the-owner",
+  "raisedAt": "2027-01-01T14:56:35.371Z",
+  "origin": "cloud",
+  "doing": "Landing pull request #3349",
+  "blockedBy": "The wider code scan changes a workflow and waits for the owner's release.",
+  "need": "The owner's release of pull request #3349",
+  "whoCanUnblock": "owner",
+  "domain": "",
+  "status": "open",
+  "routedTo": null,
+  "where": "PR #3349",
+  "covers": [
+    "pr-idle:3349"
+  ]
+}

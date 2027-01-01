@@ -16,7 +16,6 @@
 //   SIGNALGRID_FAKE_PG_READ_LOG        a file that gets one line per page read (how many walks ran)
 //   SIGNALGRID_FAKE_PG_FAIL_AFTER_SEQ  a page starting at or past this seq THROWS (a database error mid-walk)
 //   SIGNALGRID_FAKE_PG_FAIL_DECISION_WRITE=1  the decision INSERT THROWS (an unwritable decision store)
-//   SIGNALGRID_FAKE_PG_DECISION_WRITE_DELAY_MS the decision INSERT answers after this many ms (a slow save)
 //   SIGNALGRID_FAKE_PG_TENANT_DELAY_MS the tenant-scoped read answers after this many ms (the window
 //                                      BEFORE the route reaches the walk)
 import { EventEmitter } from "node:events";
@@ -33,7 +32,6 @@ const sessions = [];
 const SESSION_COLUMNS = ["id", "tenant_id", "identity_ref", "device_ref", "workflow_key", "status", "outcome", "decision_id", "created_at", "last_seen_at", "expires_at", "reason_codes", "evidence_snapshot_id"];
 const tenantDelayMs = Number(process.env.SIGNALGRID_FAKE_PG_TENANT_DELAY_MS ?? 0);
 const failDecisionWrite = process.env.SIGNALGRID_FAKE_PG_FAIL_DECISION_WRITE === "1";
-const decisionWriteDelayMs = Number(process.env.SIGNALGRID_FAKE_PG_DECISION_WRITE_DELAY_MS ?? 0);
 const decisions = new Map();
 const snapshots = new Map();
 const DECISION_COLUMNS = { decisions: ["id", "tenant_id", "created_at", "outcome", "data"], evidence_snapshots: ["id", "tenant_id", "decision_id", "data"] };
@@ -62,7 +60,6 @@ async function query(sqlIn, params = []) {
   }
   if (sql.startsWith("INSERT INTO public.decisions")) {
     if (failDecisionWrite) throw new Error("fake-pg: planted decision write failure");
-    if (decisionWriteDelayMs > 0) await new Promise((r) => setTimeout(r, decisionWriteDelayMs));
     const [id, tenant_id, , , data] = params;
     if (decisions.has(id)) return { rows: [], rowCount: 0 };
     decisions.set(id, { tenant_id, data: JSON.parse(data) });

@@ -2660,25 +2660,6 @@ async function run() {
       server7f.kill("SIGTERM");
       server7f = undefined;
 
-      // A SLOW SAVE WITH ROOM FOR ONE DECISION IN MEMORY: while the first save runs, the
-      // other requests push its decision out. Every one must still get its own answer.
-      const PORT7I = await freePort();
-      const bootedI = await bootFakePg(PORT7I, seed, { SIGNALGRID_MAX_DECISIONS_PER_TENANT: "1", SIGNALGRID_FAKE_PG_DECISION_WRITE_DELAY_MS: "300" });
-      server7i = bootedI.child;
-      const together = await Promise.all(Array.from({ length: 4 }, async () => {
-        const res = await fetch(`http://localhost:${PORT7I}/api/v1/authorize`, {
-          method: "POST",
-          headers: { authorization: `Bearer ${KEYS.operator}`, "content-type": "application/json" },
-          body: JSON.stringify({ identityRef: "nurse.compliant", deviceRef: "ipad-ward-01", workflowKey: "clinical-session" }),
-        });
-        return { status: res.status, json: await res.json().catch(() => null) };
-      }));
-      check(`authorize: four at once, a slow save and room for one decision still answer all four (got ${together.map((r) => r.status).join()})`,
-        bootedI.up === true && together.every((r) => r.status === 200 && r.json?.basis === "sample" && typeof r.json?.assist === "string") &&
-        new Set(together.map((r) => r.json?.decisionId)).size === 4);
-      server7i.kill("SIGTERM");
-      server7i = undefined;
-
       // FAIL-CLOSED (#155): when the durable decision store cannot be written, the
       // session start FAILS — no session is handed out and no session.start row is
       // appended for a gate whose decision was never recorded.
@@ -2725,6 +2706,7 @@ async function run() {
           const of = () => saved.filter((row) => row.tenant === params[0]);
           if (/^SELECT data FROM ONLY public\\.decisions WHERE tenant_id = \\$1 ORDER BY/.test(sql)) return { rows: of().reverse().slice(0, params[1]).map((row) => ({ data: row.data })) };
           if (/^SELECT COUNT\\(\\*\\)::int AS n FROM ONLY public\\.decisions WHERE tenant_id = \\$1/.test(sql)) return { rows: [{ n: of().length }] };
+          if (process.env.TEST_SLOW_SAVE_MS && /^\\s*INSERT INTO public\\.decisions/.test(sql)) await new Promise((r) => setTimeout(r, Number(process.env.TEST_SLOW_SAVE_MS)));
           const done = await otherwise();
           if (/^\\s*INSERT INTO public\\.decisions/.test(sql)) saved.push({ tenant: params[1], data: JSON.parse(params[4]) });
           return done;
@@ -2760,6 +2742,25 @@ async function run() {
         listHBody?.source === "durable");
       server7h.kill("SIGTERM");
       server7h = undefined;
+
+      // A SLOW SAVE WITH ROOM FOR ONE DECISION IN MEMORY: while the first save runs, the
+      // other requests push its decision out. Every one must still get its own answer.
+      const PORT7I = await freePort();
+      const bootedI = await bootFakePg(PORT7I, seed, { SIGNALGRID_MAX_DECISIONS_PER_TENANT: "1", TEST_SLOW_SAVE_MS: "300" }, listRegister);
+      server7i = bootedI.child;
+      const together = await Promise.all(Array.from({ length: 4 }, async () => {
+        const res = await fetch(`http://localhost:${PORT7I}/api/v1/authorize`, {
+          method: "POST",
+          headers: { authorization: `Bearer ${KEYS.operator}`, "content-type": "application/json" },
+          body: JSON.stringify({ identityRef: "nurse.compliant", deviceRef: "ipad-ward-01", workflowKey: "clinical-session" }),
+        });
+        return { status: res.status, json: await res.json().catch(() => null) };
+      }));
+      check(`authorize: four at once, a slow save and room for one decision still answer all four (got ${together.map((r) => r.status).join()})`,
+        bootedI.up === true && together.every((r) => r.status === 200 && r.json?.basis === "sample" && typeof r.json?.assist === "string") &&
+        new Set(together.map((r) => r.json?.decisionId)).size === 4);
+      server7i.kill("SIGTERM");
+      server7i = undefined;
     } finally {
       server7a?.kill("SIGTERM");
       server7b?.kill("SIGTERM");

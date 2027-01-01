@@ -17,6 +17,7 @@ import https from "node:https";
 import net from "node:net";
 import os from "node:os";
 import { dirname, join, resolve } from "node:path";
+import { createSecureContext } from "node:tls";
 import { fileURLToPath } from "node:url";
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -73,14 +74,15 @@ async function start(extra = {}) {
   const profile = /profile for the iPhone: (.+)/.exec(out)[1];
   const dir = dirname(profile);
   // Every question below is asked with what the start file gives the app, nothing else.
-  return { child, exit: within(exit), port, device: given(dir, "DEVICE_REF"), token: given(dir, "BACKEND_BEARER_TOKEN"), apiPort: () => Number(/server on 127\.0\.0\.1:(\d+)/.exec(out)?.[1]), dir, profile, out: () => out };
+  const trust = createSecureContext({ ca: readFileSync(join(dir, "ca.pem")) });
+  return { child, exit: within(exit), port, trust, device: given(dir, "DEVICE_REF"), token: given(dir, "BACKEND_BEARER_TOKEN"), apiPort: () => Number(/server on 127\.0\.0\.1:(\d+)/.exec(out)?.[1]), dir, profile, out: () => out };
 }
 
 /** What the app sends: a question as JSON, with this run's token and its own device number. */
 const ask = (run, path, body, { device, token = run.token } = {}) =>
   new Promise((done, reject) => {
     const req = https.request({
-      host: ADDRESS, port: run.port, ca: readFileSync(join(run.dir, "ca.pem")), servername: NAME, agent: false, timeout: 30_000,
+      host: ADDRESS, port: run.port, secureContext: run.trust, servername: NAME, agent: false, timeout: 30_000,
       path: `/api/v1/${path}`, method: body ? "POST" : "GET",
       headers: { authorization: `Bearer ${token}`, "content-type": "application/json", ...(device ? { "x-device-id": device } : {}) },
     }, (res) => {

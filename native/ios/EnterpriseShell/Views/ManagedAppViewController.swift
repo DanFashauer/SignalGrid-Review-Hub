@@ -11,8 +11,8 @@ import WebKit
 final class ManagedAppViewController: UIViewController {
     private let app: EnterpriseApp
     private let url: URL
-    /// Persona-scoped host allowlist for this contained browser. `nil`/empty means
-    /// the persona set no web restriction (navigation is unrestricted, as before).
+    /// Persona-scoped host allowlist for this contained browser. `nil`/empty adds no
+    /// host: the browser then keeps to the site it was opened with (`permittedHosts`).
     private let allowedDomains: [String]?
     /// Persona copy/paste policy. When false, selection + copy are disabled inside
     /// the managed page (review finding): wiping the pasteboard at teardown does not

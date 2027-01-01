@@ -152,9 +152,6 @@ final class OIDCAuthService: NSObject {
         
         request.httpBody = try JSONSerialization.data(withJSONObject: body)
         
-        // SECURITY: Sign the request
-        SecurityManager.shared.signRequest(&request, body: request.httpBody)
-        
         let (data, response) = try await secureSession.data(for: request)
         
         guard let httpResponse = response as? HTTPURLResponse else {

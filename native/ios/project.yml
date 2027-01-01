@@ -72,6 +72,7 @@ targets:
       - path: EnterpriseShell/Services/DecisionService.swift
       - path: EnterpriseShell/Services/ManagedAppContainment.swift
       - path: EnterpriseShell/Services/CertificatePinning.swift
+      - path: EnterpriseShell/Services/BLEBadgeReaderProvider.swift
       - path: EnterpriseShell/Services/IdleLimit.swift
       - path: EnterpriseShell/Services/SignalContext.swift
       - path: EnterpriseShell/Services/DecisionContinuity.swift
@@ -88,6 +89,9 @@ targets:
       base:
         # The hermetic test bundle keeps a literal id; it never installs on a device.
         PRODUCT_BUNDLE_IDENTIFIER: com.enterprise.shell.tests
+        # Leaves the CoreBluetooth half of BLEBadgeReaderProvider.swift out of this
+        # bundle. Package.swift defines the same condition; the app target never does.
+        SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited) HERMETIC_TESTS"
         GENERATE_INFOPLIST_FILE: "YES"
         SWIFT_VERSION: "5.9"
         TARGETED_DEVICE_FAMILY: "1,2"

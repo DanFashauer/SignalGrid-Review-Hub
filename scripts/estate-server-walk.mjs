@@ -2,6 +2,7 @@
 // The server started the way a customer would start it, in one command.
 //
 //   pnpm run walk:estate-server                the walk (a local Postgres, or DATABASE_URL
+//                                              of a server that holds no migrated database,
 //                                              with SIGNALGRID_DB_DISPOSABLE=1)
 //   pnpm run walk:estate-server --self-check   the walk against a pretend server: it can fail
 //
@@ -191,7 +192,9 @@ function pnpm(args, env) {
 export async function real({ say = console.log, entry, build = true } = {}) {
   const database = await startDatabase({ own });
   console.error(`database: ${database.where}`);
-  await pnpm(["run", "db:migrate"], { DATABASE_URL: database.url });
+  await pnpm(["run", "db:migrate"], { DATABASE_URL: database.url }).catch((e) => {
+    throw /ANOTHER database/.test(e.message) ? new Error("the server of DATABASE_URL already holds a migrated database, and the migration refuses a second one. Unset DATABASE_URL, and the walk starts a Postgres of its own") : e;
+  });
   if (build) await pnpm(["--filter", "@workspace/api-server", "run", "build"]);
   // As docs/DEPLOYMENT.md has it: migrate with the admin credential, serve as the runtime role.
   const graphToken = randomBytes(32).toString("hex");

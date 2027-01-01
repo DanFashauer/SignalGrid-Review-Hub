@@ -1,7 +1,10 @@
-// A database that lives for one run. With DATABASE_URL (as CI has it): a new database on
-// that server, dropped afterwards, so nothing already there is read or touched. Without
-// it: a whole Postgres from the local `initdb` and `postgres`, in a temporary folder,
-// removed afterwards.
+// A database that lives for one run. Without DATABASE_URL: a whole Postgres from the local
+// `initdb` and `postgres`, in a temporary folder, removed afterwards. With it: a new
+// database on that server, dropped afterwards, so nothing already there is read or touched.
+//
+// That server may not hold another database that was migrated: the migration refuses where
+// the runtime role has rights elsewhere. So not the server of a CI job that migrates its
+// own database; leave DATABASE_URL unset there.
 //
 // `runAs` sets a password on the runtime role, which the whole database server shares.
 // So a server named by DATABASE_URL must be declared disposable, as the persistence

@@ -45,7 +45,8 @@ function redactSecrets<T extends Record<string, unknown>>(meta: T): T {
   const redacted: Record<string, unknown> = {};
   for (const [key, value] of Object.entries(meta)) {
     const lowerKey = key.toLowerCase();
-    const isSecret = SECRET_KEYS.some((sk: string) => lowerKey.includes(sk));
+    // workflowKey names a declared workflow, not a credential; only this exact field is exempt.
+    const isSecret = key !== "workflowKey" && SECRET_KEYS.some((sk: string) => lowerKey.includes(sk));
     redacted[key] = isSecret ? "[REDACTED]" : redactValue(value);
   }
   return redacted as T;

@@ -188,7 +188,9 @@ function useRefreshFailed(): boolean {
 // One current entry across all three lists: of those that match, the longest
 // href, so /policies/new marks "New policy" and not also "Policies".
 function currentHref(location: string): string | undefined {
+  // "/" and the older decisions addresses show the sessions pages (see App.tsx).
+  const path = location === "/" || location === "/decisions" || location.startsWith("/decisions/") ? "/sessions" : location;
   return [...LAUNCH_NAV, ...PREVIEW_NAV, ...GRID_NAV]
-    .filter((e) => (e.match ? location.startsWith(e.match) : location === e.href))
+    .filter((e) => (e.match ? path.startsWith(e.match) : path === e.href))
     .sort((a, b) => b.href.length - a.href.length)[0]?.href;
 }

@@ -37,13 +37,18 @@ protocol IdentityProvider: AnyObject {
     /// - Parameters:
     ///   - credentials: Authentication credentials (badge ID, session token, etc.)
     ///   - persona: User persona from backend
-    /// - Returns: Authentication result with tokens
+    /// - Returns: Authentication result with tokens. Nothing of it is kept yet: the answer can
+    ///   come after its sign-in was dropped, when the phone is already somebody else's.
     func authenticate(credentials: AuthenticationCredentials, persona: Persona) async throws -> AuthenticationResult
+
+    /// Keep an authentication, so that the requests from now on carry it. Called on the main
+    /// thread, in one step with the check that its sign-in is still the running one.
+    func keep(_ result: AuthenticationResult) throws
 
     /// Refresh the current access token
     func refreshToken() async throws
 
-    /// Revoke the current authentication
+    /// Revoke an authentication. What is kept of another one stays.
     func revokeAuthentication(token: String) async throws
 
     /// Get the current access token (with automatic refresh if needed)
@@ -175,6 +180,13 @@ enum IdentityProviders {
     }
 }
 
+private extension ExpiryPolicy {
+    var date: Date? {
+        if case .expiresAt(let date) = self { return date }
+        return nil
+    }
+}
+
 // MARK: - OIDC Identity Provider
 
 /// OIDC-based identity provider (Microsoft Entra ID, Okta, Auth0, etc.)
@@ -183,14 +195,11 @@ final class OIDCIdentityProvider: IdentityProvider {
     var providerId: String { "oidc_\(UUID().uuidString.prefix(8))" }
     var displayName: String { "OIDC Provider" }
     var providerType: IdentityProviderType { .oidc }
-    var isAuthenticated: Bool { accessToken != nil || KeychainService.shared.getAccessToken() != nil }
-    var currentAccessToken: String? { accessToken ?? KeychainService.shared.getAccessToken() }
+    var isAuthenticated: Bool { currentAccessToken != nil }
+    var currentAccessToken: String? { kept.token ?? KeychainService.shared.getAccessToken() }
 
     private var config: IdentityProviderConfig?
-    private var accessToken: String?
-    private var refreshToken: String?
-    private var idToken: String?
-    private var tokenExpiresAt: Date?
+    private var kept = KeptSignIn()
 
     func configure(with config: IdentityProviderConfig) {
         self.config = config
@@ -242,28 +251,24 @@ final class OIDCIdentityProvider: IdentityProvider {
 
         let tokenResponse = try JSONDecoder().decode(TokenExchangeResponse.self, from: data)
 
-        // Store tokens
-        accessToken = tokenResponse.accessToken
-        idToken = tokenResponse.idToken
-        refreshToken = tokenResponse.refreshToken
-        tokenExpiresAt = Date().addingTimeInterval(TimeInterval(tokenResponse.expiresIn))
-
-        // Save to Keychain
-        try KeychainService.shared.saveTokens(
-            accessToken: tokenResponse.accessToken,
-            refreshToken: tokenResponse.refreshToken,
-            idToken: tokenResponse.idToken
-        )
-
         return AuthenticationResult(
             accessToken: tokenResponse.accessToken,
             refreshToken: tokenResponse.refreshToken,
             idToken: tokenResponse.idToken,
-            expiry: tokenExpiresAt.map(ExpiryPolicy.expiresAt) ?? .expiresAt(.distantPast),
+            expiry: .expiresAt(Date().addingTimeInterval(TimeInterval(tokenResponse.expiresIn))),
             userInfo: nil,
             persona: nil,
             providerSpecificData: ["token_type": tokenResponse.tokenType]
         )
+    }
+
+    func keep(_ result: AuthenticationResult) throws {
+        try KeychainService.shared.saveTokens(
+            accessToken: result.accessToken,
+            refreshToken: result.refreshToken,
+            idToken: result.idToken
+        )
+        kept.keep(result.accessToken, until: result.expiry.date)
     }
 
     func refreshToken() async throws {
@@ -276,12 +281,12 @@ final class OIDCIdentityProvider: IdentityProvider {
     }
 
     func revokeAuthentication(token: String) async throws {
-        accessToken = nil
-        refreshToken = nil
-        idToken = nil
-        tokenExpiresAt = nil
-
-        KeychainService.shared.clearSessionTokens()
+        await MainActor.run {
+            // After a restart of the app only the Keychain still knows the token.
+            if kept.forget(token) || KeychainService.shared.getAccessToken() == token {
+                KeychainService.shared.clearSessionTokens()
+            }
+        }
 
         // Notify backend of logout (no such route on the served surface; skipped
         // entirely when no backend is configured).
@@ -303,7 +308,7 @@ final class OIDCIdentityProvider: IdentityProvider {
 
     func getAccessToken() -> String? {
         // Check if token needs refresh
-        if let expiresAt = tokenExpiresAt,
+        if let expiresAt = kept.expiresAt,
            expiresAt.timeIntervalSinceNow < 300 {
             Task {
                 try? await refreshToken()
@@ -363,12 +368,13 @@ final class ControlPlaneSessionIdentityProvider: IdentityProvider {
     var providerId: String { "control_plane_session" }
     var displayName: String { "Control-plane session" }
     var providerType: IdentityProviderType { .controlPlaneSession }
-    var isAuthenticated: Bool { sessionId != nil }
-    var currentAccessToken: String? { sessionId }
+    var isAuthenticated: Bool { kept.token != nil }
+    var currentAccessToken: String? { kept.token }
 
-    private var sessionId: String?
+    /// Its token is the session id.
+    private var kept = KeptSignIn()
     /// The expiry the server (or the local session) last stated.
-    private(set) var expiresAt: Date?
+    var expiresAt: Date? { kept.expiresAt }
 
     func configure(with config: IdentityProviderConfig) {}
 
@@ -379,8 +385,6 @@ final class ControlPlaneSessionIdentityProvider: IdentityProvider {
         guard let expiry = ISO8601Wire.parse(credentials.additionalData?["expiresAt"]) else {
             throw IdentityProviderError.invalidConfiguration
         }
-        sessionId = token
-        expiresAt = expiry
         return AuthenticationResult(
             accessToken: token,
             refreshToken: nil,
@@ -392,26 +396,29 @@ final class ControlPlaneSessionIdentityProvider: IdentityProvider {
         )
     }
 
+    func keep(_ result: AuthenticationResult) throws {
+        kept.keep(result.accessToken, until: result.expiry.date)
+    }
+
     /// Extend the session. Remote sessions go through `sessions/{id}/refresh`; a
     /// local session extends locally. Throws when the server refuses, so the
     /// caller reports that rather than a canned success.
     func refreshToken() async throws {
-        guard let id = sessionId else { throw IdentityProviderError.noRefreshToken }
+        guard let id = kept.token else { throw IdentityProviderError.noRefreshToken }
         if id.hasPrefix("local-") {
-            expiresAt = Date().addingTimeInterval(3600)
+            await MainActor.run { kept.renew(id, until: Date().addingTimeInterval(3600)) }
             return
         }
         guard let newExpiry = try await BackendService.shared.refreshSession(sessionId: id) else {
             throw IdentityProviderError.notSupported
         }
-        expiresAt = newExpiry
+        await MainActor.run { kept.renew(id, until: newExpiry) }
     }
 
     /// The remote session end itself is `BackendService.endSession`, which the
     /// session machine calls after this; here only the local handle is dropped.
     func revokeAuthentication(token: String) async throws {
-        sessionId = nil
-        expiresAt = nil
+        await MainActor.run { _ = kept.forget(token) }
     }
 
     /// The credential the control plane requires on every call is the TENANT

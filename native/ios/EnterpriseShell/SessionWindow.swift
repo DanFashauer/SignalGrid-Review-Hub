@@ -9,7 +9,8 @@ final class SessionWindow: UIWindow {
         if event.type == .touches,
            let touches = event.allTouches,
            touches.contains(where: { $0.phase == .began || $0.phase == .ended }) {
-            SessionStateManager.shared.userDidInteract()
+            // The time limit had passed: this touch belongs to nobody's session.
+            guard SessionStateManager.shared.userDidInteract() else { return }
         }
         super.sendEvent(event)
     }

@@ -140,6 +140,75 @@ check(
   );
 }
 
+// The scanner validates the entire name before trimming or looking it up.
+// Give invalid names real context values: an absent value would hide a missing
+// validation check behind the ordinary unresolved-variable refusal.
+{
+  const ctx = buildTemplateContext(
+    { title: "t", description: "d", severity: "high" } as never,
+    "req-name-boundaries",
+    "2026-09-02T00:00:00.000Z",
+  );
+  const limitName = "a".repeat(200);
+  const longName = "a".repeat(201);
+  const paddedLimitName = ` ${"b".repeat(198)} `;
+  const paddedLongName = ` ${"b".repeat(199)} `;
+  const context = {
+    ...ctx,
+    [limitName]: "at-limit",
+    [longName]: "over-limit",
+    [paddedLimitName.trim()]: "trimmed-at-limit",
+    [paddedLongName.trim()]: "trimmed-over-limit",
+    "a{b": "internal-brace",
+    "{a": "leading-brace",
+    a: "ordinary-name",
+    nested: { value: "$&" },
+  };
+  const refuses = (template: string, expected: readonly string[]): boolean => {
+    try {
+      substituteVariables(template, context);
+      return false;
+    } catch (err) {
+      return err instanceof UnresolvedTemplateVariableError &&
+        err.unresolved.length === expected.length &&
+        err.unresolved.every((name, index) => name === expected[index]);
+    }
+  };
+
+  check("a 200-character name still resolves", substituteVariables(`{{${limitName}}}`, context) === "at-limit");
+  check("spaces within the 200-character limit are trimmed for lookup",
+    substituteVariables(`{{${paddedLimitName}}}`, context) === "trimmed-at-limit");
+  check("a 201-character name is refused even when its value exists",
+    refuses(`{{${longName}}}`, [longName]));
+  check("the name limit counts spaces before trimming, even when lookup would succeed",
+    refuses(`{{${paddedLongName}}}`, [paddedLongName.trim()]));
+  check("an internal opening brace is refused even when its value exists",
+    refuses("{{a{b}}", ["a{b"]));
+  check("a leading opening brace is refused rather than resolving an inner name",
+    refuses("{{{a}}}", ["{a"]));
+  check("invalid and missing names are reported together in template order",
+    refuses(`{{${longName}}} {{a{b}} {{missing}}`, [longName, "a{b", "missing"]));
+  check("repeated invalid names are each reported",
+    refuses(`{{${longName}}} {{${longName}}}`, [longName, longName]));
+  check("a valid dotted path still inserts its value verbatim",
+    substituteVariables("{{nested.value}}", context) === "$&");
+  check("an empty placeholder stays literal", substituteVariables("{{}}", context) === "{{}}");
+  check("an incomplete placeholder stays literal", substituteVariables("{{title", context) === "{{title");
+  check("a single closing brace stays literal without hiding the next valid placeholder",
+    substituteVariables("{{ignored} / {{title}}", context) === "{{ignored} / t");
+  check("valid, empty and incomplete placeholders can share a template",
+    substituteVariables("{{title}} / {{}} / {{unfinished", context) === "t / {{}} / {{unfinished");
+
+  // Long literal text and an unfinished placeholder keep their contents.
+  const literal = "x".repeat(80_000);
+  const largeTemplate = `${literal}{{title}}`;
+  const incompleteTemplate = `{{${literal}`;
+  const largeResult = substituteVariables(largeTemplate, context);
+  const incompleteResult = substituteVariables(incompleteTemplate, context);
+  check("a long literal prefix preserves its text and substitutes the final name", largeResult === `${literal}t`);
+  check("a long unfinished name remains literal", incompleteResult === incompleteTemplate);
+}
+
 // 2. rawEvent CANNOT OVERRIDE A SANCTIONED FIELD.
 //    `...request.rawEvent` was spread LAST, so a key in the untrusted vendor event
 //    won against the value this adapter derives. The ticket then described the

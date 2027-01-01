@@ -97,6 +97,19 @@ enum SignalContext {
     }
 }
 
+/// The settings a management system delivered, as far as an app can tell. iOS reads launch
+/// arguments BEFORE what was delivered, so `-com.apple.configuration.managed '{…}'` would pass
+/// for the company's word, and win over it. Such a start counts as managed with nothing set:
+/// every setting is then missing and refuses. "Not managed" would be the wrong answer, because
+/// then the environment of the same start would be asked.
+enum ManagedSettings {
+    static let key = "com.apple.configuration.managed"
+
+    static func read(arguments: [String: Any], found: [String: Any]?) -> [String: Any]? {
+        arguments[key] != nil ? [:] : found
+    }
+}
+
 /// What the company says about the zone a device belongs in. A missing setting never opens
 /// anything: "this device has no zone rule" is a sentence somebody has to say (`none`).
 enum ZoneRule: Equatable {
@@ -124,12 +137,15 @@ struct DeviceName: Equatable {
     /// makes up for itself is never this: no management system knows it.
     let givenFromOutside: Bool
 
+    /// `{{id}}`, `$ID$`, `%ID%`, `<id>`, `[id]`: the ways a template writes a value still to come.
+    private static let placeholderMarks = CharacterSet(charactersIn: "{}$%<>[]")
+
     /// Read like `ZoneRule`. The managed value has to be one PER DEVICE; the app cannot see
     /// whether all phones got the same one. A placeholder that nobody filled in is no name.
     static func read(managed: [String: Any]?, environment: [String: String], own: String) -> DeviceName {
         let raw = managed != nil ? managed?["DeviceRef"] as? String : environment["DEVICE_REF"]
         let name = raw?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        guard !name.isEmpty, !name.contains("{"), !name.contains("$") else { return DeviceName(ref: own, givenFromOutside: false) }
+        guard !name.isEmpty, name.rangeOfCharacter(from: placeholderMarks) == nil else { return DeviceName(ref: own, givenFromOutside: false) }
         return DeviceName(ref: name, givenFromOutside: true)
     }
 }

@@ -133,7 +133,8 @@ base URL in this order and **no further**:
 
 1. Managed App Config key `BackendBaseURL` (MDM-delivered; the device path)
 2. `-DemoBackendURL <url>` launch argument (simulator only; loopback only)
-3. `BACKEND_BASE_URL` in the process environment (Xcode scheme / CI)
+3. `BACKEND_BASE_URL` in the process environment (Xcode scheme / CI); on a real phone
+   only when it has no managed dictionary
 4. **nil — there is no placeholder host.** With nil the app runs in
    **local/offline mode**: no network call is made anywhere, the lock screen's
    footer says `No backend configured — running locally; audit stays on this
@@ -403,7 +404,8 @@ delivers, which UserDefaults publishes under `com.apple.configuration.managed`, 
 (`managedBool` / `managedString` in `KioskController.swift`). A present managed
 dictionary answers only from itself: a key it lacks is an absent value, never a
 launch argument — so on a managed device a `-BackendBaseURL` launch argument can
-set nothing. The fallback is what makes these keys settable at launch —
+set nothing. A launch argument that carries the whole dictionary counts as a managed
+device with nothing set, so it opens nothing either. The fallback is what makes these keys settable at launch —
 `xcrun simctl launch booted com.enterprise.shell -AllowManualOverride YES` — on a
 build with **no** managed configuration, which is the simulator, a dev build, or an
 unenrolled device. Unlike the demo flags above, this file is compiled into device

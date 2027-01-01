@@ -41,7 +41,8 @@ final class BackendService {
     ///      launch argument / UserDefaults fallback applies ONLY on a device with no
     ///      managed dictionary (`KioskConfig.managedString`).
     ///   2. `-DemoBackendURL` launch argument (simulator only; loopback only)
-    ///   3. `BACKEND_BASE_URL` process environment (Xcode scheme / CI)
+    ///   3. `BACKEND_BASE_URL` process environment (Xcode scheme / CI); on a real phone only
+    ///      when it has no managed dictionary
     ///   4. nil — there is NO placeholder host. With nil the app runs in
     ///      local/offline mode: no network call is made anywhere, the lock screen
     ///      says so in its footer, and audit stays on the device.
@@ -67,6 +68,10 @@ final class BackendService {
             }
             return ResolvedBackend(url: try validated(url.absoluteString, source: .launchArgument), source: .launchArgument)
         }
+        #endif
+        #if !targetEnvironment(simulator)
+        // On a managed phone the address is the company's to set; its absence is no opening.
+        guard !KioskConfig.isManaged else { return nil }
         #endif
         if let env = ProcessInfo.processInfo.environment["BACKEND_BASE_URL"], !env.isEmpty {
             return ResolvedBackend(url: try validated(env, source: .environment), source: .environment)

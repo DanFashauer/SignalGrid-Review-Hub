@@ -170,10 +170,39 @@ final class SignalContextTests: XCTestCase {
         let own = DeviceName(ref: "own-id", givenFromOutside: false)
         XCTAssertEqual(read(["DeviceRef": " d-1 "]), DeviceName(ref: "d-1", givenFromOutside: true))
         XCTAssertEqual(read(nil, ["DEVICE_REF": "d-2"]), DeviceName(ref: "d-2", givenFromOutside: true))
-        for m in [[:], ["DeviceRef": ""], ["DeviceRef": 7], ["DeviceRef": "{{deviceid}}"], ["DeviceRef": "$DEVICE"]] as [[String: Any]] {
+        for m in [[:], ["DeviceRef": ""], ["DeviceRef": 7], ["DeviceRef": "{{deviceid}}"], ["DeviceRef": "$DEVICE"],
+                  ["DeviceRef": "%deviceid%"], ["DeviceRef": "<device id>"], ["DeviceRef": "[id]"]] as [[String: Any]] {
             XCTAssertEqual(read(m, ["DEVICE_REF": "d-2"]), own, "\(m)")
         }
         XCTAssertEqual(read(nil), own)
+    }
+
+    // A launch argument that carries the managed dictionary wins over the delivered one in iOS.
+    // Here it has to be worth nothing, and not open the way to the environment either.
+    func testALaunchArgumentIsNotTheManagementSystem() throws {
+        let suite = "launch-argument-\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        func settings() -> [String: Any]? {
+            ManagedSettings.read(arguments: defaults.volatileDomain(forName: UserDefaults.argumentDomain),
+                                 found: defaults.dictionary(forKey: ManagedSettings.key))
+        }
+        let outside = ["EXPECTED_ZONE": "none", "DEVICE_REF": "chosen"]
+        XCTAssertNil(settings(), "no management system")
+
+        defaults.set(["ExpectedZone": "ward-4", "DeviceRef": "phone-1"], forKey: ManagedSettings.key)
+        XCTAssertEqual(ZoneRule.read(managed: settings(), environment: outside), .zone("ward-4"))
+
+        let before = defaults.volatileDomain(forName: UserDefaults.argumentDomain)
+        defer { defaults.setVolatileDomain(before, forName: UserDefaults.argumentDomain) }
+        for argument in [["ExpectedZone": "none", "DeviceRef": "chosen"], [String: String](), "text"] as [Any] {
+            defaults.setVolatileDomain([ManagedSettings.key: argument], forName: UserDefaults.argumentDomain)
+            let read = settings()
+            XCTAssertEqual(read?.count, 0, "managed, with nothing set: \(argument)")
+            XCTAssertEqual(ZoneRule.read(managed: read, environment: outside), .notDeclared, "\(argument)")
+            XCTAssertEqual(DeviceName.read(managed: read, environment: outside, own: "own-id"),
+                           DeviceName(ref: "own-id", givenFromOutside: false), "\(argument)")
+        }
     }
 
     // The three answers of the zone rule on a real phone, and that only `none` asks the server.

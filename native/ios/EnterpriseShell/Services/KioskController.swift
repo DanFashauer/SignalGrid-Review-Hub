@@ -258,7 +258,8 @@ enum KioskConfig {
     // MARK: - Managed-config plumbing
 
     private static var managed: [String: Any]? {
-        UserDefaults.standard.dictionary(forKey: "com.apple.configuration.managed")
+        ManagedSettings.read(arguments: UserDefaults.standard.volatileDomain(forName: UserDefaults.argumentDomain),
+                             found: UserDefaults.standard.dictionary(forKey: "com.apple.configuration.managed"))
     }
 
     // A PRESENT managed dictionary answers only from itself: a key it lacks is an

@@ -259,6 +259,7 @@
     "typecheck": "pnpm run typecheck:libs && pnpm -r --filter \"./artifacts/**\" --filter \"./scripts\" --if-present run typecheck",
     "typecheck:libs": "node scripts/ensure-lib-build.mjs && tsc --build",
     "verify:all": "node scripts/verify-all.mjs",
+    "walk:estate-server": "node scripts/estate-server-walk.mjs",
     "verify:breadth": "node scripts/verify-breadth.mjs",
     "verify:docker": "node scripts/docker-verify.mjs",
     "verify:live": "./scripts/run-live-lanes.sh",

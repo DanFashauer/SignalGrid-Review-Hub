@@ -637,7 +637,7 @@ export const MAX_EVIDENCE_WORLDS = 4096;
  * keeps the most restrictive outcome, so it can never loosen the base answer.
  *
  * Past `MAX_EVIDENCE_WORLDS` combinations the product is NOT enumerated (`truncated`), and neither is a reading
- * set marked `bounded`. The worlds returned are then the base, one world per (family, value) with only that family
+ * set marked `bounded` or the readings times what the rows say, when those are too many. The worlds returned are then the base, one world per (family, value) with only that family
  * changed, every pre-strict reading, and the base with its backstop flipped. `evaluatePolicy` bounds the strictest
  * combination instead of taking the strictest of those worlds: a rule counts when each of its conditions holds in
  * SOME world, and the floor is step_up. Every condition reads one field, so a rule that matches in any combination
@@ -678,15 +678,19 @@ export function evidenceWorlds(evidence: DecisionEvidence): { worlds: DecisionEv
     judged.push({ ...world, criticalSignalsPresent: own } as unknown as DecisionEvidence);
     if (own && !base.criticalSignalsPresent) judged.push({ ...world, criticalSignalsPresent: false } as unknown as DecisionEvidence);
   }
-  // The owner is a device fact, not a signal: a pre-strict reading is judged with the last known owner too.
-  const lastOwners = axes.find(([key]) => key === "ownerType")?.[1] ?? [];
-  for (const fields of preStrict?.worlds ?? []) {
-    for (const owner of [{}, ...lastOwners.map((ownerType) => ({ ownerType }))]) {
-      const world = { ...base, ...fields, ...owner } as DecisionEvidence;
+  // What the rows of a device or a person say is no signal: a pre-strict reading is judged with every such value too.
+  const readings = preStrict?.worlds ?? [];
+  const beside = axes.filter(([key]) => (ROW_FIELDS as readonly string[]).includes(key));
+  const crowded = beside.reduce((n, [, alts]) => n * (alts.length + 1), readings.length) > MAX_EVIDENCE_WORLDS;
+  let rows: Record<string, unknown>[] = [{}];
+  if (!crowded) for (const [key, alts] of beside) rows = rows.flatMap((w) => [w, ...alts.map((v) => ({ ...w, [key]: v }))]);
+  for (const fields of readings) {
+    for (const row of rows) {
+      const world = { ...base, ...fields, ...row } as DecisionEvidence;
       judged.push({ ...world, criticalSignalsPresent: deriveCriticalSignalsPresent(world) });
     }
   }
-  const bounded = truncated || preStrict?.bounded === true;
+  const bounded = truncated || crowded || preStrict?.bounded === true;
   // In a combination the backstop can differ from every single-family world's; the bound must see both values.
   if (bounded) judged.push({ ...(base as DecisionEvidence), criticalSignalsPresent: !base.criticalSignalsPresent });
   return { worlds: judged, truncated: bounded };
@@ -1656,6 +1660,9 @@ function readFreshness(latestByCategory: LatestByCategory, nowIso?: string): Fre
   return worst;
 }
 
+/** The facts a row of a device or a person states by itself. */
+const ROW_FIELDS = ["identityEnabled", "ownerType", "deviceManaged", "deviceCompliance", "deviceEncrypted", "osSupported", "postureFreshness"] as const;
+
 /** Add what the rows of one device, and those of one person, say to what its signals retained; a fact with one value only stays out, so it changes no snapshot. */
 function withRowReadings(
   retained: RetainedAccusations | undefined,
@@ -1668,7 +1675,7 @@ function withRowReadings(
   // The account row is unknown (no longer named, or a risk) while the directory's last word was enabled: a rule against an enabled person still fires.
   if (evidence.identityEnabled === "unknown" && directorySays === true) said.push({ identityEnabled: [true] });
   const out: Record<string, readonly unknown[]> = { ...retained };
-  for (const field of ["identityEnabled", "ownerType", "deviceManaged", "deviceCompliance", "deviceEncrypted", "osSupported", "postureFreshness"] as const) {
+  for (const field of ROW_FIELDS) {
     const values = new Set<unknown>([evidence[field], ...(out[field] ?? []), ...said.flatMap((readings): readonly unknown[] => readings[field] ?? [])]);
     if (values.size >= 2) out[field] = sortValues([...values]);
   }

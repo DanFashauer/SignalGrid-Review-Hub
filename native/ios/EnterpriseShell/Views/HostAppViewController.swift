@@ -1,6 +1,20 @@
 import UIKit
 import LocalAuthentication
 
+private final class PaddedLabel: UILabel {
+    private let insets = UIEdgeInsets(top: 10, left: 12, bottom: 10, right: 12)
+
+    override func drawText(in rect: CGRect) {
+        super.drawText(in: rect.inset(by: insets))
+    }
+
+    override func textRect(forBounds bounds: CGRect, limitedToNumberOfLines numberOfLines: Int) -> CGRect {
+        let rect = super.textRect(forBounds: bounds.inset(by: insets), limitedToNumberOfLines: numberOfLines)
+        return rect.inset(by: UIEdgeInsets(top: -insets.top, left: -insets.left,
+                                          bottom: -insets.bottom, right: -insets.right))
+    }
+}
+
 /// The invisible embedded flow, native — and vertical-agnostic.
 ///
 /// The product's design law (`EMBEDDED_UX_PRINCIPLE.md`): the worker only ever
@@ -111,10 +125,12 @@ final class HostAppViewController: UIViewController {
     private let scrollView = UIScrollView()
     private let stack = UIStackView()
     private let rowsStack = UIStackView()
-    private let hostBanner = UILabel()
+    private let hostBanner = PaddedLabel()
     private let primaryButton = UIButton(type: .system)
     private var topBarBottom: NSLayoutYAxisAnchor!
     private var appBarBottom: NSLayoutYAxisAnchor!
+    private var appBarInlineConstraints: [NSLayoutConstraint] = []
+    private var appBarStackedConstraints: [NSLayoutConstraint] = []
 
     private var glassVisible = false
     private let glassPanel = UIView()
@@ -149,6 +165,13 @@ final class HostAppViewController: UIViewController {
     deinit {
         NotificationCenter.default.removeObserver(self)
         posturePollTimer?.invalidate()
+    }
+
+    override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
+        super.traitCollectionDidChange(previousTraitCollection)
+        if previousTraitCollection?.preferredContentSizeCategory != traitCollection.preferredContentSizeCategory {
+            updateAppBarLayout()
+        }
     }
 
     // MARK: - Live session decision (signals + location → verdict)
@@ -545,6 +568,8 @@ final class HostAppViewController: UIViewController {
             logo.widthAnchor.constraint(equalToConstant: 28),
             logo.heightAnchor.constraint(equalToConstant: 28),
             name.leadingAnchor.constraint(equalTo: logo.trailingAnchor, constant: 10),
+        ])
+        appBarInlineConstraints = [
             name.centerYAnchor.constraint(equalTo: appBar.centerYAnchor),
             name.topAnchor.constraint(greaterThanOrEqualTo: appBar.topAnchor, constant: 6),
             name.bottomAnchor.constraint(lessThanOrEqualTo: appBar.bottomAnchor, constant: -6),
@@ -553,8 +578,23 @@ final class HostAppViewController: UIViewController {
             who.centerYAnchor.constraint(equalTo: appBar.centerYAnchor),
             who.topAnchor.constraint(greaterThanOrEqualTo: appBar.topAnchor, constant: 6),
             who.bottomAnchor.constraint(lessThanOrEqualTo: appBar.bottomAnchor, constant: -6),
-        ])
+        ]
+        appBarStackedConstraints = [
+            name.topAnchor.constraint(equalTo: appBar.topAnchor, constant: 8),
+            name.trailingAnchor.constraint(lessThanOrEqualTo: appBar.trailingAnchor, constant: -16),
+            who.topAnchor.constraint(equalTo: name.bottomAnchor, constant: 4),
+            who.leadingAnchor.constraint(equalTo: name.leadingAnchor),
+            who.trailingAnchor.constraint(lessThanOrEqualTo: appBar.trailingAnchor, constant: -16),
+            who.bottomAnchor.constraint(equalTo: appBar.bottomAnchor, constant: -8),
+        ]
+        updateAppBarLayout()
         appBarBottom = appBar.bottomAnchor
+    }
+
+    private func updateAppBarLayout() {
+        NSLayoutConstraint.deactivate(appBarInlineConstraints + appBarStackedConstraints)
+        NSLayoutConstraint.activate(traitCollection.preferredContentSizeCategory.isAccessibilityCategory
+                                    ? appBarStackedConstraints : appBarInlineConstraints)
     }
 
     private func buildBody() {
@@ -978,7 +1018,7 @@ final class HostAppViewController: UIViewController {
 
     private func showBanner(_ text: String, kind: BannerKind) {
         hostBanner.isHidden = text.isEmpty
-        hostBanner.text = "  " + text
+        hostBanner.text = text
         switch kind {
         case .ok:
             hostBanner.backgroundColor = UIColor.systemGreen.withAlphaComponent(0.12)
@@ -1136,7 +1176,7 @@ extension HostAppViewController {
             appName: "Wardlink Chart",
             appInitial: "W",
             brandColor: UIColor(red: 0.043, green: 0.388, blue: 0.808, alpha: 1), // #0B63CE
-            whoLabel: "RN · Shared iPad",
+            whoLabel: "RN · Shared device",
             subjectTitle: "Rivera, A.",
             subjectMeta: "Room 4B · MRN 00-DEMO · synthetic record",
             // Verdicts come from the LIVE session context (posture + zone + injection),

@@ -24,7 +24,10 @@ struct AppDecisionRequest {
     let workflowKey: String
     let identityRef: String
     let deviceRef: String
-    let localSignals: [DecisionEngine.Signal]
+    var localSignals: [DecisionEngine.Signal]
+    /// Whether `deviceRef` was given to this phone from outside (`DeviceName`), so that the
+    /// server's record can be about this phone at all.
+    var deviceNamedFromOutside = false
 }
 
 enum DecisionSource: String {
@@ -40,6 +43,8 @@ struct DecisionResult {
     /// The control plane's identifier for this decision: the same one its console and
     /// audit log show. nil when no server decided.
     var decisionId: String? = nil
+    /// See `AssistDecision.restsOnLiveRead`.
+    var restsOnLiveRead = false
 }
 
 enum DecisionServiceError: Error, Equatable {
@@ -101,7 +106,8 @@ struct RemoteDecisionService: DecisionService {
         // nobody recorded that deny: it is "no answer", not a decision.
         guard let id = answer.decisionId else { throw DecisionServiceError.unreadable(answer.explanation()) }
         return DecisionResult(outcome: Self.outcome(answer.assist), reasonCodes: answer.reasons,
-                              explanation: answer.explanation(), source: .controlPlane, decisionId: id)
+                              explanation: answer.explanation(), source: .controlPlane, decisionId: id,
+                              restsOnLiveRead: answer.restsOnLiveRead)
     }
 
     /// The two vocabularies are the same four words; a switch, so that a fifth one
@@ -139,9 +145,12 @@ enum DecisionTrace {
     /// else, and a refusal without this line in front of it was never asked for.
     static func asking(_ route: Route) -> String { "assist_request route=\(route.rawValue)" }
 
-    static func line(_ scope: Scope, outcome: String, decisionId: String?, reasons: [String]) -> String {
+    /// `noZoneRule`: the company declared that no zone rule applies to this device; the line
+    /// says so, because the answer then stands without a word about the place.
+    static func line(_ scope: Scope, outcome: String, decisionId: String?, reasons: [String], noZoneRule: Bool = false) -> String {
         "assist_decision scope=\(scope.rawValue) outcome=\(token(outcome)) decision=\(decisionId.map(token) ?? "none")"
             + " reasons=\(reasons.isEmpty ? "none" : reasons.map(token).joined(separator: "|"))"
+            + (noZoneRule ? " zone=none" : "")
     }
 
     /// A value comes from the network: it stays one word, so it cannot forge a field.
@@ -174,9 +183,17 @@ struct LiveState {
     let lockedOut: Bool
     let sessionId: String?
     let userId: String?
+    /// The company's settings. The management system can change them while the screen is open.
+    let zoneRule: ZoneRule
+    let device: DeviceName
+    let server: URL?
 
-    /// Everything an answer depends on and that can change while the screen is open.
-    var text: String { "\(screenCaptured)|\(stale)|\(lockedOut)|\(sessionId ?? "none")" }
+    /// Everything an answer depends on and that can change while the screen is open. Texts from
+    /// outside stand in quotes, so that no value can look like two others.
+    var text: String {
+        "\(screenCaptured)|\(stale)|\(lockedOut)|\(sessionId ?? "none")|\(zoneRule)"
+            + "|\(String(reflecting: device.ref))|\(device.givenFromOutside)|\(server?.absoluteString ?? "none")"
+    }
 }
 
 /// The last answer, its age, and the one action that may wait for the next one. The host
@@ -290,6 +307,18 @@ enum DecisionServiceProvider {
         }
     }
 
+    /// The local risk check for a server's answer. The phone cannot read its own management or
+    /// compliance state; on its own that costs one extra step. The server's reading stands in
+    /// for it only when ALL of this is true: the server recorded a decision, it says that the
+    /// decision rests on a live read, and this phone's name came from outside, so the record
+    /// can be about this phone. Only that one gap is filled: everything the phone does see
+    /// (screen recording, an old session, a lockout, no session) still tightens as before.
+    private static func signals(for remote: DecisionResult, _ request: AppDecisionRequest) -> [DecisionEngine.Signal] {
+        guard remote.source == .controlPlane, remote.decisionId != nil, remote.restsOnLiveRead,
+              request.deviceNamedFromOutside else { return request.localSignals }
+        return request.localSignals + [.postureObserved]
+    }
+
     /// Ask the service. When it does not answer, REFUSE and say why: the tenant's
     /// authority approved nothing, and no local signal and no gesture stands in for it.
     /// (Until 2026-12-30 a local `allow` was held for a step-up here, so a Face ID alone
@@ -303,8 +332,10 @@ enum DecisionServiceProvider {
             // or lockout would be invisible to a healthy seeded remote actor. The local
             // answer may TIGHTEN the remote one but never relax it. The id stays: it is
             // still the decision the server recorded.
+            var own = request
+            own.localSignals = signals(for: remote, request)
             guard remote.source == .controlPlane,
-                  let local = try? await LocalDecisionService().evaluate(request),
+                  let local = try? await LocalDecisionService().evaluate(own),
                   rank(local.outcome) > rank(remote.outcome) else {
                 return remote
             }
@@ -313,7 +344,8 @@ enum DecisionServiceProvider {
                 reasonCodes: remote.reasonCodes + local.reasonCodes + ["LOCAL_RISK_CLAMP"],
                 explanation: "The control plane answered \(remote.outcome), but on-device signals require \(local.outcome) — the stricter verdict applies.",
                 source: .controlPlane,
-                decisionId: remote.decisionId)
+                decisionId: remote.decisionId,
+                restsOnLiveRead: remote.restsOnLiveRead)
         } catch {
             return unanswered(why(error))
         }

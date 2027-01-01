@@ -37,6 +37,8 @@ Config). Read by `KioskConfig` (`Services/KioskController.swift`):
 | `BackendBaseURL` | String | — | Control-plane base URL, first in `BackendService.resolveBaseURL()`'s order. `https://` only (http only for loopback). Unset on a managed device ⇒ no session can start (fail closed); unset on an unmanaged device ⇒ local/offline mode. |
 | `BackendBearerToken` | String | — | Tenant bearer for the served `/v1` surface (`Authorization: Bearer`). Last in `BackendService.tenantBearerToken`'s order. |
 | `BackendWorkflowKey` | String | `clinical-session` | The `workflowKey` sent at `POST /api/v1/sessions/start`. The default is the key the fixture tenant seeds. |
+| `ExpectedZone` | String | — | The zone the device belongs in. Elsewhere, or somewhere unknown, the work screen is refused; no trusted source of the current zone is built yet, so a named zone refuses every real phone today. Exactly `none` declares that no zone rule applies. Unset, empty or not a string ⇒ refused (`ZONE_RULE_NOT_DECLARED`). Without a managed dictionary, `EXPECTED_ZONE` in the environment; never a launch argument. |
+| `DeviceRef` | String | — | The name the server knows this phone by. **One value per device**, e.g. the management system's device id variable; the same value on all phones makes the server answer about one device for all of them. Unset or an unfilled placeholder ⇒ the app's own id, and every `allow` keeps one extra step. Without a managed dictionary, `DEVICE_REF` in the environment; never a launch argument. |
 | `badge_reader_type` | String | `keyboard_wedge` | Which badge-reader provider the shell builds (`BadgeReaderType` raw value; `nfc` / `serial` are declared, not implemented). Read by `ProviderConfigurationService.configured(env:managed:)`: a present managed dictionary answers only from itself; `BADGE_READER_TYPE` in the environment is consulted on the simulator or with no managed dictionary, never over an MDM value on a device. |
 | `badge_reader_service_uuid` | String | — | The Bluetooth service the `bluetooth_le` reader searches for: a UUID, full or in the 4- or 8-digit short form. Required for that reader, with `badge_reader_characteristic_uuid`; without both, no reader is built and the lock screen says which one is missing. Same precedence as `badge_reader_type` (`BADGE_READER_SERVICE_UUID` in the environment). |
 | `badge_reader_characteristic_uuid` | String | — | The one characteristic in that service that carries the badge number. Same form, precedence and effect when missing as `badge_reader_service_uuid` (`BADGE_READER_CHAR_UUID` in the environment). |
@@ -65,6 +67,8 @@ Example (MDM app-config payload for `com.enterprise.shell`):
   <key>BackendBaseURL</key><string>https://REPLACE-WITH-YOUR-CONTROL-PLANE</string>
   <key>BackendBearerToken</key><string>REPLACE-WITH-TENANT-TOKEN</string>
   <key>BackendWorkflowKey</key><string>clinical-session</string>
+  <key>ExpectedZone</key><string>none</string>
+  <key>DeviceRef</key><string>REPLACE-WITH-ONE-VALUE-PER-DEVICE</string>
 </dict>
 ```
 

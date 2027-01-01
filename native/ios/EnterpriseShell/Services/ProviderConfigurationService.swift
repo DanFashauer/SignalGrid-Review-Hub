@@ -66,7 +66,8 @@ final class ProviderConfigurationService {
     /// fallback and none was written, and `ConfigKeys` was referenced nowhere at all.
     /// Same accessor shape as `KioskConfig` in KioskController.swift, deliberately.
     private static var managedConfiguration: [String: Any]? {
-        UserDefaults.standard.dictionary(forKey: "com.apple.configuration.managed")
+        ManagedSettings.read(arguments: UserDefaults.standard.volatileDomain(forName: UserDefaults.argumentDomain),
+                             found: UserDefaults.standard.dictionary(forKey: "com.apple.configuration.managed"))
     }
 
     /// Same precedence as `KioskConfig.managedString`: a PRESENT managed dictionary

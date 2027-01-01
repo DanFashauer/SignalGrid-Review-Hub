@@ -157,6 +157,15 @@ fn every_shared_case_agrees_with_this_client() {
             }
         }
 
+        if let Some(want) = case.get("expectLiveRead").and_then(|v| v.as_bool()) {
+            if decision.rests_on_live_read != want {
+                failures.push(format!(
+                    "  {id}: rests_on_live_read is {}, expected {want}",
+                    decision.rests_on_live_read
+                ));
+            }
+        }
+
         if let Some(fragments) = case
             .get("expectExplanationContains")
             .and_then(|v| v.as_array())

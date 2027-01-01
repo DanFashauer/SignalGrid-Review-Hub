@@ -20,3 +20,7 @@ test('#2185: ordinary entry runs, and a plain import from another file does not'
  assert.deepEqual(runs([entry], {NO_REIMPORT: '1'}), ['BODY entry.mjs']);
  assert.deepEqual(runs(['--input-type=module', '-e', `await import(${JSON.stringify(new URL('file://' + entry).href)})`]), []);
 });
+test('#877: loading run-requests.mjs from another script starts nothing', () => {
+ const runner = new URL('../../run-requests.mjs', import.meta.url).href;
+ assert.deepEqual(runs(['--input-type=module', '-e', `await import(${JSON.stringify(runner)})`, 'caller', '--plan']), []);
+});

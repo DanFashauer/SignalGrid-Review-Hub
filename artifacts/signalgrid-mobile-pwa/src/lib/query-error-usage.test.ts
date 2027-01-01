@@ -141,6 +141,7 @@ test("offline with an earlier answer: the list stays, so its counts stay", async
   const page = await draw(false, load);
   assert.match(page.html, /Offline: these signals may be out of date\./);
   assert.match(page.status ?? "", /^all filter: 1 signals, 1 critical/);
+  assert.match(page.status ?? "", /Offline: these signals may be out of date\.$/);
   assert.equal(page.alert, "");
 });
 

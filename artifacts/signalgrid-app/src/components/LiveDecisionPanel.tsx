@@ -1,5 +1,6 @@
 import React, { useState } from "react";
 import { Card, CardHeader, CardTitle, CardContent } from "@/components/ui/card";
+import { LiveRegion } from "@/components/LiveRegion";
 import { evaluateV1, type V1Decision, type V1EvaluateRequest } from "@/lib/v1";
 import { outcomeTone } from "@/lib/outcomeTone";
 
@@ -62,6 +63,10 @@ export function LiveDecisionPanel() {
         </span>
       </CardHeader>
       <CardContent>
+        <LiveRegion
+          message={decision && tone && !loading ? `${tone.label}. ${decision.explanation}` : ""}
+          alert={error ?? ""}
+        />
         <div className="flex flex-wrap gap-2 mb-4">
           {PRESETS.map((p, i) => (
             <button

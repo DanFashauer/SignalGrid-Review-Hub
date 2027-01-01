@@ -32,6 +32,8 @@ async function end(code, why) {
   if (ending) return;
   ending = true;
   if (why) console.error(`iphone-way: ${why}`);
+  // Stopping has an end too: exiting also kills the server.
+  setTimeout(() => { console.error("iphone-way: the server did not stop in time"); process.exit(1); }, 20_000);
   await api?.stop();
   await graph?.stop();
   process.exit(code);
@@ -73,10 +75,11 @@ async function handle(req, res) {
   if (phone === null) return say(409, "no phone has asked yet");
   if (device !== undefined && device !== phone) return say(403, "this run is for another phone");
   const headers = { ...req.headers, host: `127.0.0.1:${server.port}`, authorization: `Bearer ${server.upstream}` };
-  const out = http.request({ host: "127.0.0.1", port: server.port, method: req.method, path: req.url, headers }, (back) => {
+  const out = http.request({ host: "127.0.0.1", port: server.port, method: req.method, path: req.url, headers, timeout: 30_000 }, (back) => {
     res.writeHead(back.statusCode, back.headers);
     back.pipe(res);
   });
+  out.on("timeout", () => out.destroy(new Error("the server did not answer in time")));
   out.on("error", () => (res.headersSent ? res.destroy() : res.writeHead(502).end()));
   req.pipe(out);
 }

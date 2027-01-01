@@ -28,7 +28,7 @@ const ADDRESS = Object.values(os.networkInterfaces())
   .find((i) => i.family === "IPv4" && !i.internal && /^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|192\.0\.2\.)/.test(i.address))?.address;
 assert.ok(ADDRESS, "this test needs a local network IPv4 address");
 
-const build = spawnSync("pnpm", ["--filter", "@workspace/api-server", "run", "build"], { cwd: repo, encoding: "utf8" });
+const build = spawnSync("pnpm", ["--filter", "@workspace/api-server", "run", "build"], { cwd: repo, encoding: "utf8", timeout: 300_000 });
 assert.equal(build.status, 0, `the api-server did not build:\n${build.stdout}${build.stderr}`);
 
 const tmp = mkdtempSync(join(os.tmpdir(), "iphone-way-test-"));
@@ -243,6 +243,18 @@ try {
     assert.deepEqual(readdirSync(tmp), []);
   }
   ok("all addresses, loopback, a public address and no address are refused");
+
+  // An `rm` that cannot remove the folder.
+  const held = mkdtempSync(join(os.tmpdir(), "iphone-way-rm-"));
+  writeFileSync(join(held, "rm"), '#!/bin/sh\n[ "$1" = "-rf" ] && exit 1\nexec /bin/rm "$@"\n', { mode: 0o700 });
+  const stuck = await start({ PATH: `${held}:${process.env.PATH}` });
+  stuck.child.kill("SIGTERM");
+  assert.equal(await stuck.exit, 1);
+  assert.match(stuck.out(), /FAIL: could not remove .*delete it by hand/);
+  assert.doesNotMatch(stuck.out(), /removed from this Mac/);
+  assert.equal(await connects(ADDRESS, stuck.port), false);
+  for (const d of [held, stuck.dir]) rmSync(d, { recursive: true });
+  ok("a folder that cannot be removed is named, and the run ends with 1");
 
   const killed = await start();
   await ask(killed, "sessions/start", question(killed.device), { device: phone });

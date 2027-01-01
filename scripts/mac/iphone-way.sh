@@ -56,6 +56,11 @@ cleanup() {
   [ -z "$FRONT_PID" ] || { kill "$FRONT_PID" 2>/dev/null; wait "$FRONT_PID" 2>/dev/null; }
   if [ -n "$DIR" ]; then
     rm -rf "$DIR"
+    if [ -e "$DIR" ]; then
+      echo "iphone-way: FAIL: could not remove $DIR. It holds this run's keys and token: delete it by hand." >&2
+      echo "iphone-way: and remove the profile from the iPhone." >&2
+      exit 1
+    fi
     echo "iphone-way: stopped. Keys, token and profile removed from this Mac."
     echo "iphone-way: now remove the profile from the iPhone."
   fi

@@ -133,7 +133,8 @@ base URL in this order and **no further**:
 
 1. Managed App Config key `BackendBaseURL` (MDM-delivered; the device path)
 2. `-DemoBackendURL <url>` launch argument (simulator only; loopback only)
-3. `BACKEND_BASE_URL` in the process environment (Xcode scheme / CI)
+3. `BACKEND_BASE_URL` in the process environment (Xcode scheme / CI); on a real phone
+   only when it has no managed dictionary
 4. **nil — there is no placeholder host.** With nil the app runs in
    **local/offline mode**: no network call is made anywhere, the lock screen's
    footer says `No backend configured — running locally; audit stays on this
@@ -343,6 +344,7 @@ nothing reads fails too.
 | `-DemoStaleAfter <s>` | Seconds before simulating the session going stale, driving the live re-evaluation path deterministically. Unset/0 means off. |
 | `-DemoLockoutAfter <s>` | Seconds before simulating a security lockout engaging. Unset/0 means off. |
 | `-DemoTapAfter <s>` | Seconds after the host app opens before its primary button is tapped once, so an action on an old answer can be tried without a hand on the screen. Unset/0 means off. |
+| `-DemoPhoneValues YES` | Gives the work screen what a real phone knows: no zone, no posture, no injected condition. The zone rule and the device name then come from Managed App Config or the environment (`EXPECTED_ZONE`, `DEVICE_REF`), so a simulator can rehearse a phone. |
 | `-SimulateBadge <id>` | Inject a badge scan once, since the simulator has no reader hardware. Documented in `DemoMode.swift`, **implemented in `native/ios/EnterpriseShell/Views/LockedIdleViewController.swift:142`**. |
 | `-SimulateManualLogin YES` | Exercise the manual-override login path (no code entry); honored only when `KioskConfig.manualLoginAvailable` holds — `-AllowManualOverride YES`, or the local sign-in switch (`xcrun simctl spawn booted defaults write com.enterprise.shell local_session_allowed -bool true`). |
 
@@ -403,7 +405,8 @@ delivers, which UserDefaults publishes under `com.apple.configuration.managed`, 
 (`managedBool` / `managedString` in `KioskController.swift`). A present managed
 dictionary answers only from itself: a key it lacks is an absent value, never a
 launch argument — so on a managed device a `-BackendBaseURL` launch argument can
-set nothing. The fallback is what makes these keys settable at launch —
+set nothing. A launch argument that carries the whole dictionary counts as a managed
+device with nothing set, so it opens nothing either. The fallback is what makes these keys settable at launch —
 `xcrun simctl launch booted com.enterprise.shell -AllowManualOverride YES` — on a
 build with **no** managed configuration, which is the simulator, a dev build, or an
 unenrolled device. Unlike the demo flags above, this file is compiled into device
@@ -428,6 +431,8 @@ and a row here that nothing reads fails too.
 | `BackendBaseURL` | String, no default. Control-plane base URL; first in `BackendService.resolveBaseURL()`'s order. `https://` only (http only for loopback). Unset on a managed device ⇒ no session can start; unset on an unmanaged device ⇒ local/offline mode. |
 | `BackendBearerToken` | String, no default. Tenant bearer for the served `/v1` surface; last in `BackendService.tenantBearerToken`'s order (after `-DemoBackendToken` and `BACKEND_BEARER_TOKEN`). |
 | `BackendWorkflowKey` | String, default `clinical-session` (the key the fixture tenant seeds). The `workflowKey` sent at `POST /api/v1/sessions/start`. |
+| `ExpectedZone` | String, no default. The zone the device belongs in. Elsewhere, or somewhere unknown, the work screen is refused; no trusted source of the current zone is built yet, so a named zone refuses every real phone today. Exactly `none` declares that no zone rule applies. Unset, empty or not a string ⇒ refused (`ZONE_RULE_NOT_DECLARED`). Without a managed dictionary, `EXPECTED_ZONE` in the environment; never a launch argument. |
+| `DeviceRef` | String, no default. The name the server knows this phone by. **One value per device**, e.g. the management system's device id variable; the same value on all phones makes the server answer about one device for all of them. Unset or an unfilled placeholder ⇒ the app's own id, and every `allow` keeps one extra step. Without a managed dictionary, `DEVICE_REF` in the environment; never a launch argument. |
 | `badge_reader_type` | String, default `keyboard_wedge`. Which badge-reader provider `ProviderConfigurationService` builds — a `BadgeReaderType` raw value: `keyboard_wedge`, `usbc`, `usb_accessory`, `bluetooth_le`, `http_webhook`, `mdm_enrollment` (`nfc` / `serial` are declared, not implemented — the lock screen says so; see `PROVIDER_CONFIGURATION.md`). Read by `ProviderConfigurationService.configured(env:managed:)`: a present managed dictionary answers only from itself; the `BADGE_READER_TYPE` environment variable is consulted on the simulator, or on a device with no managed dictionary at all. |
 | `badge_reader_service_uuid` | String, no default. The Bluetooth service the `bluetooth_le` reader searches for: a UUID, full or in the 4- or 8-digit short form. Required for that reader, with `badge_reader_characteristic_uuid`; without both, no reader is built and the lock screen says which one is missing. Same precedence as `badge_reader_type` (`BADGE_READER_SERVICE_UUID` in the environment). |
 | `badge_reader_characteristic_uuid` | String, no default. The one characteristic in that service that carries the badge number. Same form, precedence and effect when missing as `badge_reader_service_uuid` (`BADGE_READER_CHAR_UUID` in the environment). |

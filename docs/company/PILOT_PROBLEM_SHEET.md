@@ -38,8 +38,11 @@ check that your staff can still work.** Tested by `________` on `________`
 
 A stricter answer than you expected is not always a fault. An old record makes the answer stricter. SignalGrid checks two
 ages: how old the device's last check-in was when your system was read, and how old that read is when the answer is
-given. Each may be up to 24 hours, so a check-in up to 48 hours old can still count as current. A manual sync restarts the
-second count without reading your system, so SignalGrid does not use it in a pilot.
+given. Each may be up to 24 hours, so a check-in up to 48 hours old can still count as current. A manual sync on a live
+posture connector is refused with `connector_unavailable` (HTTP 503). It changes no records, `status` or `lastSyncAt`,
+adds no sync run, and does not restart either count. After the read at start, only the timed refresh reads your system
+again. On a fixture connector, a manual sync still reapplies held sample records with a new read time; it does not read
+your system.
 
 | Who | What to do |
 | --- | --- |
@@ -123,7 +126,8 @@ in the public repository, a public issue or a pull request.
 - **Look up one decision:** `GET /api/v1/decisions/{id}` and `GET /api/v1/decisions/{id}/evidence`.
   Without a database, a decision from before a restart answers 404.
 - **Was the source read?** Count only the log lines `estate core: posture read at boot` and `estate core: posture
-  refreshed`. `lastSyncAt` and `status` can both look right when nothing was read. See the
+  refreshed`. `status` can stay `healthy` after a failed read; on a fixture connector, a manual sync can move
+  `lastSyncAt` without reading the source. Confirm `assurance.signalSource` is `live`. See the
   [mid-point check-in](PILOT_MIDPOINT_CHECKIN.md), Part A.
 - **What a stop loses, and how to save it first:** the [closing sheet](PILOT_CLOSING_SHEET.md), Part B. One part of it is out of
   date: decisions from the two app-workflow routes are now saved too. The log goes only to the server's standard output,
@@ -150,7 +154,7 @@ in the public repository, a public issue or a pull request.
 | 3 | The customer can remove the access without us | [`PILOT_ACCESS_REQUEST.md`](PILOT_ACCESS_REQUEST.md) § 6 |
 | 3 | After a failed read, SignalGrid keeps answering from the last records it read | [`core.ts`](../../artifacts/api-server/src/lib/core.ts), the `catch` in the refresh loop |
 | 3, 6 | How soon issued access stops working is untested | [`PILOT_ACCESS_REQUEST.md`](PILOT_ACCESS_REQUEST.md) § 7, point 6 |
-| 3 | A manual sync applies the held records again with a new time, without reading the source | [`engine.ts`](../../lib/signalgrid-core/src/engine.ts), `syncConnector`; [`connector.ts`](../../lib/signalgrid-core/src/connector.ts), `buildSignal` with `nowIso` |
+| 3 | A live posture manual sync returns 503 and changes nothing; a fixture manual sync reapplies held records with a new read time | [`engine.ts`](../../lib/signalgrid-core/src/engine.ts), `syncConnector`; [`connector.ts`](../../lib/signalgrid-core/src/connector.ts), `runFixtureSync` and `buildSignal` with `nowIso` |
 | 3, 6 | The keys an app uses to ask SignalGrid are taken once, at start; with `_NEXT` set, both are valid | [`core.ts`](../../artifacts/api-server/src/lib/core.ts), `estateSpecFromEnv` |
 | 3, 6 | Without access the first read fails and the server does not start on that data; without the key it uses sample data | [`core.ts`](../../artifacts/api-server/src/lib/core.ts), `buildCore`; [`index.ts`](../../lib/integrations/src/integrations/graph/index.ts), `resolveGraphPostureConnector` |
 | 6 | The server says whether its signals are `live` or `fixtures` | [`assurance.ts`](../../artifacts/api-server/src/lib/assurance.ts), `signalSource` |
@@ -164,5 +168,5 @@ in the public repository, a public issue or a pull request.
 | 6 | Private vulnerability reporting was off on December 29, 2026 | `gh api repos/DanFashauer/SignalGrid-Review-Hub/private-vulnerability-reporting` answered `{"enabled":false}` |
 | 6 | Where the pilot runs is agreed at the scoping session | [`PILOT_PACKAGE.md`](../PILOT_PACKAGE.md) "How organizations run it" |
 | 6 | With a database, decisions from the two app-workflow routes are saved | [`v1.ts`](../../artifacts/api-server/src/routes/v1.ts), `saveDecision` in `POST /v1/app-workflows/evaluate` and `POST /v1/app-workflows/complete-step-up` |
-| 6 | `lastSyncAt` and `status` can look right when nothing was read | [`PILOT_MIDPOINT_CHECKIN.md`](PILOT_MIDPOINT_CHECKIN.md), Part A, section 1 |
+| 6 | A failed read can leave `status` at `healthy`; a fixture manual sync moves `lastSyncAt` without reading the source | [`PILOT_MIDPOINT_CHECKIN.md`](PILOT_MIDPOINT_CHECKIN.md), Part A, section 1 |
 | 6 | The log goes to standard output | [`logger.ts`](../../artifacts/api-server/src/lib/logger.ts), which sets no file |

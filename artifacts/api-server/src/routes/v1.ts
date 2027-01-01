@@ -310,7 +310,8 @@ router.post("/v1/sessions/start", async (req: Request, res: Response, next: Next
       identityRef: body.identityRef,
       deviceRef: body.deviceRef,
       workflowKey: body.workflowKey,
-      status: "active",
+      // A recorded non-allow attempt is not an open working session.
+      status: result.outcome === "allow" ? "active" : "ended",
       outcome: result.outcome,
       decisionId: result.decisionId,
       // Why the gate answered as it did rides on the session record too (#156).
@@ -320,7 +321,11 @@ router.post("/v1/sessions/start", async (req: Request, res: Response, next: Next
       lastSeenAt: new Date(now).toISOString(),
       expiresAt: new Date(now + ttlSeconds * 1000).toISOString(),
     };
-    await getSessionStore().start(session);
+    const replaced = await getSessionStore().start(session, { replaceActive: result.outcome === "allow" });
+    for (const id of replaced) {
+      await audit(req, "session.end", startCtx.principal.subjectId, { type: "session", id },
+        { reason: "superseded_by_new_sign_in", replacementSessionId: session.id });
+    }
     await audit(req, "session.start", startCtx.principal.subjectId, { type: "session", id: session.id },
       { workflowKey: body.workflowKey, deviceRef: body.deviceRef, outcome: result.outcome,
         // Why the gate answered as it did, not only what it answered (#47, #154).

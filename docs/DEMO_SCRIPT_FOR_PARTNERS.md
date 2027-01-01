@@ -90,6 +90,16 @@ carry the assurance label, the Overview screen carries a preview banner, and the
 `/status` page states fixture-backed, advisory, and tier in the server's own
 words, not copy."
 
+Source for the presenter, not to be read out: the label is `AssuranceBadge`, used in
+`artifacts/signalgrid-app/src/pages/decisions/DecisionList.tsx`,
+`artifacts/signalgrid-app/src/pages/decisions/DecisionDetail.tsx`,
+`artifacts/signalgrid-app/src/pages/policies/PolicyList.tsx`,
+`artifacts/signalgrid-app/src/pages/policies/PolicyDetail.tsx`,
+`artifacts/signalgrid-app/src/pages/ConnectorSetup.tsx` and
+`artifacts/signalgrid-app/src/pages/Audit.tsx`. The banner is `PreviewBanner` in
+`artifacts/signalgrid-app/src/App.tsx`, which the `/overview` route renders
+through `DashboardPreview`.
+
 ### 2. The problem, in the worker's terms
 
 "On shared and frontline devices, the worker just wants to do the job. The
@@ -130,6 +140,9 @@ Follow the flow the wireframes ratified: connector setup → policy (read) →
    decision against the real `/v1` core:
    pick the non-compliant preset, watch RESTRICT come back with its reason
    code, decision id, evidence id, and the versioned policy that decided.
+   Source: the menu is in
+   `artifacts/signalgrid-app/src/components/layout/AppLayout.tsx`; the panel is
+   `LiveDecisionPanel` in `artifacts/signalgrid-app/src/pages/Dashboard.tsx`.
 5. **Decision detail** — the trust moment: outcome, matched rules, reason
    codes, the tamper-evident evidence snapshot re-verified on this request,
    every signal with its **source chip**, freshness grade, and provenance

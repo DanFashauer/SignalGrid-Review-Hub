@@ -10,13 +10,23 @@ import Foundation
 /// Every unknown ends the session: no remembered touch, no clock, a clock that went
 /// backwards, or a limit that is no positive number.
 struct IdleLimit {
+    /// Used until the person's own limit is known, which is only after the sign-in.
+    static let standard: TimeInterval = 300
+
     private var lastTouch: TimeInterval?
     private var limit: TimeInterval = 0
 
-    /// A session begins: its person is there now.
+    /// A badge was tapped: its person is there now.
     mutating func start(limit: TimeInterval, now: TimeInterval?) {
         self.limit = limit
         lastTouch = now
+    }
+
+    /// The sign-in is done and the session may open, with the limit of its person. False means
+    /// too much time has passed since the badge tap: whoever holds the phone now may be another.
+    mutating func signedIn(limit: TimeInterval, now: TimeInterval?) -> Bool {
+        self.limit = limit
+        return touch(now: now)
     }
 
     /// No session, nothing remembered.

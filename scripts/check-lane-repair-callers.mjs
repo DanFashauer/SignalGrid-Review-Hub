@@ -688,6 +688,7 @@ for(const [name,output,status] of [
 
 // #1502: a gate rewrites its count files and exits 0. The shipped guard and the shipped
 // worktree admission run here on a disposable tick worktree. Only the gate is a double.
+// walker-floor: not needed — GATE_COUNTS is two fixture files written and read by name; no walk discovers them.
 const GATE_COUNTS=['docs/agent/launch-claims-docs-ceiling.json','docs/agent/launch-claims-retired-labels-ceiling.json'];
 const DROPPED='{"count":395}\n';
 function countsFixture(f,{gateExit=0,gateWrites=DROPPED}={}) {

@@ -231,21 +231,7 @@ async function main() {
     const [odd] = await calls();
     check("the stand-in records a password holding a pipe and a newline exactly", odd?.env === "a|b\nc");
 
-    const split = passwordOutOfUrl("postgres://sg:a%40%7C@db:5432/x?sslmode=require");
-    check(
-      "an encoded password is decoded, and the rest of the address is untouched",
-      split.url === "postgres://sg@db:5432/x?sslmode=require" && split.env.PGPASSWORD === "a@|",
-    );
-    const param = passwordOutOfUrl("postgresql://sg@/x?host=%2Frun%2Fpg&password=p%2Bq");
-    check(
-      "a password given as a parameter is taken out too",
-      param.url === "postgresql://sg@/x?host=%2Frun%2Fpg" && param.env.PGPASSWORD === "p+q",
-    );
-    check(
-      "the parameter wins over a password in the userinfo",
-      passwordOutOfUrl("postgres://sg:one@db/x?password=two").env.PGPASSWORD === "two",
-    );
-
+    // An inherited PGSERVICE would refuse every made-up password below.
     const serviceBefore = process.env.PGSERVICE;
     const refusesService = (address: string) => {
       try {
@@ -257,6 +243,21 @@ async function main() {
     };
     try {
       delete process.env.PGSERVICE;
+      const split = passwordOutOfUrl("postgres://sg:a%40%7C@db:5432/x?sslmode=require");
+      check(
+        "an encoded password is decoded, and the rest of the address is untouched",
+        split.url === "postgres://sg@db:5432/x?sslmode=require" && split.env.PGPASSWORD === "a@|",
+      );
+      const param = passwordOutOfUrl("postgresql://sg@/x?host=%2Frun%2Fpg&password=p%2Bq");
+      check(
+        "a password given as a parameter is taken out too",
+        param.url === "postgresql://sg@/x?host=%2Frun%2Fpg" && param.env.PGPASSWORD === "p+q",
+      );
+      check(
+        "the parameter wins over a password in the userinfo",
+        passwordOutOfUrl("postgres://sg:one@db/x?password=two").env.PGPASSWORD === "two",
+      );
+
       check("a password with service= is refused", refusesService("postgres://sg:made-up@db/x?service=s"));
       check(
         "a service without a password passes through",

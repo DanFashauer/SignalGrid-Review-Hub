@@ -46,6 +46,120 @@ prints what the archive contains. Needs no `DATABASE_URL`, so it is safe to run 
 an archive on a shelf. **Run this on a schedule** — an
 archive that has silently rotted is discovered here, or during the incident.
 
+## Backup every day by itself
+
+[`scripts/pilot/`](../scripts/pilot/backup.sh) has a daily backup for a Linux server with systemd. **It is not switched
+on for any customer**, and nothing in this repository switches it on. You do that on the server.
+
+| File | What it does |
+| --- | --- |
+| [`backup.sh`](../scripts/pilot/backup.sh) | Takes one backup and checks it, with the two commands above. Only if both succeed does it write the time and the archive's name to `last-good-backup.txt` |
+| [`signalgrid-backup.service`](../scripts/pilot/signalgrid-backup.service) | Runs `backup.sh` once, as the user `signalgrid`, into `/var/backups/signalgrid` |
+| [`signalgrid-backup.timer`](../scripts/pilot/signalgrid-backup.timer) | Starts the service every day at 02:30, server time. If the server was off then, it runs after the next start ([systemd: `Persistent=`](https://www.freedesktop.org/software/systemd/man/latest/systemd.timer.html)) |
+
+### How the backup reaches the database
+
+The backup runs on the server itself, not in a container. It connects to the address in `DATABASE_URL` and to nothing
+else.
+
+- **Your own PostgreSQL:** use its normal address, with the admin login.
+- **The database in `docker-compose.prod.yml`:** it has no address on the server, because that file opens no port for
+  it. The only way in this repository is [`docker-compose.migrate.yml`](../docker-compose.migrate.yml), which opens
+  `127.0.0.1:55432`, for programs on the same machine only. The commands are in
+  [the deployment guide](DEPLOYMENT.md#schema--migrate-first-then-boot), step 1. After you close the port again, as that
+  guide says, every backup fails at step 1.
+
+**Open decision for the database in `docker-compose.prod.yml`.** A daily backup needs that port open every day, and
+`docker-compose.migrate.yml` says not to leave it open on a production server. Nothing here opens it for the backup and
+closes it again. Until this is decided, take backups of that database by hand: open the port, back up, close it. Each
+change stops the database container and creates it again
+([Docker: `compose up`](https://docs.docker.com/reference/cli/docker/compose/up/)), so the server can't reach its
+database for a moment.
+
+### Switch it on
+
+1. Put the repository in `/opt/signalgrid` and install its packages
+   ([setup page](PILOT_SERVER_SETUP.md#before-you-start)).
+2. Create the user and the folder for the backups:
+
+   ```bash
+   sudo useradd --system --create-home signalgrid
+   sudo install -d -m 700 -o signalgrid /var/backups/signalgrid
+   ```
+
+3. Check that this user finds the tools where systemd looks for them
+   ([systemd: `$PATH`](https://www.freedesktop.org/software/systemd/man/latest/systemd.exec.html)). This must print three
+   paths and the pnpm version that `package.json` names:
+
+   ```bash
+   cd /opt/signalgrid
+   sudo -H -u signalgrid env PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin \
+     sh -c 'command -v node && command -v pnpm && command -v pg_dump && pnpm --version'
+   ```
+
+   `pg_dump` must not be older than the database: it
+   [refuses a newer major version](https://www.postgresql.org/docs/16/app-pgdump.html#PG-DUMP-NOTES).
+4. Create the file for the database address, readable only by root. Then write one line into it, `DATABASE_URL=...`, with
+   the admin login. The restricted login of [the runtime role](#the-runtime-role) can't take a backup.
+
+   ```bash
+   sudo mkdir -p /etc/signalgrid
+   sudo touch /etc/signalgrid/backup.env
+   sudo chmod 600 /etc/signalgrid/backup.env
+   sudoedit /etc/signalgrid/backup.env
+   ```
+
+5. Install the two files and take one backup now:
+
+   ```bash
+   sudo cp scripts/pilot/signalgrid-backup.service scripts/pilot/signalgrid-backup.timer /etc/systemd/system/
+   sudo systemctl daemon-reload
+   sudo systemctl start signalgrid-backup.service
+   ```
+
+6. Check that it worked, as the next section says. Only then switch on the timer:
+
+   ```bash
+   sudo systemctl enable --now signalgrid-backup.timer
+   ```
+
+### See that it ran
+
+```bash
+sudo cat /var/backups/signalgrid/last-good-backup.txt
+```
+
+**Go by the date in this file.** It is the time, in UTC, of the last backup that was taken and passed its check. If it is
+more than a day old, or if the file is missing, backups are failing. **Nobody is told when that happens**, so a person
+has to look.
+
+| Command | What it shows |
+| --- | --- |
+| `systemctl list-timers signalgrid-backup.timer` | When the timer last started a backup and when it starts the next one ([systemd: `list-timers`](https://www.freedesktop.org/software/systemd/man/latest/systemctl.html)). It does not show that the backup was good |
+| `sudo journalctl -u signalgrid-backup.service` | The result of each run: `good`, `FAILED at step ...`, or `refused, no backup was started`, with the reason for a refusal |
+
+`FAILED` does not give the cause, because an error of these tools can contain the database address. To see it, run the
+named command by hand ([Take a backup](#take-a-backup)).
+
+A good date does not show that it was the right database. Once, and after every change of the address, check the archive
+that the file names:
+
+```bash
+cd /opt/signalgrid
+sudo -H -u signalgrid pnpm run db:verify-backup -- /var/backups/signalgrid/<name of the archive>
+```
+
+It prints how many rows each table has. Zero decisions on a server that has worked for a week means the wrong database.
+
+### Nothing deletes old archives
+
+The daily backup never deletes an archive, so the folder grows until a person clears it. Each run writes the number of
+archives and their total size to its log. When you delete one, delete its manifest too, and keep the one that
+`last-good-backup.txt` names.
+
+The archives are on the same machine as the database and are not encrypted. Nothing here copies them elsewhere: see
+[What this does NOT give you](#what-this-does-not-give-you).
+
 ## Restore
 
 ```bash
@@ -86,6 +200,18 @@ writes. (`verifyLedgerFull` in `@workspace/audit` is the library form; the cappe
 `verifyLedger()` still exists for quick checks and now reports `truncated: true`
 whenever its 10,000-record cap may have cut the read short — a truncated `ok` is a
 statement about a prefix, never about the chain.)
+
+### Try a restore
+
+Use an empty database on a **separate PostgreSQL server**, for example on a test machine. A second database on the
+server that holds the live one does not work: the restore refuses it, before it changes anything. A login
+belongs to the whole PostgreSQL server, not to one database
+([PostgreSQL: database roles](https://www.postgresql.org/docs/16/database-roles.html)). So `signalgrid_runtime` is the
+same login in both databases, and it already has rights in the live one. The restore accepts no rights of that login in
+another database ([`role-split.ts`](../lib/persistence/src/role-split.ts), `assertRoleSplitProvisionable`).
+
+**Do not follow the advice in that error message on a live server.** It says to remove the rights in the other
+database. Here that is the live database, and the server would lose its access to it.
 
 ### What the chain cannot see: deletion from the end
 
@@ -204,6 +330,8 @@ asserts:
 - **No proof a backup is ever taken.** This proves the mechanism, not its use. A
   schedule is an operator's job, and an unattended `db:backup` that has been failing
   for a month looks exactly like one that has been working.
+  [Backup every day by itself](#backup-every-day-by-itself) has a schedule and a date to
+  look at, but a person has to switch it on and look.
 - **No encryption at rest, and no opinion about where archives live — here is
   one, in operator terms.** `db:backup`'s output is a plain logical dump: it
   contains everything the database contains, in the clear, and nothing in

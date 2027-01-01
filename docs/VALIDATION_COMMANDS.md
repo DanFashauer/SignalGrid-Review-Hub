@@ -90,6 +90,38 @@ pnpm run proof:connector-emulator
 
 Validates the deterministic cloud connector emulator harness, route metadata, approval gates, and proof hash output.
 
+## Estate server walk
+
+```bash
+pnpm run walk:estate-server                # the real server, with a database, five checks
+pnpm run walk:estate-server --self-check   # the same checks against a pretend server: they can fail
+```
+
+The first command starts the built API server the way a customer would: a new database, the
+migrations, the least-privileged database role, and access tokens made for this run. It asks for
+decisions, stops everything and removes the database. Exit 0 means all five passed:
+
+1. one decision for each of `allow`, `step_up`, `restrict` and `deny`;
+2. the same decision numbers in the decision record and the audit log, and the ledger check passes;
+3. the numbers are still there after the server is restarted;
+4. an unknown device and an unknown person are never allowed;
+5. a demo key is refused.
+
+**The devices and people are samples.** The server reads them from a stand-in for Microsoft Graph
+on the same computer; no real tenant or device is read.
+
+It needs one of these:
+
+- a Postgres server program on the computer (macOS: `brew install postgresql@16`; Debian:
+  `apt-get install postgresql`). The walk starts one of its own and removes it;
+- or `DATABASE_URL` of a throwaway server with `SIGNALGRID_DB_DISPOSABLE=1`. The run changes the
+  password of the role `signalgrid_runtime` there, and the server may not hold another migrated
+  database.
+
+`--self-check` needs no Postgres. Each pretend server breaks one rule and must turn its check red.
+
+Both have run on macOS and on Linux. No automatic lane runs them yet.
+
 ## Phase gate
 
 ```bash

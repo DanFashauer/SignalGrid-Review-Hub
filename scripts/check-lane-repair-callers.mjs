@@ -753,6 +753,16 @@ frozen('GC07','the proof runs the gate of the bound source, never the one in the
  f.git(['commit','-qam','a gate that differs from the bound source'],c.wt);c.tick(REWRITE);assert.ok(existsSync(marker));rmSync(marker);
  assert.match(c.tick(),/WORKED/);assert.ok(!existsSync(marker));assert.equal(c.status(),'');
 });
+// Staged while the proof runs or just before a move: the index and both working copies stay.
+const stageBoth=`command git -C "$TICK_WT" add ${DOCS_COUNT}`;
+for(const [when,double] of [
+ ['while the proof runs',`sg_run_bounded() { shift; "$@"; ${stageBoth}; }`],
+ ['just before the move',`mv() { ${stageBoth}; command mv "$@"; }`],
+]) frozen('GC17','a count file staged '+when+' keeps its index and working copy',f=>{
+ const c=countsFixture(f);c.tick(REWRITE);c.stopped(c.tick('',double));
+ for(const p of GATE_COUNTS)assert.equal(c.read(p),DROPPED,p);
+ assert.equal(f.git(['show',':'+DOCS_COUNT],c.wt).trim(),DROPPED.trim(),'the index holds what was staged');
+});
 const entries=dir=>readdirSync(dir);
 const keptFiles=c=>{const git=c.gitDir();return entries(git).filter(n=>n.startsWith('sg-gate-counts.')).map(n=>join(git,n,'found'));};
 const keptCounts=c=>keptFiles(c).map(p=>readFileSync(p,'utf8'));

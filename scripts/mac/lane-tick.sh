@@ -805,6 +805,8 @@ sg_put_back_gate_counts() {
     for _gc_file in $(printf '%s\n' "$_gc_dirty" | cut -c4-); do
       if [ -x "$TICK_WT/$_gc_file" ] || ! cmp -s "$TICK_WT/$_gc_file" "$_gc_tmp/copy/$_gc_file"; then rm -rf "$_gc_tmp"; return 0; fi
     done
+    # The proof takes time: something staged meanwhile (or a new commit) means a person is at work.
+    if ! git -C "$TICK_WT" diff --cached --quiet "$_gc_sha" 8<&-; then rm -rf "$_gc_tmp"; return 0; fi
     for _gc_file in $(printf '%s\n' "$_gc_dirty" | cut -c4-); do
       # Inside the git directory, so it is never dirt.
       _gc_kept="$(mktemp -d "$_gc_git/sg-gate-counts.XXXXXX")" || break
@@ -824,7 +826,8 @@ sg_put_back_gate_counts() {
       # it open and write into it. It is a few KB, and only a restore leaves one.
       if [ -L "$_gc_kept/found" ]; then
         say "could not put $_gc_file in place: what was moved is a link, kept at $_gc_kept/found"
-      elif [ ! -x "$_gc_kept/found" ] && cmp -s "$_gc_kept/found" "$_gc_tmp/copy/$_gc_file" && sg_link_exact "$_gc_kept/committed" "$TICK_WT/$_gc_file" 2>/dev/null; then
+      elif [ ! -x "$_gc_kept/found" ] && cmp -s "$_gc_kept/found" "$_gc_tmp/copy/$_gc_file" \
+        && git -C "$TICK_WT" diff --cached --quiet "$_gc_sha" 8<&- && sg_link_exact "$_gc_kept/committed" "$TICK_WT/$_gc_file" 2>/dev/null; then
         say "put back $_gc_file (exactly what the launch-claims gate writes at this commit); the moved version is kept at $_gc_kept/found"
       elif sg_link_exact "$_gc_kept/found" "$TICK_WT/$_gc_file" 2>/dev/null; then
         rm -rf "$_gc_kept"

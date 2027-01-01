@@ -54,6 +54,13 @@ export const COMMANDS: Record<string, CommandSpec> = {
     requests: ["GET /v1/context", "GET /v1/decisions", "GET /v1/metrics", "GET /v1/decisions/:id/evidence"],
     writes: false,
   },
+  "pilot-report": {
+    usage: "signalgrid pilot-report [--json]",
+    summary:
+      "Count, by device and by decision, the pilot questions the recorded evidence can answer: fresh evidence, compliant but stale, and a missing launch signal. Prints counts only. Exits 1 on a partial list or no decisions.",
+    requests: ["GET /v1/context", "GET /v1/decisions", "GET /v1/metrics", "GET /v1/decisions/:id/evidence"],
+    writes: false,
+  },
   connectors: {
     usage: "signalgrid connectors [--max-age <minutes> | runs <connectorId> | sync <connectorId> [--allow-write [--idempotency-key <key>]]] [--json]",
     summary:
@@ -280,7 +287,7 @@ async function decisionSince(cfg: Config, id: string, sinceId: string): Promise<
   };
 }
 
-// The evidence fields `escapes` judges, each with the values the /v1 contract can hold.
+// The evidence fields `escapes` and `pilot-report` judge, each with the values the /v1 contract can hold.
 const BOOLEAN_FACT: unknown[] = [true, false, "unknown"];
 const KNOWN_FIELDS: Record<string, unknown[]> = {
   identityEnabled: BOOLEAN_FACT,
@@ -294,26 +301,27 @@ const KNOWN_FIELDS: Record<string, unknown[]> = {
 };
 const MUST_BE_KNOWN = ["identityEnabled", "deviceManaged", "deviceCompliance", "deviceEncrypted", "osSupported"];
 
-// These two routes decide without saving to the database, so with one their decisions are in neither
-// the list nor `total`. No answer shows whether a database is in use, so every result says it.
-const NOT_LISTED_WITH_A_DATABASE = ["POST /v1/app-workflows/evaluate", "POST /v1/app-workflows/complete-step-up"];
+interface RecordedDecision {
+  id: string;
+  decision: Row;
+  createdAt: string;
+}
 
-/** `escapes`: recorded `allow` decisions that rest on evidence nobody proved. Judges the raw fields only. */
-async function escapes(cfg: Config): Promise<ReadOutput> {
-  const tenant = await confirmTenant(cfg);
-  const { decisions, total } = await call(cfg, "/v1/decisions");
+/** Every decision the API lists, and what it says about the ones it does not. */
+async function recordedDecisions(cfg: Config, tenant: string): Promise<{ rows: RecordedDecision[]; total: number; olderDropped: boolean; window: Row; source: "durable" | "memory" | null }> {
+  const { decisions, total, source } = await call(cfg, "/v1/decisions");
   if (!Array.isArray(decisions) || typeof total !== "number" || !Number.isSafeInteger(total) || total < decisions.length) {
     throw malformed("GET /v1/decisions did not return a decision list and a total that covers it.");
   }
   // Without a database `total` is only the length of the list, so it cannot show that the API's cap
   // dropped older decisions. Asked after the list, so a drop between the two reads still counts.
-  // `capped` describes the API's memory only. With a database the list may still be complete, and no
-  // answer says which one it came from, so this can be a false alarm. It does not make the list
-  // complete either: see NOT_LISTED_WITH_A_DATABASE.
+  // `capped` describes the API's memory only, so for a list from the database it is a false alarm.
+  // `source` says which one it was; a missing or unrecognised one is null, never a guess. A list from
+  // an older database can still lack what two routes decided before they saved: see olderDatabaseLines.
   const { metrics } = await call(cfg, "/v1/metrics");
   const window = isObj(metrics) ? metrics["window"] : undefined;
   const olderDropped = isObj(window) ? window["capped"] : undefined;
-  if (typeof olderDropped !== "boolean") {
+  if (!isObj(window) || typeof olderDropped !== "boolean") {
     throw malformed("GET /v1/metrics did not say whether older decisions were dropped; nothing is counted.");
   }
   const seen = new Set<string>();
@@ -330,21 +338,58 @@ async function escapes(cfg: Config): Promise<ReadOutput> {
     }
     return { id, decision, createdAt };
   });
+  return { rows, total, olderDropped, window, source: source === "durable" || source === "memory" ? source : null };
+}
+
+/** The evidence fields of one decision's verified snapshot, refused if a judged field holds a value outside the contract. */
+async function recordedFacts(cfg: Config, tenant: string, { id, decision }: RecordedDecision): Promise<Row> {
+  const { evidence } = await loadSnapshot(cfg, tenant, id, decision);
+  const facts = evidence["evidence"];
+  if (!isObj(facts)) throw malformed(`The snapshot of ${id} did not contain its evidence fields; nothing is counted.`);
+  for (const [field, known] of Object.entries(KNOWN_FIELDS)) {
+    if (Object.hasOwn(facts, field) && !known.includes(facts[field])) {
+      throw malformed(`The snapshot of ${id} holds an unrecognised ${field}; nothing is counted.`);
+    }
+  }
+  return facts;
+}
+
+/** The first and last recorded time. */
+function recordedWindow(rows: RecordedDecision[]): { first: string | null; last: string | null } {
+  const times = rows.map((row) => row.createdAt).sort((a, b) => Date.parse(a) - Date.parse(b));
+  return { first: times[0] ?? null, last: times.at(-1) ?? null };
+}
+
+function partialLines(read: number, total: number, olderDropped: boolean): string[] {
+  return [
+    ...(total > read ? [`PARTIAL: read ${read} of ${total}`] : []),
+    ...(olderDropped ? ["PARTIAL: the API's memory has dropped older decisions. If this API runs with a database, the list may still be complete; the command cannot tell yet."] : []),
+  ];
+}
+
+/** The warning of a report whose list has no named source: it may lack decisions, and nothing says which. */
+const unnamedSourceLines = (source: "durable" | "memory" | null): string[] =>
+  source === null ? ["PARTIAL: the API did not say whether this list came from its database or from its memory, so decisions may be missing."] : [];
+
+/** The end of a report whose list came from the database, by the API's own word; nothing for any other list. */
+const olderDatabaseLines = (source: "durable" | "memory" | null): string[] =>
+  source === "durable" ? ["Decisions that the two app workflow routes made before they saved to the database can be missing in an older database."] : [];
+
+/** `escapes`: recorded `allow` decisions that rest on evidence nobody proved. Judges the raw fields only. */
+async function escapes(cfg: Config): Promise<ReadOutput> {
+  const tenant = await confirmTenant(cfg);
+  const { rows, total, olderDropped: memoryDropped, source } = await recordedDecisions(cfg, tenant);
+  // Only the API's own word that the list came from the database sets the memory's cap aside.
+  const olderDropped = memoryDropped && source !== "durable";
 
   const found: string[] = [];
   let allows = 0;
   const unanswered = { localAuthority: 0, managementHealth: 0 };
-  for (const { id, decision } of rows) {
+  for (const row of rows) {
+    const { id, decision } = row;
     if (decision["outcome"] !== "allow") continue;
     allows += 1;
-    const { evidence } = await loadSnapshot(cfg, tenant, id, decision);
-    const facts = evidence["evidence"];
-    if (!isObj(facts)) throw malformed(`The snapshot of ${id} did not contain its evidence fields; nothing is counted.`);
-    for (const [field, known] of Object.entries(KNOWN_FIELDS)) {
-      if (Object.hasOwn(facts, field) && !known.includes(facts[field])) {
-        throw malformed(`The snapshot of ${id} holds an unrecognised ${field}; nothing is counted.`);
-      }
-    }
+    const facts = await recordedFacts(cfg, tenant, row);
     const unproven = (field: string): boolean => !Object.hasOwn(facts, field) || facts[field] === "unknown";
     if (MUST_BE_KNOWN.some(unproven) || facts["postureFreshness"] !== "fresh") found.push(id);
     // Silence is not an answer, so an absent field counts the same as the silent value.
@@ -352,20 +397,21 @@ async function escapes(cfg: Config): Promise<ReadOutput> {
     if (unproven("managementHealthState")) unanswered.managementHealth += 1;
   }
 
-  const times = rows.map((row) => row.createdAt).sort((a, b) => Date.parse(a) - Date.parse(b));
-  const partial = olderDropped || total > rows.length;
+  const { first, last } = recordedWindow(rows);
+  const partial = source === null || olderDropped || total > rows.length;
   const passed = !partial && allows > 0 && found.length === 0;
   const headline = [
-    ...(total > rows.length ? [`PARTIAL: read ${rows.length} of ${total}`] : []),
-    ...(olderDropped ? ["PARTIAL: the API's memory has dropped older decisions. If this API runs with a database, the list may still be complete; the command cannot tell yet."] : []),
+    ...partialLines(rows.length, total, false),
+    ...unnamedSourceLines(source),
+    ...(olderDropped ? ["PARTIAL: the API's memory has dropped older decisions."] : []),
     ...(allows === 0 ? ["No allow decisions were read, so there was nothing to check."] : []),
   ];
   return {
     exit: passed ? EXIT.ok : EXIT.refused,
     json: {
-      ok: passed, command: "escapes", tenant, partial, olderDropped, read: rows.length, total, allow: allows,
+      ok: passed, command: "escapes", tenant, source, partial, olderDropped, read: rows.length, total, allow: allows,
       nothingToCheck: allows === 0, escapes: found, allowedWithoutAnswer: unanswered,
-      first: times[0] ?? null, last: times.at(-1) ?? null, mayNotCoverWithDatabase: NOT_LISTED_WITH_A_DATABASE,
+      first, last,
     },
     human: [
       ...headline,
@@ -373,17 +419,106 @@ async function escapes(cfg: Config): Promise<ReadOutput> {
       ...found.map((id) => `  ${id}`),
       `allowed without an answer      local authority ${unanswered.localAuthority} · management health ${unanswered.managementHealth}`,
       `decisions read                 ${rows.length} of ${total}${olderDropped ? " still held" : ""} · allow ${allows}`,
-      `recorded                       ${times.length ? `${times[0]} to ${times.at(-1)}` : "none"}`,
-      "may not be covered             if this API runs with a database, decisions made through:",
-      ...NOT_LISTED_WITH_A_DATABASE.map((route) => `  ${route}`),
+      `recorded                       ${first ? `${first} to ${last}` : "none"}`,
+      ...olderDatabaseLines(source),
+    ].join("\n"),
+  };
+}
+
+// The pilot questions (docs/PILOT_PACKAGE.md) that no recorded decision answers.
+const NOT_MEASURED = [
+  { question: 2, about: "local evidence against the system of record" },
+  { question: 5, about: "time for an operator to understand a changed verdict" },
+  { question: 6, about: "recovery verified after a fix" },
+];
+
+/** What one snapshot says for the pilot. An absent field is silence, so it reads as the silent value. */
+function pilotAnswers(facts: Row): { fresh: boolean; compliantButStale: boolean; contextMissing: boolean; compliantNeverSynced: boolean } {
+  const compliance = facts["deviceCompliance"] ?? "unknown";
+  const freshness = facts["postureFreshness"] ?? "missing";
+  const authority = facts["localAuthorityState"] ?? "unverified";
+  return {
+    fresh: freshness === "fresh",
+    compliantButStale: compliance === "compliant" && (freshness === "stale" || freshness === "expired"),
+    contextMissing: compliance === "unknown" || freshness === "missing" || freshness === "unknown" || authority === "unverified",
+    compliantNeverSynced: compliance === "compliant" && freshness === "missing",
+  };
+}
+
+/** `pilot-report`: how many devices and decisions answer each pilot question. Prints counts, never an identifier. */
+async function pilotReport(cfg: Config): Promise<ReadOutput> {
+  const tenant = await confirmTenant(cfg);
+  const { rows, total, olderDropped, window, source } = await recordedDecisions(cfg, tenant);
+  const memoryLimit = window["maxPerTenant"];
+  if (typeof memoryLimit !== "number" || !Number.isSafeInteger(memoryLimit) || memoryLimit < 1) {
+    throw malformed("GET /v1/metrics did not say how many decisions the API keeps in memory; nothing is counted.");
+  }
+  const answers: ReturnType<typeof pilotAnswers>[] = [];
+  const byDevice = new Map<string, typeof answers>();
+  for (const row of rows) {
+    const device = row.decision["deviceId"];
+    if (typeof device !== "string" || !device) throw malformed(`Decision ${row.id} does not name its device; nothing is counted.`);
+    const answer = pilotAnswers(await recordedFacts(cfg, tenant, row));
+    answers.push(answer);
+    byDevice.set(device, [...(byDevice.get(device) ?? []), answer]);
+  }
+  const devices = [...byDevice.values()];
+  const anyOf = (key: keyof (typeof answers)[number]): number => devices.filter((all) => all.some((answer) => answer[key])).length;
+  const count = (key: keyof (typeof answers)[number]): number => answers.filter((answer) => answer[key]).length;
+  const counted = rows.length > 0;
+  const deviceCounts = {
+    seen: devices.length,
+    // The one question a single bad reading must spoil: fresh every time, not once.
+    fresh: devices.filter((all) => all.every((answer) => answer.fresh)).length,
+    compliantButStale: anyOf("compliantButStale"), contextMissing: anyOf("contextMissing"), compliantNeverSynced: anyOf("compliantNeverSynced"),
+  };
+  const decisionCounts = {
+    seen: rows.length, fresh: count("fresh"),
+    compliantButStale: count("compliantButStale"), contextMissing: count("contextMissing"), compliantNeverSynced: count("compliantNeverSynced"),
+  };
+
+  const { first, last } = recordedWindow(rows);
+  const partial = source === null || olderDropped || total > rows.length;
+  const headline = [
+    ...partialLines(rows.length, total, olderDropped),
+    ...unnamedSourceLines(source),
+    ...(counted ? [] : ["No decisions were read. There is nothing to report."]),
+  ];
+  const line = (label: string, key: keyof typeof deviceCounts): string[] => [label, String(deviceCounts[key]), String(decisionCounts[key])];
+  return {
+    exit: counted && !partial ? EXIT.ok : EXIT.refused,
+    json: {
+      ok: counted && !partial, command: "pilot-report", tenant, headline, partial, olderDropped, nothingToReport: !counted,
+      read: rows.length, total, first, last, memoryLimit,
+      devices: counted ? deviceCounts : null, decisions: counted ? decisionCounts : null,
+      notMeasured: NOT_MEASURED,
+    },
+    human: [
+      ...headline,
+      ...(counted ? [
+        table(["pilot question", "devices", "decisions"], [
+          line("seen", "seen"),
+          line("1 fresh evidence (a device: in every decision read)", "fresh"),
+          line("3 compliant, but stale or expired", "compliantButStale"),
+          line("4 a launch signal missing (compliance, freshness or local authority)", "contextMissing"),
+          line("  compliant, but no sync time", "compliantNeverSynced"),
+        ]),
+        "",
+      ] : []),
+      ...NOT_MEASURED.map((item) => `${item.question} ${item.about}: not measured by this command`),
+      "",
+      `decisions read                 ${rows.length} of ${total}${olderDropped ? " still held" : ""}`,
+      `recorded                       ${first ? `${first} to ${last}` : "none"}`,
+      `memory limit                   without a database the API keeps at most ${memoryLimit} decisions per tenant and drops the oldest`,
+      ...olderDatabaseLines(source),
     ].join("\n"),
   };
 }
 
 /** A rate-limited read ends the whole count: a shorter list must never look like a clean one. */
-async function countEscapes(cfg: Config): Promise<ReadOutput> {
+async function countOrRefuse(count: () => Promise<ReadOutput>): Promise<ReadOutput> {
   try {
-    return await escapes(cfg);
+    return await count();
   } catch (err) {
     if (err instanceof CliError && err.code === "http_error" && err.message.endsWith("HTTP 429.")) {
       throw new CliError("rate_limited", `${err.message} The API is limiting requests; nothing is counted.`, EXIT.refused);
@@ -510,8 +645,6 @@ async function decide(env: NodeJS.ProcessEnv, request: Row, flags: WriteFlags): 
   const cfg = readConfig(env);
   const key = idempotencyKey(flags.key);
   const tenant = await confirmTenant(cfg);
-  // TODO(#212): the archive also checked that the answer echoes the requested subject id.
-  // That needs the gated api-server change; it waits for the lane-message ack.
   const { decision } = await call(cfg, path, { body: request, key });
   const recovery = writeRecovery(key);
   if (!isObj(decision) || !isSafeId(decision["decisionId"]) || !isSafeId(decision["evidenceSnapshotId"]) ||
@@ -526,6 +659,13 @@ async function decide(env: NodeJS.ProcessEnv, request: Row, flags: WriteFlags): 
   // From here the decision exists on the server; every failure names it and the key.
   const recorded = (code: string, problem: string) =>
     new CliError(code, `decision ${id} was recorded, but ${problem}; nothing is reported as decided.${recovery.suffix}`, EXIT.refused, extra);
+  // The API names the subject of the decision it recorded. An answer about somebody else, or one
+  // that does not say, must not be reported as this person's verdict. The other name is not printed.
+  if (decision["subjectId"] !== request["identityRef"]) {
+    throw recorded("subject_mismatch", typeof decision["subjectId"] !== "string" || !decision["subjectId"]
+      ? "the answer does not name the subject it decided about"
+      : "the answer is about a different subject than the one requested");
+  }
   const decisionPath = `/v1/decisions/${encodeURIComponent(id)}` as const;
   let evidenceAnswer: Row;
   let storedAnswer: Row;
@@ -733,7 +873,14 @@ export async function main(argv: string[], env: NodeJS.ProcessEnv): Promise<{ st
       }
       case "escapes": {
         if (args.length) throw invalidOperands(command);
-        result = await countEscapes(readConfig(env));
+        const cfg = readConfig(env);
+        result = await countOrRefuse(() => escapes(cfg));
+        break;
+      }
+      case "pilot-report": {
+        if (args.length) throw invalidOperands(command);
+        const cfg = readConfig(env);
+        result = await countOrRefuse(() => pilotReport(cfg));
         break;
       }
       case "audit": {

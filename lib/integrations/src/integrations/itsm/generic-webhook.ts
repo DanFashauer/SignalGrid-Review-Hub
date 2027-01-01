@@ -107,10 +107,30 @@ export class UnresolvedTemplateVariableError extends Error {
  */
 export function substituteVariables(template: string, context: VariableContext): string {
   const unresolved: string[] = [];
+  const parts: string[] = [];
+  let searchFrom = 0;
+  let copiedThrough = 0;
 
-  // Replace all {{variable}} patterns
-  const regex = /\{\{([^}]+)\}\}/g;
-  const result = template.replace(regex, (match, path) => {
+  // Advance past each closing brace once, retaining incomplete placeholders.
+  while (searchFrom < template.length) {
+    const start = template.indexOf('{{', searchFrom);
+    if (start === -1) break;
+    const end = template.indexOf('}', start + 2);
+    if (end === -1) break;
+    searchFrom = end + 1;
+    if (end === start + 2 || template[end + 1] !== '}') continue;
+
+    const path = template.slice(start + 2, end);
+    parts.push(template.slice(copiedThrough, start));
+    copiedThrough = searchFrom = end + 2;
+
+    // Check the whole name before lookup; invalid names must still be refused.
+    if (path.length > 200 || path.includes('{')) {
+      unresolved.push(path.trim());
+      parts.push(template.slice(start, copiedThrough));
+      continue;
+    }
+
     const value = path.trim().split('.').reduce((obj: unknown, key: string) => {
       if (obj && typeof obj === 'object') {
         return (obj as Record<string, unknown>)[key];
@@ -119,15 +139,17 @@ export function substituteVariables(template: string, context: VariableContext):
     }, context);
 
     if (value === undefined) {
-      unresolved.push(String(path).trim());
-      return match;
+      unresolved.push(path.trim());
+      parts.push(template.slice(start, copiedThrough));
+    } else {
+      parts.push(String(value));
     }
-    return String(value);
-  });
+  }
 
   if (unresolved.length > 0) throw new UnresolvedTemplateVariableError(unresolved);
 
-  return result;
+  parts.push(template.slice(copiedThrough));
+  return parts.join('');
 }
 
 /**

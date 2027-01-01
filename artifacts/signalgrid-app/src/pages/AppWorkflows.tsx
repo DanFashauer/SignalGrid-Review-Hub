@@ -4,6 +4,7 @@ import { Card, CardHeader, CardTitle, CardContent } from "@/components/ui/card";
 import {
   listAppWorkflowIntegrations,
   evaluateAppWorkflow,
+  REVIEW_DEMO_BUILD,
   type AppVertical,
   type V1AppIntegration,
   type V1AppActionPlan,
@@ -21,7 +22,7 @@ const VERTICAL_LABEL: Record<AppVertical, string> = {
 };
 
 // A compliant demo actor + token per live-evaluable vertical (public-safe fixtures).
-const DEMO_ACTOR: Partial<Record<AppVertical, { token: string; identityRef: string; deviceRef: string }>> = {
+const DEMO_ACTOR: Partial<Record<AppVertical, { token: string; identityRef: string; deviceRef: string }>> = !REVIEW_DEMO_BUILD ? {} : {
   healthcare: { token: "sgk_demo_northwind_operator", identityRef: "nurse.compliant", deviceRef: "ipad-ward-01" },
   warehouse: { token: "sgk_demo_atlas_owner", identityRef: "picker.compliant", deviceRef: "handheld-01" },
   global_fleet: { token: "sgk_demo_meridian_owner", identityRef: "driver.compliant", deviceRef: "vehicle-mount-01" },
@@ -103,7 +104,12 @@ export function AppWorkflows() {
               </div>
             </div>
           ))}
-          {!integrations.data && <div className="text-sm text-muted-foreground">{integrations.isError ? "App catalog unavailable — the control plane did not answer." : "Loading catalog…"}</div>}
+          {!integrations.data && (
+            <div className="text-sm text-muted-foreground">
+              {integrations.isError ? "App catalog unavailable — the control plane did not answer."
+                : integrations.isPaused ? "Offline, the app catalog has not been loaded." : "Loading catalog…"}
+            </div>
+          )}
         </div>
 
         {/* Gated plan */}
@@ -146,7 +152,11 @@ export function AppWorkflows() {
                     </div>
                   )}
                   {plan.data && <div className="text-xs text-muted-foreground mb-3">{plan.data.plan.summary}</div>}
-                  {plan.isPending && <div className="text-sm text-muted-foreground">{plan.isPaused ? "Offline, not checked." : "Evaluating…"}</div>}
+                  {(plan.isPending || plan.isPaused) && (
+                    <div className="text-sm text-muted-foreground mb-3">
+                      {!plan.isPaused ? "Evaluating…" : plan.data ? "Offline, not rechecked. This result may be out of date." : "Offline, not checked."}
+                    </div>
+                  )}
                   {plan.error && (
                     <div className="text-sm text-red-400">
                       {plan.data

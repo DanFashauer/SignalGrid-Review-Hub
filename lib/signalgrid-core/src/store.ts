@@ -191,6 +191,10 @@ export class MemoryStore {
     return scoped(this.identities.get(id), tenantId);
   }
 
+  listIdentities(tenantId: string): Identity[] {
+    return [...this.identities.values()].filter((i) => i.tenantId === tenantId);
+  }
+
   findIdentityByRef(tenantId: string, ref: string): Identity | undefined {
     return this.identityByRef.get(refKey(tenantId, ref));
   }

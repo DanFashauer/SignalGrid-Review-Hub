@@ -1,5 +1,7 @@
 # Recommended Design — The Standing Brain Cycle
 
+> **Design record.** This routine is retired (`docs/agent/scheduled-routines.json`); the delivery steps below no longer run.
+
 **Spine:** Design 1 (Blackboard Brain Cycle), the highest-scored design (feasibility 5, security 4, cost 3, maintainability 4).
 **Grafts:** the one-file-per-lens board + consensus floor (Design 2), provenance-before-run + touched-surface router + the absent=HARD-NO self-test (Design 3), and the surface-fingerprint cost cache + two-lane parity precondition (Design 4).
 

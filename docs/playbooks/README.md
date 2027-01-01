@@ -21,14 +21,14 @@ makes it a rule for every session.
 
 ## Adding a lesson
 
-A lesson is something that worked, or failed, and will happen again. Add it when a stream merges or a
-circuit breaker stops it (more than 5 retries, a refused publish, a red gate it could not fix).
+A lesson is something that worked, or failed, and will happen again. New lessons go into
+[`docs/agent/LESSONS.md`](../agent/LESSONS.md) only, in the row shape that page gives.
+`scripts/check-lessons.mjs` checks it.
 
-- One bullet, under the department's **Lessons** heading, newest first.
-- Format: `- YYYY-MM-DD — <what to do or avoid>. Why: <one sentence>. Evidence: <MR, issue or commit>.`
+- The lessons already in a playbook stay there. A lesson that becomes a standing rule may move into a playbook
+  by an ordinary change.
 - Public-safe text only: no private business details, people, customers or credentials.
 - A lesson that contradicts a decision record loses; cite the record instead of restating it.
-- Lessons go through the normal merge request flow, like any change. The operations heartbeat proposes
-  them as `proposal` issues from recent merges and failures.
+- Lessons go through the normal pull request flow, like any change.
 
-Delete a lesson when the code or a gate now enforces it; a playbook is for what is not yet automatic.
+Delete a lesson from a playbook when the code or a gate now enforces it; a playbook is for what is not yet automatic.

@@ -38,6 +38,7 @@ import type {
   PolicyVersion,
   PreStrictReadings,
   RetainedAccusations,
+  RowReadings,
   TamperState,
   Workflow,
 } from "./types";
@@ -72,7 +73,9 @@ export function buildEvidence(
   const evidence = readEvidence(latestByCategory, identityEnabledFromRow, device, workflow, nowIso);
   // Owner decision (a), 2026-11-06: keep every accusation the core could not order. Added only when there is
   // one, so an unambiguous snapshot is byte-identical to before.
-  const retained = retainAccusations(latestByCategory, evidence, nowIso, identityEnabledFromRow);
+  const retainedSignals = retainAccusations(latestByCategory, evidence, nowIso, identityEnabledFromRow);
+  // A device its source lists more than once, or whose owner it no longer reports: the policy judges every value the rows name, and the strictest stands.
+  const retained = withRowReadings(retainedSignals, evidence, device, identity, readBoolean(latestByCategory, "identity_state"));
   // Round 5 (2026-11-07): the answer the PRE-STRICT reader gave, kept beside the strict one so the policy can never
   // come out milder than it (see `readPreStrict`). Added only when it can differ, so an unambiguous snapshot is
   // byte-identical to before.
@@ -675,11 +678,15 @@ export function evidenceWorlds(evidence: DecisionEvidence): { worlds: DecisionEv
     judged.push({ ...world, criticalSignalsPresent: own } as unknown as DecisionEvidence);
     if (own && !base.criticalSignalsPresent) judged.push({ ...world, criticalSignalsPresent: false } as unknown as DecisionEvidence);
   }
-  for (const fields of preStrict?.worlds ?? []) {
+  // What the rows of a device or a person say is no signal: a pre-strict reading is judged with every such value
+  // too, not only the evidence as built (`withRowValues`). When those are too many, each reading stays as it is
+  // and the strict bound applies.
+  const readings = withRowValues(preStrict?.worlds ?? [], axes);
+  for (const fields of readings ?? preStrict?.worlds ?? []) {
     const world = { ...base, ...fields } as DecisionEvidence;
     judged.push({ ...world, criticalSignalsPresent: deriveCriticalSignalsPresent(world) });
   }
-  const bounded = truncated || preStrict?.bounded === true;
+  const bounded = truncated || readings === undefined || preStrict?.bounded === true;
   // In a combination the backstop can differ from every single-family world's; the bound must see both values.
   if (bounded) judged.push({ ...(base as DecisionEvidence), criticalSignalsPresent: !base.criticalSignalsPresent });
   return { worlds: judged, truncated: bounded };
@@ -1647,4 +1654,33 @@ function readFreshness(latestByCategory: LatestByCategory, nowIso?: string): Fre
     worst = worse(worst, asFreshness(signal.value));
   }
   return worst;
+}
+
+/** The facts a row of a device or a person states by itself. */
+const ROW_FIELDS = ["identityEnabled", "ownerType", "deviceManaged", "deviceCompliance", "deviceEncrypted", "osSupported", "postureFreshness"] as const;
+
+/** Add what the rows of one device, and those of one person, say to what its signals retained; a fact with one value only stays out, so it changes no snapshot. */
+function withRowReadings(
+  retained: RetainedAccusations | undefined,
+  evidence: DecisionEvidence,
+  device: Device,
+  identity: Identity,
+  directorySays: boolean | "unknown",
+): RetainedAccusations | undefined {
+  const said: (RowReadings & Pick<RetainedAccusations, "ownerType" | "identityEnabled">)[] = [...Object.values(device.rowReadings ?? {}), ...Object.values(identity.rowReadings ?? {}), { ownerType: device.otherOwnerTypes }];
+  // The account row is unknown (no longer named, or a risk) while the directory's last word was enabled: a rule against an enabled person still fires.
+  if (evidence.identityEnabled === "unknown" && directorySays === true) said.push({ identityEnabled: [true] });
+  const out: Record<string, readonly unknown[]> = { ...retained };
+  for (const field of ROW_FIELDS) {
+    const values = new Set<unknown>([evidence[field], ...(out[field] ?? []), ...said.flatMap((readings): readonly unknown[] => readings[field] ?? [])]);
+    if (values.size >= 2) out[field] = sortValues([...values]);
+  }
+  return Object.keys(out).length === 0 ? undefined : (out as RetainedAccusations);
+}
+
+/** Each pre-strict reading with every combination of the values the rows named; undefined when those are more than `MAX_EVIDENCE_WORLDS`. */
+function withRowValues(readings: Record<string, unknown>[], axes: readonly [string, unknown[]][]): Record<string, unknown>[] | undefined {
+  const named = axes.filter(([key]) => (ROW_FIELDS as readonly string[]).includes(key));
+  if (named.reduce((n, [, values]) => n * (values.length + 1), readings.length) > MAX_EVIDENCE_WORLDS) return undefined;
+  return named.reduce((out, [key, values]) => out.flatMap((w) => [w, ...values.map((v) => ({ ...w, [key]: v }))]), readings);
 }

@@ -1,3 +1,4 @@
+import { trimTrailingSlashes } from "../../utils/trimTrailingSlashes";
 import {
   LinkUsabilityConnector,
   type LinkUsabilityConnectorConfig,
@@ -56,7 +57,7 @@ export function resolveLinkUsabilityConnector(
 
 /** Build a live bridge transport bound to a specific base URL (honors config). */
 export function makeDefaultLinkUsabilityTransport(baseUrl: string): LinkUsabilityTransport {
-  const root = baseUrl.replace(/\/+$/, "");
+  const root = trimTrailingSlashes(baseUrl);
   return async ({ deviceId, token }) => {
     const res = await fetch(`${root}/${encodeURIComponent(deviceId)}`, {
       method: "GET",

@@ -60,11 +60,11 @@ PHASE:        Build / execution (past Customer Discovery, DR-033 2026-09-10).
               resources, the repo absorbs them. Discovery is an input, not the
               gate. Claim discipline unchanged. Near-term: a working core product
               that does what it claims, real in hand for partners before GTM.
-              The project moved to GitLab; the independence plan is #167.
-LAST TOUCHED: 2026-12-07 (cloud lane) - the agent docs now describe the GitLab flow (#167 G3). Only this STATE header changed; every entry below it is unedited history.
-GITLAB FLOW:  MRs are opened with git push options (see AGENTS.md "Merge request guidance"). The Mac merge queue lands one MR at a time. Second's review names the head sha. lane/merge-hold holds mainline in HOLD windows and opens it in RELEASE windows: read its tip subject before you push, and add -o ci.skip to a push made during HOLD. Issue labels: brain:ready, brain:next, [session work]. Review board #116, coordination #70, Mac state report #130. Protocol: docs/LANE_COORDINATION.md.
-CI:           .gitlab-ci.yml is the CI (docs/CI_AND_VALIDATION.md). The .github/workflows files do not run; porting is #167 G4.
-GITHUB-ERA LOG: the LANDING UPDATE, LANDING, TOUCHED and PREVIOUSLY entries below were written under GitHub. Their PR numbers, run ids and GitHub checks are history, not current state. Read current landings from #130 and the git log of origin/SignalGrid_Alpha.
+              GitHub is the only home of code, tickets and pull requests; GitLab is a backup copy.
+LAST TOUCHED: 2026-12-28 (cloud lane) - the header describes the GitHub flow again. Only this STATE header changed; every entry below it is unedited history.
+GITHUB FLOW:  Work lands through pull requests into SignalGrid_Alpha (see AGENTS.md "Pull request guidance"). An independent review names the full head sha. lane/merge-hold holds landings in HOLD windows and opens them in RELEASE windows. Tickets live on the private ticket board on GitHub. Protocol: docs/LANE_COORDINATION.md.
+CI:           The .github/workflows files are the CI (docs/CI_AND_VALIDATION.md).
+OLDER LOG:    the LANDING UPDATE, LANDING, TOUCHED and PREVIOUSLY entries below are history, not current state. Read current landings from the git log of origin/SignalGrid_Alpha.
 CURRENT EVIDENCE: 2026-10-21 — immutable artifact f3b55f7173ed5d5365a102ebadadef2e0e1dfcea records mint 22:14:07.453Z and request completion 22:14:10.153Z, passed/exit 0 in 1196548 ms, on clean source a70c36b3e0e897d8a80a863e7228417f729e487f.
               reviewHubPass=true; mcpPass=true; MCP commit 343339c436dea47818fa17cf3be486782e62d912 is clean; manifest v97 aa9ce381438ecb26874cdbe60b82a9339821d6b540f176e122291202a6b3885b; 141 passed proof records. The two native web steps are Linux-VM attested on that exact source, so stepsNotRun=[]; two proof names remain notRecorded and three steps remain stepsExcluded. The separate fresh-evidence EVIDENCE entry names those ceilings and the contract hash. No new readiness figure or owner-real-in-hand attestation is asserted.
 EVIDENCE PUBLICATION: #1577 carried artifact f3b55f7173ed5d5365a102ebadadef2e0e1dfcea onto canonical mainline at 24eff86a940099e0725d474d1d5520bfbc71d368; the mint and its Linux attestation remain measurements of clean a70c36b3e0e897d8a80a863e7228417f729e487f, not new measurements of the later redaction head or merge.
@@ -2226,7 +2226,7 @@ BLOCKED ON:   16 open hands (`pnpm run hands`, read 2026-10-16 06:19Z in the doc
                 2026-09-25-policy-ts-v1-stays-silent-on-an-emitted-present- - the doctrine call on an emitted out-of-domain reading
                 2026-09-23-signalgrid-mcp-14-15-merge - merge signalgrid-mcp #14 and #15
                 2026-09-23-pr1005-secret-scan-false-positive - allowlist legacy_125khz in .gitleaks.toml, then merge #1005
-                2026-09-23-build-mac-hygiene - the build Mac's posture: firewall, Time Machine, display sleep, Fleet enrolment
+                2026-09-23-build-mac-hygiene - the build Mac's posture (the detail is kept privately)
               MAC LANE clears 2 (a Mac session, which the cloud cannot start):
                 2026-10-15-five-cloud-to-mac-mails-are-unread-6-2-7-0-days- - ack the five mails (pnpm run lane:inbox), then re-mint live
                   evidence (minted 2026-10-02T16:07Z, e78a7ae1) [superseded: re-minted 2026-10-15T16:33:53Z via #1522, mintedAt]

@@ -79,6 +79,9 @@ router.post("/v1/decisions/evaluate", async (req: Request, res: Response, next: 
   try {
     const body = parseEvaluate(req.body);
     const result = core.evaluate(token(req), body);
+    // The subject the RECORDED decision is about, read back from the core and not copied from
+    // the request, so that a caller can refuse an answer about somebody else.
+    const subjectId = core.decisionSubjectRefs(token(req), result.decisionId).identityRef;
     decisionsTotal.inc({ outcome: result.outcome });
     const store = getDecisionStore();
     if (store) {
@@ -89,7 +92,7 @@ router.post("/v1/decisions/evaluate", async (req: Request, res: Response, next: 
     }
     await audit(req, "decision.evaluated", body.identityRef, { type: "decision", id: result.decisionId },
       { outcome: result.outcome, policyVersionId: result.policyVersionId, workflowKey: body.workflowKey, deviceRef: body.deviceRef });
-    res.json(envelope(req, { decision: result }));
+    res.json(envelope(req, { decision: { ...result, subjectId } }));
   } catch (err) {
     next(err);
   }
@@ -106,7 +109,7 @@ router.post("/v1/decisions/evaluate", async (req: Request, res: Response, next: 
  *
  * WHY A SECOND ROUTE AND NOT A SECOND FIELD. A host app on a shared device obeys
  * ONE word — allow / step_up / restrict / deny — and must fail closed on anything
- * else. The 75 shared conformance vectors (native/shared/assist-wire-conformance.json)
+ * else. The 82 shared conformance vectors (native/shared/assist-wire-conformance.json)
  * bind exactly that contract: top-level `assist`, the four-word vocabulary, unknown
  * fields tolerated, any non-2xx read as deny. EvaluateResult carries policy ids,
  * matched rules and an evidence reference a host app never needs and must not
@@ -118,12 +121,17 @@ router.post("/v1/decisions/evaluate", async (req: Request, res: Response, next: 
  * strings by construction (lib/signalgrid-core/src/types.ts), so no mapping table
  * can drift. `reasons` is the engine's reasonCodes verbatim. The standard envelope
  * fields (requestId, timestamp) ride along at top level; the vectors prove every
- * client tolerates unknown top-level fields.
+ * client tolerates unknown top-level fields. `basis` says what the device facts rest on
+ * (live / sample / unknown, `core.decisionBasis`): a client may only ever use it to keep
+ * a check of its own, never to read `assist` as more than it says.
  */
 router.post("/v1/authorize", async (req: Request, res: Response, next: NextFunction) => {
   try {
     const body = parseEvaluate(req.body);
     const result = core.evaluate(token(req), body);
+    // Read before the first await: the memory keeps a bounded number of decisions, so another
+    // request may push this one out while its save is still running.
+    const basis = core.decisionBasis(token(req), result.decisionId);
     decisionsTotal.inc({ outcome: result.outcome });
     const store = getDecisionStore();
     if (store) {
@@ -138,6 +146,7 @@ router.post("/v1/authorize", async (req: Request, res: Response, next: NextFunct
         assist: result.outcome,
         decisionId: result.decisionId,
         reasons: result.reasonCodes,
+        basis,
       }),
     );
   } catch (err) {
@@ -159,11 +168,13 @@ router.get("/v1/decisions", async (req: Request, res: Response, next: NextFuncti
       // tenant with 5,000 while the in-memory branch below reported 5,000 — the
       // two branches this comment block claims are equivalent were not.
       const [decisions, total] = await Promise.all([store.listDecisions(tenantId), store.countDecisions(tenantId)]);
-      res.json(envelope(req, { decisions, total }));
+      // `source` names the list, as on GET /v1/audit: a reader needs it to know whether the
+      // memory's own cap (`window.capped` in GET /v1/metrics) says anything about this list.
+      res.json(envelope(req, { decisions, total, source: "durable" as const }));
       return;
     }
     const decisions = core.listDecisions(token(req));
-    res.json(envelope(req, { decisions, total: decisions.length }));
+    res.json(envelope(req, { decisions, total: decisions.length, source: "memory" as const }));
   } catch (err) {
     next(err);
   }
@@ -311,7 +322,7 @@ router.post("/v1/sessions/start", async (req: Request, res: Response, next: Next
     };
     await getSessionStore().start(session);
     await audit(req, "session.start", startCtx.principal.subjectId, { type: "session", id: session.id },
-      { workflowKey: body.workflowKey, deviceRef: body.deviceRef, outcome: result.outcome,
+      { workflowKey: body.workflowKey, deviceRef: body.deviceRef, outcome: result.outcome, decisionId: result.decisionId,
         // Why the gate answered as it did, not only what it answered (#47, #154).
         reasonCodes: result.reasonCodes, evidenceSnapshotId: result.evidenceSnapshotId });
     res.json(envelope(req, { session, decision: result }));
@@ -558,31 +569,44 @@ router.get("/v1/app-workflows/integrations", (req: Request, res: Response) => {
   res.json(envelope(req, { integrations, total: integrations.length }));
 });
 
-router.post("/v1/app-workflows/evaluate", (req: Request, res: Response) => {
-  const body = (req.body ?? {}) as Record<string, unknown>;
-  const integrationId = body["integrationId"];
-  if (typeof integrationId !== "string") {
-    throw new CoreError("validation", "integrationId is required.", 400);
+router.post("/v1/app-workflows/evaluate", async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const integrationId = body["integrationId"];
+    if (typeof integrationId !== "string") {
+      throw new CoreError("validation", "integrationId is required.", 400);
+    }
+    const integration = findAppIntegration(integrationId);
+    if (!integration) {
+      throw new CoreError("not_found", `Unknown app integration '${integrationId}'.`, 404);
+    }
+    // The app's session maps to the integration's decision-core workflow. Return
+    // the plan AS DECIDED — a `step_up` keeps its high-assurance actions held. This
+    // route NEVER releases held actions on a request-supplied signal (a
+    // `stepUpSatisfied` in the body is not read). The one release path is
+    // POST /v1/app-workflows/complete-step-up below: a real WebAuthn assertion,
+    // cryptographically verified against a credential enrolled for this tenant +
+    // identity, with user-verification required.
+    const evalReq = parseEvaluate({ ...body, workflowKey: integration.workflowKey });
+    const decision = core.evaluate(token(req), evalReq);
+    // With a durable store the decision and its evidence snapshot are saved before the
+    // answer goes out, exactly as POST /v1/sessions/start saves its gating decision: a
+    // store that cannot be written fails the request. No store, no change.
+    const store = getDecisionStore();
+    if (store) {
+      const record = core.getDecision(token(req), decision.decisionId);
+      const snapshot = core.getSnapshot(token(req), record.evidenceSnapshotId);
+      await store.saveDecision(record, snapshot);
+    }
+    const plan = planAppSession({
+      integration,
+      outcome: decision.outcome,
+      reasonCodes: decision.reasonCodes,
+    });
+    res.json(envelope(req, { decision, plan }));
+  } catch (err) {
+    next(err);
   }
-  const integration = findAppIntegration(integrationId);
-  if (!integration) {
-    throw new CoreError("not_found", `Unknown app integration '${integrationId}'.`, 404);
-  }
-  // The app's session maps to the integration's decision-core workflow. Return
-  // the plan AS DECIDED — a `step_up` keeps its high-assurance actions held. This
-  // route NEVER releases held actions on a request-supplied signal (a
-  // `stepUpSatisfied` in the body is not read). The one release path is
-  // POST /v1/app-workflows/complete-step-up below: a real WebAuthn assertion,
-  // cryptographically verified against a credential enrolled for this tenant +
-  // identity, with user-verification required.
-  const evalReq = parseEvaluate({ ...body, workflowKey: integration.workflowKey });
-  const decision = core.evaluate(token(req), evalReq);
-  const plan = planAppSession({
-    integration,
-    outcome: decision.outcome,
-    reasonCodes: decision.reasonCodes,
-  });
-  res.json(envelope(req, { decision, plan }));
 });
 
 // ── Step-up completion (real, user-verified WebAuthn) ──────────────────────────
@@ -926,6 +950,15 @@ router.post("/v1/app-workflows/complete-step-up", async (req: Request, res: Resp
     // step_up, so a valid assertion can never upgrade a restrict or deny.
     const evalReq = parseEvaluate({ ...body, workflowKey: integration.workflowKey });
     const decision = core.evaluate(token(req), evalReq);
+    // Saved before the release goes out, as in /v1/app-workflows/evaluate above: a release
+    // whose decision cannot be recorded is not handed out. The challenge is already spent
+    // by then, so the caller asks for a new one.
+    const store = getDecisionStore();
+    if (store) {
+      const record = core.getDecision(token(req), decision.decisionId);
+      const snapshot = core.getSnapshot(token(req), record.evidenceSnapshotId);
+      await store.saveDecision(record, snapshot);
+    }
     const released = decision.outcome === "step_up";
     // SCOPED release (review finding): the gesture releases ONLY the action the
     // challenge was minted for — taken from the STORED binding, never the caller's

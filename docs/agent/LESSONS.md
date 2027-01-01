@@ -827,8 +827,8 @@ block; a stage run on the wrong tier is a lesson here.
 - **dept:** product
 - **incident:** !220 (row 17c) was called "ready to merge" at 00:09Z and the call was withdrawn at 01:22Z: the DR-061 counterexample planned on 12-12 had never been run. When it was run (#568), mutation A loosened the composition floor so that `unverified` or `misfit` could allow, and every proof still passed.
 - **evidence:** [!220](https://gitlab.com/DanFashauer/signalgrid-review-hub/-/merge_requests/220) executed-counterexample note at head cb23399a. The mutation, at L422 of the core policy file on that branch, swaps the floor's allow-set test for a whole-domain test. The section 23 loop in `scripts/src/signalgrid-core-proof.ts` L4895 tries only out-of-domain junk (`undefined`, `null`, `"stale"`, `42` …), never the in-domain non-allowing values. Mutation B was caught (40 failures).
-- **landing:** pending on !220. Rule for every decision-path proof: enumerate the in-domain values that must not allow as well as junk input, and a mutation that loosens the floor must fail at least one test. A "ready" verdict on a decision-path MR quotes the executed counterexample. A plan to run one does not count.
-- **status:** pending
+- **landing:** `scripts/src/signalgrid-core-proof.ts` runs both in-domain readings against the composition floor (GitHub #2847, which replaced !220). Rule for every decision-path proof: enumerate the in-domain values that must not allow as well as junk input, and a mutation that loosens the floor must fail at least one test. A "ready" verdict on a decision-path MR quotes the executed counterexample. A plan to run one does not count.
+- **status:** landed
 
 ### L91 — Take "now" from the clock, never from the largest date in the data
 - **date:** 2026-12-21
@@ -959,3 +959,115 @@ block; a stage run on the wrong tier is a lesson here.
 - **evidence:** [PR 3042](https://github.com/DanFashauer/SignalGrid-Review-Hub/pull/3042), review of 2026-12-26 20:52Z. The two causes are `artifacts/api-server/src/routes/v1.ts:166` and the eviction in `lib/signalgrid-core/src/store.ts:435`. The store does record that it dropped something (`capped`, `lib/signalgrid-core/src/store.ts:459`), and `GET /v1/metrics` reports it. The repaired head reads that field and refuses when it is missing.
 - **landing:** pending — [PR 3042](https://github.com/DanFashauer/SignalGrid-Review-Hub/pull/3042) is open. Rule for every command that reports "none found": prove first that everything was read, from a source other than the list itself. If that proof is missing or unreadable, the answer is "not complete", never zero. Test it with a limit smaller than the data.
 - **status:** pending
+
+## 2026-12-28 — what landed and what failed
+
+### L105 — Try each check on a customer's checklist against the failure it must catch
+- **date:** 2026-12-28
+- **lane:** cloud
+- **dept:** marketing
+- **incident:** Two pilot pages told the reader to check something, and the check passed in the very case it was there to find. The mid-point page accepted a source when its sync time was recent and its status healthy. A manual sync of a live source moves both without reading the source. The closing sheet told the customer to copy the records before the stop, but not how to see that the server had already dropped the oldest ones, or that decisions from two routes are never in the list. Every sentence matched some line of code; the procedure was still wrong.
+- **evidence:** [PR 3110](https://github.com/DanFashauer/SignalGrid-Review-Hub/pull/3110), reviews of 2026-12-27 21:32Z and 23:35Z, passed at its third head. [PR 3119](https://github.com/DanFashauer/SignalGrid-Review-Hub/pull/3119), reviews of 2026-12-28 03:07Z and 04:29Z, passed at its fifth head. The replay is `syncConnector` at `lib/signalgrid-core/src/engine.ts:524`. The reviewers found the faults by running the server with a decision limit of 3 and by moving the clock 10 days without a read. The repaired checks are at `docs/company/PILOT_MIDPOINT_CHECKIN.md:17` (count a read only if the server log shows it) and `docs/company/PILOT_CLOSING_SHEET.md:135` (was the memory full).
+- **landing:** recorded only — no gate can run a procedure written in prose. Rule for the author of a checklist: for each check, name the failure it must catch, cause that failure on a built server, and follow the page. If the page still says "pass", the check is wrong. Do it with and without a database, because the two lose different records. L104 is the same fault in a command.
+- **status:** landed
+
+### L106 — A new statement of fact names its source in the first head
+- **date:** 2026-12-28
+- **lane:** cloud
+- **dept:** engineering
+- **incident:** Four changes in one day were held because a new sentence, on a screen or in a document, had no source beside it. In three of them the sentence was true, and the repair was a comment or a link of a few lines. In the fourth nobody could name a source, and the sentence ("nothing to learn") was taken out. Each hold cost a new head, both gates again and another review.
+- **evidence:** [PR 3106](https://github.com/DanFashauer/SignalGrid-Review-Hub/pull/3106), [PR 3146](https://github.com/DanFashauer/SignalGrid-Review-Hub/pull/3146), [PR 3124](https://github.com/DanFashauer/SignalGrid-Review-Hub/pull/3124) and [PR 3148](https://github.com/DanFashauer/SignalGrid-Review-Hub/pull/3148). The form that passed: a comment beside the sentence that names the file and the symbol, at `artifacts/signalgrid-app/src/pages/signals/SignalList.tsx:59` and `artifacts/signalgrid-app/src/pages/Provisioning.tsx:125`.
+- **landing:** recorded only — no gate can tell a statement of fact from other text. Rule for the builder: before the first push, read every added sentence that says what the product does, does not do or needs, and put the file and symbol that prove it beside the sentence, not only in the task or the description. If there is no source, delete the sentence. This extends L100.
+- **status:** landed
+
+### L107 — Complete the history before you compare two commits
+- **date:** 2026-12-28
+- **lane:** both
+- **dept:** engineering
+- **incident:** The command that reads mainline from GitHub or its backup compared two local commits before it completed a shallow history. In a shallow repository git cannot see how the two are related, so the older-newer pair looked like two separate lines. The command then discarded the newer one and went back to an older backup. In a full repository the same steps were right, so all 25 tests passed. Nothing had landed.
+- **evidence:** [PR 3063](https://github.com/DanFashauer/SignalGrid-Review-Hub/pull/3063), review of 2026-12-27 15:09Z. The repaired head, 95fe059b5, reads the backup before the comparison and has the sequence as a test. The next reviewer ran 660 combinations of full or shallow history and of what each side holds: no wrong answer on the repaired head, 14 rollbacks on the one before.
+- **landing:** pending — [PR 3063](https://github.com/DanFashauer/SignalGrid-Review-Hub/pull/3063) is open. Rule for every tool that asks git which commit is newer: complete the history first. If it is still shallow, "not related" means "unknown", and unknown keeps the newer known commit. Test each sequence in a full and in a shallow repository. This is another case than L101, which is about what each side confirmed.
+- **status:** pending
+
+### L108 — Offline is neither loading nor failed: draw all four states of a read
+- **date:** 2026-12-28
+- **lane:** cloud
+- **dept:** engineering
+- **incident:** While a device is offline, the query library pauses a request instead of failing it. The loading flag and the error flag are then both false. Pages that handle only those two drew an empty panel, as if there were nothing to show, or kept an old list that looked current. The fault was repaired one page at a time, in five changes. A related fault, a failed refresh after a good read, took three more.
+- **evidence:** Paused: [PR 3127](https://github.com/DanFashauer/SignalGrid-Review-Hub/pull/3127), [PR 3128](https://github.com/DanFashauer/SignalGrid-Review-Hub/pull/3128), [PR 3157](https://github.com/DanFashauer/SignalGrid-Review-Hub/pull/3157), [PR 3159](https://github.com/DanFashauer/SignalGrid-Review-Hub/pull/3159) and [PR 3163](https://github.com/DanFashauer/SignalGrid-Review-Hub/pull/3163). Failed refresh: [PR 3130](https://github.com/DanFashauer/SignalGrid-Review-Hub/pull/3130), [PR 3149](https://github.com/DanFashauer/SignalGrid-Review-Hub/pull/3149) and [PR 3156](https://github.com/DanFashauer/SignalGrid-Review-Hub/pull/3156). The pattern to copy is `artifacts/signalgrid-mobile-pwa/src/pages/Signals.tsx:17`.
+- **landing:** recorded only — no gate looks for the paused state. Rule for every page that reads: draw four states. No answer yet and none coming (failed or paused): say it is unreachable. An earlier answer whose refresh failed or is paused: say it may be old, also in the text for a screen reader. An answer with no rows: say it is empty. Otherwise: draw it. When one page has the fault, search the other pages of all three web apps and file them together, as in L87.
+- **status:** landed
+
+### L109 — A gate can rewrite a tracked file: compare the file list before you commit
+- **date:** 2026-12-28
+- **lane:** cloud
+- **dept:** operations
+- **incident:** Preflight records a lower count of launch claims in a tracked file by itself. A builder ran it, committed everything, and sent that file along with a two-line text fix. The content was right, but the file was outside the task and the description did not name it, so the change was held. Two other builders saw the same rewrite, left the file out and said so; neither was held for it.
+- **evidence:** [PR 3145](https://github.com/DanFashauer/SignalGrid-Review-Hub/pull/3145), review of 2026-12-28 07:28Z; the repair is commit 29fd8f135. Left out and named in [PR 3106](https://github.com/DanFashauer/SignalGrid-Review-Hub/pull/3106) and [PR 3146](https://github.com/DanFashauer/SignalGrid-Review-Hub/pull/3146). The write is at `scripts/check-launch-claims.mjs:1846`, to `docs/agent/launch-claims-docs-ceiling.json`.
+- **landing:** recorded only — the gate writes on purpose, and a lower count makes it stricter. Rule for the builder: commit before the gates run and add files by name. After the gates, run `git status`; a file that a gate wrote stays out and is named under "Remaining risks". The lower count goes in as a change of its own.
+- **status:** landed
+
+### L110 — When a scarce machine is missing, land first what does not need it
+- **date:** 2026-12-28
+- **lane:** both
+- **dept:** operations
+- **incident:** A batch of two changes waited 50 minutes because GitHub had no free Mac, and one of the two did not touch the Apple apps. The landing job closed the batch, kept both approvals and opened a new one with only changes that need no Mac. Six changes landed 35 minutes later. The Apple change went alone in a later batch and landed that night. Nothing was reviewed twice.
+- **evidence:** [PR 3120](https://github.com/DanFashauer/SignalGrid-Review-Hub/pull/3120), closed 00:20:05Z with the reason. [PR 3123](https://github.com/DanFashauer/SignalGrid-Review-Hub/pull/3123), opened 00:20:28Z, merged 00:55:47Z with [PR 3108](https://github.com/DanFashauer/SignalGrid-Review-Hub/pull/3108) in it. [PR 3125](https://github.com/DanFashauer/SignalGrid-Review-Hub/pull/3125), merged 02:30:54Z with the Apple change, [PR 3117](https://github.com/DanFashauer/SignalGrid-Review-Hub/pull/3117).
+- **landing:** recorded only — the landing job runs outside this repository. Rule for every queue with a scarce machine: group changes by the machine they need, so that one that waits does not hold the others. A closed batch keeps its approvals, and the reason is written on it. This is the working side of L102.
+- **status:** landed
+
+## 2026-12-29 — what landed and what failed
+
+### L111 — A check-in and a read each get 24 hours: state both ages, and check every sibling page
+- **date:** 2026-12-29
+- **lane:** cloud
+- **dept:** marketing
+- **incident:** Three draft pilot pages told a prospect that a device record counts as current for 24 hours after its last check-in. The product checks two ages one by one: the check-in when the source was read, and the read when the decision is made. So a check-in can be up to 48 hours old and still count. The fault was found in the first page, an hour later in the second, and nearly three hours after the first in the third, after that page had passed its own review. That review had tried only the first of the two checks.
+- **evidence:** [PR 3220](https://github.com/DanFashauer/SignalGrid-Review-Hub/pull/3220), review of 2026-12-29 03:27Z; [PR 3227](https://github.com/DanFashauer/SignalGrid-Review-Hub/pull/3227), review of 04:27Z; [PR 3221](https://github.com/DanFashauer/SignalGrid-Review-Hub/pull/3221), passed at 05:28Z, and the finding of 06:17Z on the batch [PR 3237](https://github.com/DanFashauer/SignalGrid-Review-Hub/pull/3237). A check-in 20 hours before the read and a decision 20 hours after it gave `fresh`. The correct text was already in the repository, at `docs/company/PILOT_RESULTS_REPORT_TEMPLATE.md:58`. The second age is taken in `postureReadingFreshness`, `lib/signalgrid-core/src/evidence.ts:1464`.
+- **landing:** recorded only — no gate reads the meaning of a sentence about age. Rule for the author: when a page says how old evidence may be, take the two-age text of the results template and say how often the source is read. Rule for the reviewer: a wrong product fact in one page of a set is looked for in every open page of that set in the same hour, and written on each one that has it. This extends L100.
+- **status:** landed
+
+### L112 — When a refresh no longer confirms a device, take back every fact, also those stored on the device itself
+- **date:** 2026-12-29
+- **lane:** cloud
+- **dept:** engineering
+- **incident:** A change began to trust the owner of a device (company or personal) as the source reports it. The start-up read stored it, and the refresh did not. The first repair updated the owner when a record was applied. A device that was no longer listed, or was listed as personal without a known user, has no applied record, so the core still held it as company-owned. Every other fact about that device was already taken back, because the loop that does it walks the signals and the owner is a field on the device. On a critical workflow the answer became looser than on mainline: `restrict` instead of `deny`. Nothing had landed.
+- **evidence:** [PR 3185](https://github.com/DanFashauer/SignalGrid-Review-Hub/pull/3185), reviews of 2026-12-28 16:24Z and 20:15Z, repaired at head 172a0b7a2 (review of 2026-12-29 01:58Z, no fault found). The loop starts at `lib/signalgrid-core/src/connector.ts:214`. With the repair taken out, four checks of `proof:estate-core` fail.
+- **landing:** pending — [PR 3185](https://github.com/DanFashauer/SignalGrid-Review-Hub/pull/3185) is open. Rule for every new fact that a source supplies: name the place where a refresh changes it and the place where a refresh takes it back, before a rule reads it. Test five cases: another value, no longer listed, listed without a user, listed with an unknown user, and an empty refresh. Compare each answer with mainline; it may be stricter, never looser.
+- **status:** pending
+
+### L113 — A "never allowed" check proves nothing when the fixture is refused for another reason
+- **date:** 2026-12-29
+- **lane:** cloud
+- **dept:** engineering
+- **incident:** A proof said that a company device is still never allowed on a critical workflow. Every company device in its fixtures also had stale posture and an unverified shift, and either of those is enough to prevent an allow. The reviewer made the code claim that encryption and system support were known, which the source never reports. The proof stayed green, while a fresh company device got `allow`. The code under review was right; the check could not have shown it if it were wrong.
+- **evidence:** [PR 3185](https://github.com/DanFashauer/SignalGrid-Review-Hub/pull/3185), review of 2026-12-28 16:24Z: 19 of 19 with the planted fault. After fresh cases were added, the same planted fault fails the proof: 23 of 27, and 27 of 38 at head 172a0b7a2.
+- **landing:** pending — the new cases are in [PR 3185](https://github.com/DanFashauer/SignalGrid-Review-Hub/pull/3185), which is open. Rule for every check that something is refused: make all other evidence in the fixture good, so that the one fact under test is the only reason left, and assert the reason code, not only the outcome. Then plant the fault once and see the check fail. This is the fixture side of L90.
+- **status:** pending
+
+### L114 — A finding on a batch belongs to one of its changes: write it there, and let the others land
+- **date:** 2026-12-29
+- **lane:** both
+- **dept:** operations
+- **incident:** A batch of eight approved changes was closed because the automatic reviewer left two comments on it. The comments were right, and each was about one change. The other six had no finding, but they lost their batch too. The comments stood only on the closed batch, so the two changes still showed as approved, without an open finding, until a session carried the points over by hand. More than seven hours after the batch closed, one of the eight had landed.
+- **evidence:** [PR 3237](https://github.com/DanFashauer/SignalGrid-Review-Hub/pull/3237), opened 2026-12-29 06:15Z, closed 06:32Z with "a reviewer left 2 open thread(s)". The two changes are [PR 3221](https://github.com/DanFashauer/SignalGrid-Review-Hub/pull/3221) and [PR 3228](https://github.com/DanFashauer/SignalGrid-Review-Hub/pull/3228); both were repaired and passed again (08:06Z and 08:25Z). The one that landed is [PR 3231](https://github.com/DanFashauer/SignalGrid-Review-Hub/pull/3231), at 09:26Z. Read at about 13:45Z, [PR 3207](https://github.com/DanFashauer/SignalGrid-Review-Hub/pull/3207), [PR 3215](https://github.com/DanFashauer/SignalGrid-Review-Hub/pull/3215), [PR 3219](https://github.com/DanFashauer/SignalGrid-Review-Hub/pull/3219), [PR 3220](https://github.com/DanFashauer/SignalGrid-Review-Hub/pull/3220) and [PR 3230](https://github.com/DanFashauer/SignalGrid-Review-Hub/pull/3230) were open and behind mainline.
+- **landing:** recorded only — the landing job runs outside this repository. Rule for every batch: a finding names a file, and the file names the change. Write the finding on that change, withdraw its approval, and make the next batch from the others at once. Until the job does this, the session that sees a batch close reads its comments and carries them over. L110 is the same idea for a missing machine.
+- **status:** landed
+
+### L115 — A library fix without its proof is not protected: file the proof with the fix
+- **date:** 2026-12-29
+- **lane:** cloud
+- **dept:** engineering
+- **incident:** Four fixes in shared libraries went to review with only the source file. Their counterexamples were real, but they stood in the description, and every committed proof passes with and without the fix. Two of the four have landed, so an edit could now undo them and no gate would notice. The authors did not forget: a library change and its proof were kept in separate pull requests, and the task named only the first one.
+- **evidence:** [PR 3199](https://github.com/DanFashauer/SignalGrid-Review-Hub/pull/3199) and [PR 3205](https://github.com/DanFashauer/SignalGrid-Review-Hub/pull/3205), both landed on 2026-12-29; [PR 3252](https://github.com/DanFashauer/SignalGrid-Review-Hub/pull/3252) and [PR 3253](https://github.com/DanFashauer/SignalGrid-Review-Hub/pull/3253), both open. For the second one, `scripts/src/location-services-proof.ts:268` tries an expired lease but not a released one, and the guard is `lib/location/src/radius-dhcp.ts:244`. The review of 2026-12-28 22:52Z ran that proof: 53 of 53, also without the fix.
+- **landing:** pending — the cases are still to be added to `scripts/src/location-services-proof.ts`, `scripts/src/event-contract-proof.ts` and `scripts/src/webhooks-proof.ts`. Rule for whoever writes the task: declare the proof file beside the library file. If they must be separate, file the proof as its own task before the fix lands, with the failing case written out, so that it does not depend on somebody reading the description again. This extends L99 from pages to libraries.
+- **status:** pending
+
+### L116 — Try the exact text a task asks for against the gates before you hand the task out
+- **date:** 2026-12-29
+- **lane:** cloud
+- **dept:** operations
+- **incident:** Two tasks fixed the exact words of the change and checked for them by text search, and in both the words could not be used. In one, the asked line made the accessibility check fail, because that check cannot read a spread on a live region. In the other, the asked phrase "not adopted" broke a rule of the file it was meant for. Both builders said so in the description. Each change was still held, and the task text had to change as well as the code.
+- **evidence:** [PR 3249](https://github.com/DanFashauer/SignalGrid-Review-Hub/pull/3249), review of 2026-12-29 10:09Z: with the asked line, `node scripts/check-web-a11y-basics.mjs` exits 1. [PR 3177](https://github.com/DanFashauer/SignalGrid-Review-Hub/pull/3177), review of 2026-12-28 15:42Z; the rule is number 5 of `docs/agent/RESOURCE_INTAKE.md:77`. Both passed after the repair.
+- **landing:** recorded only — the tasks are written outside this repository. Rule for whoever writes a task: check behaviour with a test that fails before and passes after, and use a text search only for words that must be exact. If the task gives exact words, put them in once and run the gates of that file first. Rule for the builder: when the asked text cannot pass, ask for the task to be corrected before the first push.
+- **status:** landed

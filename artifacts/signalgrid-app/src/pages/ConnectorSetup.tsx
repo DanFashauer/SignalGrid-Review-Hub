@@ -3,8 +3,9 @@ import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { Card, CardHeader, CardTitle, CardContent } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { AssuranceBadge } from "@/components/AssuranceBadge";
+import { LiveRegion } from "@/components/LiveRegion";
 import { formatDate } from "@/lib/format";
-import { getContextV1, listConnectorsV1, listSyncRunsV1, triggerSyncV1 } from "@/lib/v1";
+import { getContextV1, listConnectorsV1, listSyncRunsV1, REVIEW_DEMO_BUILD, triggerSyncV1 } from "@/lib/v1";
 
 /**
  * Microsoft connector setup & health (launch wireframe screen 2): the screen
@@ -20,6 +21,11 @@ export function ConnectorSetup() {
   const connectors = useQuery({ queryKey: ["v1-connectors"], queryFn: listConnectorsV1 });
 
   const primary = connectors.data?.find((c) => c.kind === "microsoft-entra-intune") ?? connectors.data?.[0];
+  // A manual sync reads no source: syncConnector in lib/signalgrid-core/src/engine.ts
+  // only replays records the core holds. In fixture mode they are the seed's, all
+  // synthetic (header of lib/signalgrid-core/src/seed.ts). On a live connector it
+  // would only record a fresh success, so it is offered for fixture mode alone.
+  const canSync = primary?.mode === "fixture";
   const syncs = useQuery({
     queryKey: ["v1-syncs", primary?.id],
     queryFn: () => listSyncRunsV1(primary!.id),
@@ -56,7 +62,7 @@ export function ConnectorSetup() {
           <Gate
             ok={liveTier}
             label="Deployment tier is beta or prod"
-            detail={a ? `SIGNALGRID_TIER=${a.tier}${liveTier ? "" : " — this tier never makes live vendor calls"}` : "…"}
+            detail={a ? `SIGNALGRID_TIER=${a.tier}${liveTier ? "" : " — this tier never makes live vendor calls"}` : ctx.isError ? "not read: the server did not answer" : ctx.isPaused ? "not read: this browser may be offline" : "…"}
           />
           <Gate
             ok={liveSignals}
@@ -66,7 +72,7 @@ export function ConnectorSetup() {
                 ? liveSignals
                   ? "SIGNALGRID_LIVE_INTEGRATIONS=true with a read-only token configured"
                   : "SIGNALGRID_LIVE_INTEGRATIONS + GRAPH_ACCESS_TOKEN (read-only scopes) — set both on the server"
-                : "…"
+                : ctx.isError ? "not read: the server did not answer" : ctx.isPaused ? "not read: this browser may be offline" : "…"
             }
           />
           <div className="pt-2 border-t border-border">
@@ -74,11 +80,11 @@ export function ConnectorSetup() {
               variant="outline"
               className={`font-mono uppercase border-transparent ${liveSignals ? "bg-signal-nominal" : "bg-signal-unknown"}`}
             >
-              resolved mode: {a ? (liveSignals ? "live" : "fixture") : ctx.isError ? "unknown" : "…"}
+              resolved mode: {a ? (liveSignals ? "live" : "fixture") : ctx.isError || ctx.isPaused ? "unknown" : "…"}
             </Badge>
             <p className="text-xs text-muted-foreground mt-2">
               {!a
-                ? ctx.isError ? "The server context could not be read, so the connector mode is unknown." : "Reading the server context…"
+                ? ctx.isError ? "The server context could not be read, so the connector mode is unknown." : ctx.isPaused ? "The server context was not read. This browser may be offline." : "Reading the server context…"
                 : liveSignals
                 ? "Reads are live and READ-ONLY: the connector refuses any non-GET request by construction."
                 : "Fixture mode is a WORKING connector: synthetic devices, real paging, the same code path as live — nothing leaves this process."}
@@ -150,7 +156,7 @@ export function ConnectorSetup() {
           )}
           {!connectors.isError && !connectors.data?.length && (
             <div className="text-xs text-muted-foreground">
-              {connectors.data ? "No connectors are set up for this tenant, so there is nothing to sync." : "Loading connectors…"}
+              {connectors.data ? "No connectors are set up for this tenant, so there is nothing to sync." : connectors.isPaused ? "Connectors not read. This browser may be offline." : "Loading connectors…"}
             </div>
           )}
         </CardContent>
@@ -166,15 +172,23 @@ export function ConnectorSetup() {
           <div className="flex items-center gap-3">
             <button
               onClick={() => runSync.mutate()}
-              disabled={!primary || runSync.isPending}
+              disabled={!canSync || runSync.isPending}
               className="px-3 py-2 text-xs font-mono rounded border border-border bg-card hover:border-primary/50 transition-colors disabled:opacity-40"
             >
               {runSync.isPending ? "SYNCING…" : "RUN FIXTURE SYNC"}
             </button>
             <span className="text-xs text-muted-foreground">
-              runs with the demo owner key (connector:sync — the operator role deliberately lacks it); the core refuses non-fixture connectors, so no source system can be touched
+              {canSync
+                ? `${REVIEW_DEMO_BUILD ? "runs with the demo owner key (connector:sync — the operator role deliberately lacks it)" : "needs a token that may run a sync (connector:sync)"}; it reads synthetic fixture records, not a source system`
+                : primary
+                ? `Not available in ${primary.mode || "unknown"} mode: a manual sync does not read the source.`
+                : null}
             </span>
           </div>
+          <LiveRegion
+            message={runSync.data ? `Sync ${runSync.data.status}, ${runSync.data.recordsProcessed} records, ${runSync.data.signalsNormalized} signals` : ""}
+            alert={runSync.error ? `Sync failed. ${runSync.error instanceof Error ? runSync.error.message : runSync.error}` : ""}
+          />
           {runSync.error && (
             <div className="text-xs text-muted-foreground">{String(runSync.error instanceof Error ? runSync.error.message : runSync.error)}</div>
           )}
@@ -186,11 +200,12 @@ export function ConnectorSetup() {
               <span className="text-muted-foreground truncate max-w-[260px]" title={r.note}>{r.note}</span>
             </div>
           ))}
+          {(syncs.data ?? []).length > 8 && <div className="text-xs text-muted-foreground">Showing the newest 8 of {syncs.data?.length} sync runs</div>}
           {syncs.isError && (
             <div className="text-xs text-muted-foreground">Sync history could not be read.</div>
           )}
           {primary && (syncs.data ?? []).length === 0 && !syncs.isLoading && !syncs.isError && (
-            <div className="text-xs text-muted-foreground">No sync runs recorded yet — run one above.</div>
+            <div className="text-xs text-muted-foreground">{canSync ? "No sync runs recorded yet — run one above." : "No sync runs recorded yet."}</div>
           )}
         </CardContent>
       </Card>

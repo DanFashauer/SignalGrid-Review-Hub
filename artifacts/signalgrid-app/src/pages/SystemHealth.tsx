@@ -34,7 +34,7 @@ export function SystemHealth() {
           A plain-language read on whether the whole system is working — and anything that needs you.
         </p>
         {audit.data && (
-          <p className="mt-2 text-xs text-slate-500">
+          <p className="mt-2 text-xs text-slate-400">
             {audit.data.source === "real-run"
               ? `Last real check${audit.data.generatedAtRef ? ` at ${audit.data.generatedAtRef}` : ""}${audit.data.heavyChecksRan === false ? " (screens not re-checked)" : ""}.`
               : "Demo snapshot — run the health check to see live results."}
@@ -43,6 +43,7 @@ export function SystemHealth() {
       </div>
 
       {audit.isLoading && <p className="text-slate-400">Checking…</p>}
+      {audit.isPaused && !audit.data && <p className="text-slate-400">Not checked. This browser may be offline.</p>}
       {audit.isError && (
         <Card>
           <CardContent className="p-6 text-red-300">
@@ -144,7 +145,7 @@ export function SystemHealth() {
             </Card>
           )}
 
-          {audit.data?.note && <p className="px-1 text-xs text-slate-500">{audit.data.note}</p>}
+          {audit.data?.note && <p className="px-1 text-xs text-slate-400">{audit.data.note}</p>}
         </>
       )}
     </div>

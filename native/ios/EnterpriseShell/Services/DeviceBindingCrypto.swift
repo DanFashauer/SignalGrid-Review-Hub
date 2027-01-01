@@ -1,19 +1,16 @@
 import Foundation
 import CommonCrypto
 
-/// The PURE half of `SecurityManager`'s request signing and token binding: hashing,
-/// HMAC, the canonical signature base, the token-binding format and its
-/// verification, with every input a parameter — no Keychain, no audit log, no
-/// device state, no clock of its own. `SecurityManager` delegates here and adds the
-/// device key, the audit records and `Date()`.
+/// Pure helpers for signing a request and minting a token binding: hashing, HMAC, the
+/// canonical signature base, the token-binding format and its verification, with every
+/// input a parameter — no Keychain, no audit log, no device state, no clock of its own.
 ///
-/// It is split out so the hermetic test bundle (`project.yml` `EnterpriseShellTests`
-/// and `Package.swift`, which compile a named pure-Foundation set with no host app)
-/// can prove the REASONS behind the 2026-09-02 SecurityManager changes: a binding
-/// minted here verifies, one flipped nibble does not, a non-numeric timestamp never
-/// does, the old `sha256("key:ts")` form never does, and a signature whose timestamp
-/// does not parse is refused rather than verified on the HMAC alone.
-/// `SecurityManagerTests.swift` is that proof. CommonCrypto is an Apple system module
+/// The app does not call this today: it sends no request signature, because no server
+/// reads one. `SecurityManagerTests.swift` proves the format in the hermetic test bundle
+/// (`project.yml` `EnterpriseShellTests` and `Package.swift`): a binding minted here
+/// verifies, one flipped nibble does not, a non-numeric timestamp never does, the old
+/// `sha256("key:ts")` form never does, and a signature whose timestamp does not parse is
+/// refused rather than verified on the HMAC alone. CommonCrypto is an Apple system module
 /// on both iOS and macOS, so this file stays inside the package's portability claim.
 enum DeviceBindingCrypto {
 

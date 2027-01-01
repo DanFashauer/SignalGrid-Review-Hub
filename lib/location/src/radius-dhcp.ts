@@ -98,6 +98,17 @@ export type DHCPLease = z.infer<typeof DHCPLeaseSchema>;
 // ============================================================================
 
 /**
+ * One spelling for one device address. Dots are removed only from a whole address
+ * ("0011.2233.4455", "00.11.22.33.44.55"). A Calling-Station-Id can also be an IP
+ * address, and "10.1.23.4" and "10.12.3.4" without dots would be one device.
+ */
+function normalizeMac(address: string): string {
+  const lower = address.toLowerCase();
+  const dotted = /^(?:[0-9a-f]{4}(?:\.[0-9a-f]{4}){2}|[0-9a-f]{2}(?:\.[0-9a-f]{2}){5})$/.test(lower);
+  return lower.replace(dotted ? /\./g : /[:-]/g, '');
+}
+
+/**
  * Parse RADIUS accounting record to location signal
  */
 export function parseRADIUSToLocation(
@@ -105,7 +116,7 @@ export function parseRADIUSToLocation(
 ): Omit<LocationSignal, 'deviceId' | 'observedAt' | 'source' | 'mode'> & { deviceId: string } {
   // Extract MAC address (normalize format)
   const macAddress = radius.callingStationId || radius.macAddress;
-  const normalizedMac = macAddress?.toLowerCase().replace(/[:-]/g, '');
+  const normalizedMac = macAddress && normalizeMac(macAddress);
   
   // Determine device ID from MAC or username. Leave it EMPTY when neither is
   // present — do not fabricate an 'unknown' identifier that would be stored as a
@@ -116,22 +127,29 @@ export function parseRADIUSToLocation(
   // VLAN ID can be mapped to zone/building
   const zoneId = radius.tunnelPrivateGroupId;
   
-  // SSID for wireless location
-  const ssid = radius.calledStationId?.split(':')[0]; // Often format: SSID:MAC
-  
-  // AP MAC for more precise location
-  const apName = radius.calledStationId?.split(':')[1];
+  // Access points send "AP-MAC:SSID" (RFC 3580); some send "SSID:AP-MAC" or "SSID:AP-name".
+  const called = radius.calledStationId;
+  // An address counts only when it stands alone at the start or at the end of the value.
+  const apFirst = called?.match(/^([0-9a-f]{2}(?:[:-][0-9a-f]{2}){5})(?::(.*))?$/i);
+  const apLast = called?.match(/^(.*):([0-9a-f]{2}(?:[:-][0-9a-f]{2}){5})$/i);
+  // "ab:00:10:a4:23:19:c0" fits both orders. Record neither reading instead of guessing one.
+  const ambiguous = Boolean(apFirst && apLast);
+  const apMac = ambiguous ? undefined : (apFirst?.[1] ?? apLast?.[2]);
+  const ssid = ambiguous
+    ? undefined
+    : (apMac ? (apFirst?.[2] ?? apLast?.[1]) : called?.split(':')[0]) || undefined;
+  const apName = apFirst || apLast ? undefined : called?.split(':')[1];
   
   return {
     deviceId,
     zoneId,
     ip: radius.framedIPAddress,
     apName,
-    wifiBssid: macAddress,
+    wifiBssid: apMac,
     metadata: {
       vlan: radius.tunnelPrivateGroupId,
       ssid,
-      apMac: radius.calledStationId?.split(':')[1],
+      apMac,
       sessionId: radius.sessionId,
       nasIp: radius.nasIpAddress,
     },
@@ -145,7 +163,7 @@ export function parseDHCPToLocation(
   dhcp: DHCPLease
 ): Omit<LocationSignal, 'deviceId' | 'observedAt' | 'source' | 'mode'> & { deviceId: string } {
   // Normalize MAC address
-  const normalizedMac = dhcp.macAddress.toLowerCase().replace(/[:-]/g, '');
+  const normalizedMac = normalizeMac(dhcp.macAddress);
 
   // Circuit ID (DHCP Option 82) is vendor-defined and often a single opaque
   // token (hex, an interface name). Only treat it as a structured
@@ -234,7 +252,7 @@ export async function ingestDHCP(
   const networkLocation = parseDHCPToLocation(dhcp);
   
   // Only track presence for new leases
-  if (dhcp.eventType === 'expire') {
+  if (dhcp.eventType !== 'lease') {
     return null;
   }
   

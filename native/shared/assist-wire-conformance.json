@@ -5,7 +5,7 @@
   "routeComment": "The wire these vectors bind, as DATA \u2014 the gate (scripts/check-assist-wire-served.mjs) reads THIS field, not prose; DR-007 recorded the route as a declared gap until the spec served it; DR-023 closed that gap and the spec now serves it.",
   "requires": {
     "$comment": "Non-vacuity floor, asserted by each client's test before the cases run. Without it a client that returns DENY unconditionally passes every deny case and the suite proves nothing. KEPT CURRENT: check-assist-conformance.mjs fails when the file holds more than minCases + 4 cases, so a floor cannot lag far enough behind for a deleted vector to fail nothing.",
-    "minCases": 75,
+    "minCases": 82,
     "outcomesPresent": [
       "allow",
       "step_up",
@@ -20,7 +20,8 @@
       "status": 200,
       "body": "{\"assist\":\"allow\",\"decisionId\":\"dec_1\"}",
       "expect": "allow",
-      "expectDecisionId": "dec_1"
+      "expectDecisionId": "dec_1",
+      "expectLiveRead": false
     },
     {
       "id": "allow-with-unknown-field",
@@ -638,6 +639,69 @@
       "status": 200,
       "body": "{\"assist\":\"RESTR\u0130CT\",\"decisionId\":\"dec_1\"}",
       "expect": "deny"
+    },
+    {
+      "id": "basis-live",
+      "why": "the answer rests on a live read; the word changes nothing about the outcome",
+      "status": 200,
+      "body": "{\"assist\":\"allow\",\"decisionId\":\"dec_1\",\"basis\":\"live\"}",
+      "expect": "allow",
+      "expectDecisionId": "dec_1",
+      "expectLiveRead": true
+    },
+    {
+      "id": "basis-sample",
+      "why": "sample data behind an allow: a client keeps its own checks, and does not refuse for it",
+      "status": 200,
+      "body": "{\"assist\":\"allow\",\"decisionId\":\"dec_1\",\"basis\":\"sample\"}",
+      "expect": "allow",
+      "expectDecisionId": "dec_1",
+      "expectLiveRead": false
+    },
+    {
+      "id": "basis-unknown",
+      "why": "the server cannot say what the answer rests on: the same as sample for a client",
+      "status": 200,
+      "body": "{\"assist\":\"allow\",\"decisionId\":\"dec_1\",\"basis\":\"unknown\"}",
+      "expect": "allow",
+      "expectDecisionId": "dec_1",
+      "expectLiveRead": false
+    },
+    {
+      "id": "basis-word-from-the-future",
+      "why": "a word this client does not know is not live, and not a malformed answer",
+      "status": 200,
+      "body": "{\"assist\":\"allow\",\"decisionId\":\"dec_1\",\"basis\":\"live-ish\"}",
+      "expect": "allow",
+      "expectDecisionId": "dec_1",
+      "expectLiveRead": false
+    },
+    {
+      "id": "basis-other-case",
+      "why": "the word is exact: LIVE is not live",
+      "status": 200,
+      "body": "{\"assist\":\"allow\",\"decisionId\":\"dec_1\",\"basis\":\"LIVE\"}",
+      "expect": "allow",
+      "expectDecisionId": "dec_1",
+      "expectLiveRead": false
+    },
+    {
+      "id": "basis-wrong-type",
+      "why": "true is not the word live; the field carries no permission, so this is no reason to deny",
+      "status": 200,
+      "body": "{\"assist\":\"allow\",\"decisionId\":\"dec_1\",\"basis\":true}",
+      "expect": "allow",
+      "expectDecisionId": "dec_1",
+      "expectLiveRead": false
+    },
+    {
+      "id": "basis-live-on-a-deny",
+      "why": "a live read makes a refusal no weaker",
+      "status": 200,
+      "body": "{\"assist\":\"deny\",\"decisionId\":\"dec_1\",\"basis\":\"live\"}",
+      "expect": "deny",
+      "expectDecisionId": "dec_1",
+      "expectLiveRead": true
     }
   ]
 }

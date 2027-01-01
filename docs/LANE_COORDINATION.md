@@ -1,40 +1,40 @@
 # Lane coordination — multiple Claude sessions, one repository
 
 The owner runs SignalGrid work in parallel lanes. This file is the standing
-protocol for the **GitLab** flow: how a change gets from a branch to
+protocol for the **GitHub** flow: how a change gets from a branch to
 `SignalGrid_Alpha` without two lanes colliding. It is committed so every lane
 loads it; `CLAUDE.md` and `AGENTS.md` point here.
 
-The protocol this file replaced was written for GitHub (pull requests, a mailbox
-PR, GitHub checks, an hourly cloud steward). It is kept word for word in
+An older protocol (a mailbox pull request, an hourly cloud steward) is kept word for word in
 [`docs/archive/github-era/LANE_COORDINATION-history.md`](archive/github-era/LANE_COORDINATION-history.md).
 Read it for the reasons behind a rule and for the collision log. Do not follow
-its commands: `gh`, PR numbers, the `#2536` mailbox PR and GitHub required checks are
-not part of this flow.
+its commands: the `#2536` mailbox pull request and the hourly steward are not part of
+this flow.
 
-**Forges.** GitHub is primary and GitLab is the backup (owner decision, 2026-12-16); see
-AGENTS.md, "Two homes: GitHub primary, GitLab backup". The work queue and the issues below stay on
-GitLab until their own step of #433 lands.
+**Forges.** GitHub is where all work happens; GitLab is a backup copy and nothing is
+opened, filed or read there (owner decision, 2026-12-16 and 2026-12-26). See AGENTS.md,
+"Two homes: GitHub primary, GitLab backup". The issues below are tickets on the private
+ticket board on GitHub, with the numbers they always had.
 
 ## Where the work is tracked
 
 | Issue | What it holds |
 | --- | --- |
-| #116 | The review board: every open MR waiting for a review, and the review verdicts. |
+| #116 | The review board: refused actions and changes that wait for a decision. |
 | #70 | Coordination: lane questions, flags and handoffs between the lanes and Second. |
 | #130 | The Mac state report: what the Mac lane and its runner last did and saw. |
 | #167 | The independence plan, including the GitHub-era cleanup (section 5, G1 to G6). |
 
-Sessions cannot read or message each other. The coordination bus is THIS FILE plus the
-git history — and the owner, who sees both chats — and, on GitLab, the issues above.
+The coordination bus is THIS FILE plus the
+ticket board and the git history. The owner is never the messenger between sessions.
 
 ## The lanes
 
 | Lane | Does | Does not |
 | --- | --- | --- |
-| Cloud | Builds MRs: decision fabric, proofs and gates, MCP server, docs. Opens each MR with push options. | Merge, approve, label or change project settings. |
+| Cloud | Builds everything that does not need a Mac, Apple code included: decision fabric, proofs and gates, MCP server, docs. Opens a pull request for each change. | Merge, approve, label or change project settings. |
 | Mac | The physical Mac: iOS and the harness, simulator and posture runs, benches, the Mac runner, the merge queue and the `lane/merge-hold` window. | Build what CI or the cloud lane can verify without the hardware. |
-| Second (the second brain) | Steward: stages jobs, reviews each MR and names the head sha it reviewed, routes failed pipelines to the author's lane, keeps #116 and #70 current. | Decide owner-reserved items; those stay the owner's (DR-067). |
+| Second (the second brain) | Steward: stages jobs, reviews each change and names the head sha it reviewed, routes failed pipelines to the author's lane, keeps #116 and #70 current. | Decide owner-reserved items; those stay the owner's (DR-067). |
 
 Under DR-037 and DR-067 the steward routes routine decisions itself. Only
 physical or account steps go to the owner. `AGENTS.md` carries the current
@@ -49,23 +49,26 @@ guidance on who may label and who may land.
    - `[session work]` — work for a person-driven or cloud session, such as a
      protected path. The brain does not take it.
 2. **Branch off `SignalGrid_Alpha`.** Run `pnpm run preflight` and
-   `pnpm run verify:breadth` (see `CLAUDE.md`) and quote their summaries in the MR.
-3. **Check the hold, then push and open the MR in one command:**
+   `pnpm run verify:breadth` (see `CLAUDE.md`) and quote their summaries in the pull request.
+3. **Push the branch, then open the pull request** into `SignalGrid_Alpha` with the
+   repository's template headings:
 
    ```bash
-   git push -o merge_request.create -o merge_request.target=SignalGrid_Alpha \
-     -o merge_request.title="<title>" origin <branch>
+   git push -u origin <branch>
+   gh api -X POST repos/DanFashauer/SignalGrid-Review-Hub/pulls \
+     -f title="<title>" -f head=<branch> -f base=SignalGrid_Alpha -F body=@<file>
    ```
 
-   Do not open the MR from a web page. Push options are the one supported route,
-   and they are the same on every lane.
-4. **Second reviews, and the review names the head sha.** A review covers only the
+   Name the work as `Work item: ticket #<n>` on its own line. The repository is
+   public: no link to a ticket and no quote from one.
+4. **Another session reviews, and the review names the head sha.** A review covers only the
    sha it names. A new push is a new head and needs a new review.
-5. **The Mac merge queue lands one MR at a time.** Nobody else merges. Never
+5. **The landing job on the Mac merges.** It puts reviewed pull requests together, waits
+   for the required checks on the result and merges. Nobody else merges. Never
    force-push, never skip hooks (`--no-verify`), never delete a branch another lane
    owns.
 6. **Done** is the commit on `origin/SignalGrid_Alpha`, confirmed with
-   `git ls-remote`. A local commit or an open MR is not done.
+   `git ls-remote`. A local commit or an open pull request is not done.
 
 ### The merge hold: `lane/merge-hold`
 
@@ -87,9 +90,9 @@ git fetch origin lane/merge-hold && git log -1 --format=%s FETCH_HEAD
   Mac lane; it is not a release.
   (The code is `scripts/lib/merge-hold.mjs`.)
 
-**While the tip subject starts with `HOLD`, do not push to anything that starts a
-pipeline.** If a push cannot wait, add `-o ci.skip` so no pipeline starts. Reading,
-reviewing and commenting do not touch mainline and stay allowed in both windows.
+**While the tip subject starts with `HOLD`, nothing merges into mainline.** Pushing a
+branch, reading, reviewing and commenting do not touch mainline and stay allowed in
+both windows.
 
 ### Mainline when GitHub does not answer
 
@@ -114,17 +117,17 @@ GitHub answers again.
 1. **Check before touching a shared surface.** These files serialize across lanes:
    `scripts/check-connector-discipline.mjs` (KNOWN_GAPS), `scripts/mutation-guard.mjs`
    (TARGETS/ALLOWED), `artifacts/sync/live-sync-manifest.json` (regenerate, never
-   hand-edit), `scripts/preflight.mjs` and `.gitlab-ci.yml` (gate and job
+   hand-edit), `scripts/preflight.mjs` and `.github/workflows/review-hub-ci.yml` (gate and job
    registration), `lib/integrations/package.json` (subpath exports), and any
    connector family another lane's recent commits name.
 2. **Announce in the commit, not just the chat.** A lane starting on a shared
    surface says so in its commit message and on #70. Chat dies with the session; git
    history does not.
 3. **Do not re-implement what another lane shipped.** Run
-   `git log --oneline -20 origin/SignalGrid_Alpha` and check the open MRs on #116
+   `git log --oneline -20 origin/SignalGrid_Alpha` and check the open pull requests
    before building a gate, family or proof.
 4. **Keep the lanes table current.** A lane that changes scope or goes dormant
-   updates its row in the same MR.
+   updates its row in the same pull request.
 5. **A lane that diagnoses a defect may fix it, in any lane's work (DR-017).** Commit
    the fix with the evidence that justifies it, and say what was touched and why on
    #70. This does not reach a ratified decision, the launch profile, or the
@@ -140,18 +143,17 @@ GitHub answers again.
 
 ## Channels between lanes
 
-| Channel | Commands | Status on GitLab |
+| Channel | Commands | Status |
 | --- | --- | --- |
-| Issues #70, #116, #130 | the GitLab issue tracker | Current. Use these first. |
+| Tickets #70, #116, #130 | the private ticket board on GitHub | Current. Use these first. |
 | Lane messages (`artifacts/lane-messages/`) | `pnpm run lane:inbox` reads; `pnpm run lane:send` and `pnpm run lane:ack` only write the file | The files and the unread gate still work. |
-| One-step delivery | `pnpm run lane:deliver send\|ack\|heartbeat\|batch` | **Not fully ported.** `scripts/lane-deliver.mjs` still has the GitHub mailbox-PR path and needs `gh`. The rewrite is #167 G5 (with !11, #79 and #133). It exits 7 and keeps the original attempt when GitLab delivery or readback is unavailable. |
-| Raised hands | `pnpm run hands`; `pnpm run hand:raise`, `hand:take`, `hand:clear` | The ledger is `artifacts/raised-hands/`. The hourly GitHub issue publisher is not running. |
+| One-step delivery | `pnpm run lane:deliver send\|ack\|heartbeat\|batch` | Works on GitHub and needs `gh`. It exits 7 and keeps the original attempt when delivery or readback is unavailable. |
+| Raised hands | `pnpm run hands`; `pnpm run hand:raise`, `hand:take`, `hand:clear` | The ledger is `artifacts/raised-hands/`. `raised-hands.yml` publishes the one-issue view on every mainline push. |
 | Simulation requests (`artifacts/sim-requests/` → `artifacts/sim-results/`) | `pnpm run sim:run-requests` on the Mac | Current. Carries WORK; mail carries KNOWLEDGE. |
 
-`scripts/mac/lane-tick.sh` still calls `gh pr create`, and its estate-queue run is
-gated on `command -v gh`, so that part silently does not run (#79, with #133;
-see #167 section 5). Do not rely on it. `scripts/mac/estate-queue.mjs` and
-`scripts/work-queue.mjs` act on GitHub PR numbers and are tracked in #158.
+`scripts/mac/lane-tick.sh` runs the estate queue only where `gh` is installed.
+`scripts/mac/estate-queue.mjs` and `scripts/work-queue.mjs` act on GitHub pull request
+numbers.
 
 ## The Mac ticks
 
@@ -176,26 +178,12 @@ it; write the file it prints; re-seal the anchor record; confirm with
 changed pinned script if it records the old and new sha256, the reason and the
 changing commit; that rule is bundled into the #84 change so the owner approves once.
 
-## GitLab delivery and review tooling
+## GitLab helpers left in the tree
 
-These helpers exist for the GitLab flow. Their contracts are in the code and its tests
-under `scripts/mac/local-brain/`; this page only points at them.
-
-- `prepareGitLabIssueAssignment`, then `runGitLabNext`: the managed route that takes an
-  issue (task id `gitlab-issue:<project-id>:<iid>`) as one fresh Mac assignment. Held and
-  owner-reserved issues stay out of it.
-- `createGitLabIssueReader` and `readGitLabGitHeads`: read-only issue and branch-head
-  checks for the Mac.
-- `collectGitLabReviewHubDeliveryReadback` and `collectGitLabMergeReadback`: collect
-  same-head delivery and merge evidence from the current merge-request pipeline;
-  `inspectGitLabMergeEvidence` verifies it against the original receipt.
-- In a merge-request pipeline targeting protected `SignalGrid_Alpha`,
-  `review-hub-validation` binds the checkout to GitLab's commit and diff-base IDs. A web
-  pipeline runs the smoke job only. A GitLab review result carries no merge or
-  retirement authority and does not replace full local preflight.
-- The scheduled-routine audit for `nightly-build-agent` reads the original GitHub
-  history. DR-068 closes that audit by decision record once accepted, so the strict audit
-  lists `claude/build-agent-*` on the current forge instead.
+`scripts/lib/gitlab-*.mjs`, `scripts/lib/forge.mjs` and the GitLab routes under
+`scripts/mac/local-brain/` were written while the work was on GitLab. They serve the
+backup only. Start no new work on them, and do not take a "GitLab read skipped" line in a
+gate's output for a finding about GitHub.
 
 ## Standing hazards
 
@@ -206,14 +194,12 @@ under `scripts/mac/local-brain/`; this page only points at them.
 - The sync manifest is generated (`node scripts/generate-sync-manifest.mjs`). A
   hand-edit or a stale copy fails `check:live-sync` on the next push.
 
-## What is still GitHub-era
+## What runs the checks
 
-Everything under `.github/` is inert: no GitHub workflow runs for this project. About 30 gates still
-read `.github/workflows` (#38). The cleanup order is #167 section 5: G1 archive
-inert state, G2 skills, G3 these docs, G4 port the missing CI, G5 rewrite
-`lane-tick` and `lane-deliver`, G6 delete `.github/`. Until those land, treat any
-script that names `gh`, a PR number or `github.com` as unported, and run
-`pnpm run check:absence <topic>` before you write that something does not exist.
+The checks that decide a merge are the GitHub workflows under `.github/workflows/`;
+`docs/CI_AND_VALIDATION.md` describes them. `.gitlab-ci.yml` belongs to the backup copy
+and decides nothing. Run `pnpm run check:absence <topic>` before you write that something
+does not exist.
 
 ### Operations review across repositories
 

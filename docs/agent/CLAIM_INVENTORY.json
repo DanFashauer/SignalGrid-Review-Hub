@@ -7504,7 +7504,7 @@
   },
   {
    "file": "artifacts/signalgrid-app/src/pages/Dashboard.tsx",
-   "line": "162",
+   "line": "176",
    "claim": "Card \"Integration Health\" on the launch Overview screen",
    "kind": "status",
    "classification": "unsubstantiated",
@@ -7640,7 +7640,7 @@
   },
   {
    "file": "artifacts/signalgrid-app/src/pages/decisions/DecisionList.tsx",
-   "line": ":103",
+   "line": "118",
    "claim": "Empty state \"No decisions yet — evaluate one from the dashboard's live panel.\"",
    "kind": "status",
    "classification": "launch",
@@ -7991,7 +7991,7 @@
   },
   {
    "file": "artifacts/signalgrid-app/src/pages/signals/SignalList.tsx",
-   "line": ":43, 44, 45, 46, 47",
+   "line": "65-67",
    "claim": "\"Synthetic fixture data. This catalog view includes candidate signal categories (session, network, operational) that the decision core does not evaluate today — the core normalizes identity, device posture, DockBridge custody, and CIS baseline.\"",
    "kind": "capability",
    "classification": "deferred",
@@ -8211,7 +8211,7 @@
   },
   {
    "file": "artifacts/signalgrid-app/src/pages/Fleet.tsx",
-   "line": "254",
+   "line": "276",
    "claim": "\"The control plane distributes policy and aggregates health; decisions are made by the local decision plane at each site. Data is deterministic public-safe fixtures.\"",
    "kind": "capability",
    "classification": "demo-only",
@@ -8266,7 +8266,7 @@
   },
   {
    "file": "artifacts/signalgrid-app/src/pages/AppWorkflows.tsx",
-   "line": "172-173",
+   "line": "184-185",
    "claim": "\"Generic app categories only — no real product, no PHI, no live vendor calls. Decisions come from the real core; high-risk actions are approval-gated and simulated. Data is deterministic public-safe fixtures.\"",
    "kind": "status",
    "classification": "demo-only",
@@ -8713,7 +8713,7 @@
   },
   {
    "file": "artifacts/signalgrid-desktop/src/components/DesktopLayout.tsx",
-   "line": "64",
+   "line": "75",
    "claim": "Title-bar wordmark \"SIGNALGRID DESKTOP\" presented as a native desktop application window (macOS traffic-light controls rendered at :55-57).",
    "kind": "surface",
    "classification": "demo-only",
@@ -8731,7 +8731,7 @@
   },
   {
    "file": "artifacts/signalgrid-desktop/src/components/DesktopLayout.tsx",
-   "line": "72, 73",
+   "line": "84",
    "claim": "Status indicator \"ENGINE · FIXTURE\" with a live pulsing dot.",
    "kind": "status",
    "classification": "demo-only",
@@ -8809,7 +8809,7 @@
   },
   {
    "file": "artifacts/signalgrid-desktop/src/components/DesktopLayout.tsx",
-   "line": "218",
+   "line": "229",
    "claim": "Status bar: \"Synthetic fixture data · read-only\".",
    "kind": "status",
    "classification": "demo-only",
@@ -9260,7 +9260,8 @@
    "kind": "capability",
    "classification": "unsubstantiated",
    "evidence": "Asserts this mobile surface delivers runtime trust decisions. scripts/launch-profile.mjs:491, 492 marks the surface demo_only and fixture-fed; the decision data it renders is hardcoded in artifacts/api-server/src/routes/monitoring.ts:40-50, 68-84. No demo qualifier in the meta block (index.html:10-17).",
-   "action": "rewrite"
+   "action": "rewrite",
+   "resolution": "RESOLVED 2026-12-28 (ticket #1304): the three tags now carry the DR-070 sentence and \"Demo with sample data.\"; no runtime trust decision is claimed and the demo is named."
   },
   {
    "file": "artifacts/signalgrid-mobile-pwa/index.html",
@@ -9465,7 +9466,7 @@
   },
   {
    "file": "artifacts/signalgrid-mobile-pwa/src/pages/Overview.tsx",
-   "line": "41, 44-48",
+   "line": "63",
    "claim": "Chart titled \"Decision Volume (24h)\" with stacked allow / step-up / restrict / deny series — asserts 24 hours of real decision telemetry.",
    "kind": "count",
    "classification": "unsubstantiated",
@@ -9474,7 +9475,7 @@
   },
   {
    "file": "artifacts/signalgrid-mobile-pwa/src/pages/Overview.tsx",
-   "line": "103",
+   "line": "116",
    "claim": "\"Integration Health\" strip rendering vendor name, product name, a green/amber/red status dot and a latency figure per integration — asserts live vendor connection health.",
    "kind": "status",
    "classification": "unsubstantiated",

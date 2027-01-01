@@ -13,7 +13,7 @@ import { spawn } from "node:child_process";
 import { createServer as netCreateServer } from "node:net";
 import { createServer as netCreateHttpServer } from "node:http";
 import { readFile } from "node:fs/promises";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { dirname, resolve } from "node:path";
 
 // Every server this test boots binds an EPHEMERAL port. Fixed ports (5310, 5311, …)
@@ -50,6 +50,11 @@ const PORT = await freePort();
 const BASE = `http://localhost:${PORT}/api`;
 const here = dirname(fileURLToPath(import.meta.url));
 const serverEntry = resolve(here, "../dist/index.mjs");
+const shiftContextWarningMessage = "estate core: no shift reading is connected; no decision can be allow until one is connected. Set SIGNALGRID_ESTATE_SHIFT_CONTEXT_SOURCE=none only if this estate has no shift system; do not use none when a shift system needs checking.";
+const jsonLogLines = (output) => output.split("\n").slice(0, -1)
+  .filter((line) => line.trim() !== "")
+  .map((line) => JSON.parse(line));
+const shiftContextWarnings = (output) => jsonLogLines(output).filter((entry) => entry.msg === shiftContextWarningMessage);
 
 const KEYS = {
   owner: "sgk_demo_northwind_owner",
@@ -184,6 +189,42 @@ function makeStepUpAuthenticator(rpId, origin) {
       };
     },
   };
+}
+
+/**
+ * The two app-workflow POSTs against ANY base URL: evaluate a held action, enroll a
+ * credential, then complete the signed step-up. Used by the durable servers below, where
+ * both decisions must reach the store and a refused write must fail both requests.
+ * `beforeEvaluate` / `beforeComplete` run right before each POST.
+ */
+async function appWorkflowCeremony(base, { beforeEvaluate, beforeComplete } = {}) {
+  const post = async (path, body) => {
+    const res = await fetch(`${base}${path}`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${KEYS.operator}`, "content-type": "application/json" },
+      body: JSON.stringify(body),
+    });
+    return { status: res.status, json: await res.json().catch(() => null) };
+  };
+  const action = { integrationId: "bcma", identityRef: "nurse.baseline_drift", deviceRef: "ipad-ward-06" };
+  const actionKey = "controlled.administer";
+  await beforeEvaluate?.();
+  const evaluated = await post("/v1/app-workflows/evaluate", action);
+  const authenticator = makeStepUpAuthenticator("localhost", "http://localhost:3000");
+  const options = await post("/v1/step-up/enroll/options", { identityRef: action.identityRef });
+  const enrolled = await post("/v1/step-up/enroll/verify", {
+    identityRef: action.identityRef,
+    challengeId: options.json?.challengeId,
+    response: authenticator.registration(options.json?.publicKey?.challenge),
+  });
+  const challenge = await post("/v1/step-up/challenge", { ...action, actionKey });
+  await beforeComplete?.();
+  const completed = await post("/v1/app-workflows/complete-step-up", {
+    ...action, actionKey,
+    challengeId: challenge.json?.challengeId,
+    assertion: authenticator.assertion(challenge.json?.publicKey?.challenge, { signCount: 2 }),
+  });
+  return { evaluated, ceremonyReady: enrolled.status === 200 && challenge.status === 200, completed };
 }
 
 async function run() {
@@ -597,6 +638,7 @@ async function run() {
   check("evaluate compliant → 200", allow.status === 200);
   check("evaluate response is enveloped", typeof allow.json?.requestId !== "undefined" && typeof allow.json?.timestamp === "string");
   check("evaluate returns decision under `decision`", allow.json?.decision?.decisionId !== undefined);
+  check("evaluate names the subject that was asked for (`decision.subjectId`)", allow.json?.decision?.subjectId === "nurse.compliant");
   check("compliant outcome is allow", allow.json?.decision?.outcome === "allow");
   const allowId = allow.json?.decision?.decisionId;
 
@@ -643,6 +685,73 @@ async function run() {
   const authzBad = await req("POST", "/v1/authorize", { token: KEYS.operator, body: { identityRef: "x" } });
   check("authorize with a malformed body → 400 (same validation as evaluate)", authzBad.status === 400);
 
+  // What an answer rests on (`basis`), asked of the core itself on a clock moved by hand.
+  // The estate below is the same each time; only what happened to its READ differs.
+  {
+    const { build } = await import("esbuild");
+    const { outputFiles } = await build({
+      stdin: { resolveDir: new URL("..", import.meta.url).pathname, loader: "ts", contents: `export * from "@workspace/signalgrid-core";` },
+      bundle: true, format: "esm", platform: "node", write: false,
+    });
+    const { SignalGridCore } = await import(`data:text/javascript;base64,${Buffer.from(outputFiles[0].contents).toString("base64")}`);
+    const HOUR = 3_600_000;
+    const T = "basis-owner-token-0123456789";
+    const estate = (mode, custody) => {
+      let ms = Date.parse("2026-06-16T12:00:00.000Z");
+      const clock = { now: () => new Date(ms) };
+      const posture = (extra) => ({ identityEnabled: true, managed: true, compliance: "compliant", encrypted: true, osSupported: true,
+        lastSyncAt: clock.now().toISOString(), sourceReference: "estate:managedDevices#1", ...extra });
+      const source = (m) => ({ mode: m, sourceDescription: "test", permissionScope: "read-only", credentialRef: "none" });
+      const built = SignalGridCore.fromEstate(clock, {
+        tenant: { id: "tenant_basis", slug: "basis", name: "Basis" },
+        principals: [{ role: "owner", token: T, subjectId: "user_basis" }],
+        connector: source(mode), ...(custody ? { custody: source(custody) } : {}), shiftContextSource: "none",
+        subjects: [{ identity: { externalRef: "p1", displayName: "p1", state: "enabled", assignedRole: "unassigned" },
+          device: { externalRef: "d1", name: "d1", osPlatform: "ios", osVersion: "18.0", ownerType: "corporate", managementAgent: "intune" },
+          posture: posture() }],
+      });
+      return {
+        core: built, wait: (h) => { ms += h * HOUR; },
+        read: (records) => built.refreshEstatePosture(records ?? [{ deviceRef: "d1", identityRef: "p1", ownerType: "corporate", ...posture() }]),
+        ask: () => {
+          const r = built.evaluate(T, { identityRef: "p1", deviceRef: "d1", workflowKey: "shared-device-session" });
+          return `${r.outcome}/${built.decisionBasis(T, r.decisionId)}`;
+        },
+      };
+    };
+    const cases = [
+      ["a live estate just read", "live", () => {}, "allow/live"],
+      ["the same estate from committed fixtures", "fixture", () => {}, "allow/sample"],
+      ["a live estate whose last read failed keeps deciding, and stops saying live", "live", (e) => e.core.noteEstateReadMissed(), "allow/unknown"],
+      ["a live estate that was read again after a failure", "live", (e) => { e.core.noteEstateReadMissed(); e.wait(1); e.read(); }, "allow/live"],
+      ["a live read that is 24 hours old", "live", (e) => e.wait(24), "allow/live"],
+      ["a live read that is too old", "live", (e) => e.wait(24.01), "step_up/unknown"],
+      ["an old live read cannot be refreshed by a refused manual sync", "live", (e) => {
+        e.wait(23);
+        const connectorId = e.core.listConnectors(T)[0].id;
+        const before = JSON.stringify({ connectors: e.core.listConnectors(T), runs: e.core.listSyncRuns(T, connectorId) });
+        let refusal;
+        try { e.core.syncConnector(T, connectorId); } catch (err) { refusal = err; }
+        check("basis: a manual live sync refuses with connector_unavailable (503)",
+          refusal?.code === "connector_unavailable" && refusal.status === 503);
+        check("basis: a refused manual sync leaves the connector and its runs unchanged",
+          JSON.stringify({ connectors: e.core.listConnectors(T), runs: e.core.listSyncRuns(T, connectorId) }) === before);
+        e.wait(1.5);
+      }, "step_up/unknown"],
+      ["a live estate whose last read no longer lists the device", "live", (e) => { e.wait(1); e.read([]); }, "restrict/unknown"],
+    ];
+    for (const [name, mode, act, want] of cases) {
+      const e = estate(mode);
+      act(e);
+      const got = e.ask();
+      check(`basis: ${name} answers ${want} (got ${got})`, got === want);
+    }
+    const mixed = estate("live", "fixture");
+    mixed.core.refreshEstateCustody([{ deviceRef: "d1", eventType: "check_in", batteryPercent: 80, tamper: false, observedAt: "2026-06-16T12:00:00.000Z", sourceReference: "dock#1" }]);
+    const got = mixed.ask().split("/")[1];
+    check(`basis: one sample signal under a live estate makes the answer sample (got ${got})`, got === "sample");
+  }
+
   // The strict client parse landed (#1145): every Assist client (Kotlin, Rust, Swift)
   // denies a 2xx whose decisionId is missing, not a string, or blank, or whose reasons
   // is present but not a list of strings (absent reasons is accepted: allow-no-reasons)
@@ -661,6 +770,7 @@ async function run() {
       r.status === 200 && r.json?.assist === want &&
       typeof r.json?.decisionId === "string" && r.json.decisionId.trim() !== "" &&
       Array.isArray(r.json?.reasons) && r.json.reasons.every((x) => typeof x === "string"));
+    check(`authorize ${want}: the demo core says its answer rests on sample data`, r.json?.basis === "sample");
   }
 
   // ── evaluate: restrict + stale ──────────────────────────────────────────
@@ -832,6 +942,8 @@ async function run() {
   const afterReconcile = await req("GET", "/v1/decisions", { token: KEYS.operator });
   check("reconcile: minted no decision record (the route stores nothing)",
     afterReconcile.status === 200 && Array.isArray(afterReconcile.json?.decisions));
+  check("decision list: without a database it says it came from memory",
+    afterReconcile.json?.source === "memory" && afterReconcile.json?.total === afterReconcile.json?.decisions?.length);
 
   // A step_up keeps its high-assurance actions held — the product API never
   // releases them from a request-supplied signal (real completion requires a
@@ -2286,6 +2398,7 @@ async function run() {
     let server7e;
     let server7f;
     let server7g;
+    let server7h;
     try {
       // Mint the seed with the ONE implementation of the chain (@workspace/audit's
       // appendAuditRecord over its in-memory backend), bundled on the fly so this
@@ -2325,8 +2438,8 @@ async function run() {
       const seededLines = mint.status === 0 ? (await readFile(seed, "utf8")).split("\n").filter(Boolean).length : -1;
       check("durable audit: the seed holds more rows than verifyLedger()'s 10,000 cap", seededLines === SEEDED);
 
-      const bootFakePg = async (port, seedFile, extraEnv = {}) => {
-        const child = spawn("node", ["--import", pathResolve(here, "fixtures/fake-pg/register.mjs"), serverEntry], {
+      const bootFakePg = async (port, seedFile, extraEnv = {}, register = pathResolve(here, "fixtures/fake-pg/register.mjs")) => {
+        const child = spawn("node", ["--import", register, serverEntry], {
           env: {
             ...process.env,
             PORT: String(port),
@@ -2506,8 +2619,8 @@ async function run() {
       const startRow = (auditFBody?.events ?? []).find((e) => e.type === "session.start" && e.subject === startedFBody?.session?.id);
       check("session start audit: the durable server starts a session and serves its session.start row",
         bootedF.up === true && startedF.status === 200 && typeof startedFBody?.session?.id === "string" && startRow !== undefined);
-      // workflowKey is not asserted: the ledger's redactor matches any meta key containing
-      // "key", so the row stores it as "[REDACTED]" (reported on #154, not changed here).
+      // The exact workflowKey field is public routing metadata; the outcome matrix
+      // below checks that the durable ledger keeps it readable (#2098).
       check("session start audit: the row keeps deviceRef and outcome",
         startRow?.ledgerRecord?.meta?.deviceRef === "ipad-ward-01" &&
         startRow?.ledgerRecord?.meta?.outcome === startedFBody?.decision?.outcome);
@@ -2516,6 +2629,34 @@ async function run() {
         JSON.stringify(startRow?.ledgerRecord?.meta?.reasonCodes) === JSON.stringify(startedFBody.decision.reasonCodes) &&
         typeof startedFBody?.decision?.evidenceSnapshotId === "string" &&
         startRow?.ledgerRecord?.meta?.evidenceSnapshotId === startedFBody.decision.evidenceSnapshotId);
+
+      for (const [identityRef, deviceRef, outcome] of [
+        ["nurse.compliant", "ipad-ward-01", "allow"],
+        ["nurse.stale", "ipad-ward-03", "step_up"],
+        ["nurse.noncompliant", "ipad-ward-02", "restrict"],
+        ["nurse.badge_forced", "ipad-badge-02", "deny"],
+      ]) {
+        const response = await fetch(`http://localhost:${PORT7F}/api/v1/sessions/start`, {
+          method: "POST",
+          headers: { authorization: `Bearer ${KEYS.operator}`, "content-type": "application/json" },
+          body: JSON.stringify({ identityRef, deviceRef, workflowKey: "clinical-session", ttlSeconds: 600 }),
+        });
+        const body = await response.json().catch(() => null);
+        const decisionId = body?.decision?.decisionId;
+        check(`session start audit (${outcome}): the fixture returns its expected outcome and a nonempty decision id`,
+          response.status === 200 && body?.decision?.outcome === outcome &&
+          typeof decisionId === "string" && decisionId.trim() !== "");
+        const audit = await getAudit(PORT7F);
+        const auditBody = await audit.json().catch(() => null);
+        const row = (auditBody?.events ?? []).find((event) =>
+          event.type === "session.start" && event.ledgerRecord?.meta?.decisionId === decisionId);
+        check(`session start audit (${outcome}): the decision locates a row with readable workflowKey and the session subject`,
+          audit.status === 200 && typeof decisionId === "string" && decisionId.trim() !== "" &&
+          row?.ledgerRecord?.meta?.workflowKey === "clinical-session" &&
+          typeof body?.session?.id === "string" && body.session.id.trim() !== "" &&
+          row?.subject === body.session.id);
+      }
+
       // SESSION START SAVES ITS GATING DECISION (#155): on the durable server the
       // session's decisionId must resolve at GET /v1/decisions/:id and /evidence in its
       // own tenant (the real-Postgres twin lives in proof:decision-store-pg).
@@ -2530,6 +2671,26 @@ async function run() {
       check("session start (durable): the gating decision and its evidence are saved and readable (#155)",
         decF.status === 200 && decFBody?.decision?.id === startedFBody?.session?.decisionId &&
         evF.status === 200 && evFBody?.verified === true);
+
+      // THE APP-WORKFLOW ROUTES SAVE THEIR DECISIONS TOO: both POSTs answered with a
+      // decision id the durable server could not resolve. The real-Postgres twin of this
+      // block (list, total, refused insert) is below, behind SIGNALGRID_TEST_DATABASE_URL.
+      const savedF = async (id) => {
+        const get = async (path) => {
+          const res = await fetch(`http://localhost:${PORT7F}/api/v1/decisions/${id}${path}`, { headers: { authorization: `Bearer ${KEYS.operator}` } });
+          return { status: res.status, json: await res.json().catch(() => null) };
+        };
+        const [decision, evidence] = [await get(""), await get("/evidence")];
+        return typeof id === "string" && decision.status === 200 && decision.json?.decision?.id === id &&
+          evidence.status === 200 && evidence.json?.verified === true;
+      };
+      const flowF = await appWorkflowCeremony(`http://localhost:${PORT7F}/api`);
+      check("app-workflow evaluate (durable): the decision and its evidence are saved and readable",
+        flowF.evaluated.status === 200 && flowF.evaluated.json?.decision?.outcome === "step_up" &&
+        await savedF(flowF.evaluated.json?.decision?.decisionId));
+      check("app-workflow complete-step-up (durable): the releasing decision and its evidence are saved and readable",
+        flowF.ceremonyReady && flowF.completed.status === 200 && flowF.completed.json?.stepUp?.released === true &&
+        await savedF(flowF.completed.json?.decision?.decisionId));
       server7f.kill("SIGTERM");
       server7f = undefined;
 
@@ -2551,13 +2712,75 @@ async function run() {
         bootedG.up === true && startedG.status >= 500 && startedGBody?.session === undefined);
       check("session start (durable, unwritable decision store): no session.start audit row is appended (#155)",
         auditG.status === 200 && !(auditGBody?.events ?? []).some((e) => e.type === "session.start"));
+      const flowG = await appWorkflowCeremony(`http://localhost:${PORT7G}/api`);
+      check("app-workflow evaluate (durable, unwritable decision store): 500, no decision and no plan",
+        flowG.evaluated.status === 500 && flowG.evaluated.json?.decision === undefined && flowG.evaluated.json?.plan === undefined);
+      check("app-workflow complete-step-up (durable, unwritable decision store): 500, nothing released",
+        flowG.ceremonyReady && flowG.completed.status === 500 && flowG.completed.json?.decision === undefined &&
+        flowG.completed.json?.plan === undefined && flowG.completed.json?.stepUp === undefined);
       server7g.kill("SIGTERM");
       server7g = undefined;
+
+      // THE DECISION LIST NAMES ITS SOURCE: a reader must know whether the memory's cap says
+      // anything about the list. fake-pg does not answer the two list statements, so a thin
+      // Pool over it does, from the rows the server itself inserted.
+      const fakePgUrl = new URL("./fixtures/fake-pg/fake-pg.mjs", import.meta.url).href;
+      const listPool = pathResolve(work, "list-pool.mjs");
+      await writeFile(listPool, `
+        import { Pool as FakePool } from ${JSON.stringify(fakePgUrl)};
+        const saved = [];
+        export class Pool extends FakePool {
+          async query(sql, params) { return answer(sql, params, () => super.query(sql, params)); }
+          async connect() {
+            const client = await super.connect();
+            return { ...client, query: (sql, params) => answer(sql, params, () => client.query(sql, params)) };
+          }
+        }
+        async function answer(sql, params, otherwise) {
+          const of = () => saved.filter((row) => row.tenant === params[0]);
+          if (/^SELECT data FROM ONLY public\\.decisions WHERE tenant_id = \\$1 ORDER BY/.test(sql)) return { rows: of().reverse().slice(0, params[1]).map((row) => ({ data: row.data })) };
+          if (/^SELECT COUNT\\(\\*\\)::int AS n FROM ONLY public\\.decisions WHERE tenant_id = \\$1/.test(sql)) return { rows: [{ n: of().length }] };
+          const done = await otherwise();
+          if (/^\\s*INSERT INTO public\\.decisions/.test(sql)) saved.push({ tenant: params[1], data: JSON.parse(params[4]) });
+          return done;
+        }
+        export default { Pool };
+      `);
+      const listHooks = pathResolve(work, "list-hooks.mjs");
+      await writeFile(listHooks, `
+        export async function resolve(specifier, context, next) {
+          return specifier === "pg" ? { url: ${JSON.stringify(pathToFileURL(listPool).href)}, shortCircuit: true } : next(specifier, context);
+        }
+      `);
+      const listRegister = pathResolve(work, "list-register.mjs");
+      await writeFile(listRegister, `
+        import { register } from "node:module";
+        register(${JSON.stringify(pathToFileURL(listHooks).href)});
+      `);
+      const PORT7H = await freePort();
+      const bootedH = await bootFakePg(PORT7H, seed, {}, listRegister);
+      server7h = bootedH.child;
+      const asOperator = { authorization: `Bearer ${KEYS.operator}`, "content-type": "application/json" };
+      const savedH = await fetch(`http://localhost:${PORT7H}/api/v1/decisions/evaluate`, {
+        method: "POST",
+        headers: asOperator,
+        body: JSON.stringify({ identityRef: "nurse.compliant", deviceRef: "ipad-ward-01", workflowKey: "clinical-session" }),
+      });
+      const savedHBody = await savedH.json().catch(() => null);
+      const listH = await fetch(`http://localhost:${PORT7H}/api/v1/decisions`, { headers: asOperator });
+      const listHBody = await listH.json().catch(() => null);
+      check("decision list (durable): it holds the saved decision and says it came from the database",
+        bootedH.up === true && savedH.status === 200 && listH.status === 200 &&
+        listHBody?.total === 1 && listHBody?.decisions?.[0]?.id === savedHBody?.decision?.decisionId &&
+        listHBody?.source === "durable");
+      server7h.kill("SIGTERM");
+      server7h = undefined;
     } finally {
       server7a?.kill("SIGTERM");
       server7b?.kill("SIGTERM");
       server7c?.kill("SIGTERM");
       server7d?.kill("SIGTERM");
+      server7h?.kill("SIGTERM");
       server7e?.kill("SIGTERM");
       server7f?.kill("SIGTERM");
       server7g?.kill("SIGTERM");
@@ -2830,10 +3053,10 @@ async function run() {
   // protection left, so the limit must STAY. Asserting only the exempt half would
   // pass just as well against an unconditional skip, which is the unsafe version.
   // Poll a short-lived server until /healthz answers (shared by every spawned server below).
-  const waitReady = async (port) => {
+  const waitReady = async (port, bootLogged = () => true) => {
     const start = Date.now();
     while (Date.now() - start < 15000) {
-      try { if ((await fetch(`http://localhost:${port}/api/healthz`)).ok) return true; } catch { /* not up yet */ }
+      try { if ((await fetch(`http://localhost:${port}/api/healthz`)).ok && bootLogged()) return true; } catch { /* not up yet */ }
       await new Promise((r) => setTimeout(r, 250));
     }
     return false;
@@ -3162,9 +3385,11 @@ async function run() {
   {
     const PORT11 = await freePort();
     const seedServer = spawn("node", [serverEntry], {
-      env: { ...process.env, PORT: String(PORT11), NODE_ENV: "production", LOG_LEVEL: "info" },
+      env: { ...process.env, PORT: String(PORT11), NODE_ENV: "production", LOG_LEVEL: "info",
+        SIGNALGRID_CORE: "demo", SIGNALGRID_ESTATE_SHIFT_CONTEXT_SOURCE: "configured" },
       stdio: ["ignore", "pipe", "inherit"],
     });
+    const seedClosed = new Promise((r) => seedServer.once("close", r));
     let bootLog = "";
     seedServer.stdout.on("data", (chunk) => { bootLog += String(chunk); });
     try {
@@ -3177,7 +3402,10 @@ async function run() {
         seedJson?.total > 0 && seedJson?.minted === seedJson?.total && seedJson?.failed === 0);
     } finally {
       seedServer.kill("SIGTERM");
+      await seedClosed;
     }
+    check("estate shift-context: demo mode with SOURCE=configured emits no missing-shift warning through close",
+      shiftContextWarnings(bootLog).length === 0);
   }
 
   // ── Twelfth short-lived server: the ESTATE core and its posture refresh loop ──
@@ -3250,6 +3478,17 @@ async function run() {
       await exitOf(estate);
     }
 
+    // Fresh company devices that differ in one fact each; SIGNALGRID_ESTATE_MIN_OS below declares ios=18.0.
+    const liveFacts = [
+      ["live-healthy", {}, "allow"],
+      ["live-unencrypted", { isEncrypted: false }, "step_up"],
+      ["live-old", { osVersion: "17.9" }, "step_up"],
+      ["live-ipados", { operatingSystem: "iPadOS" }, "step_up"],
+      ["live-jailbroken", { jailBroken: "True" }, "step_up"],
+      ["live-risky", { userId: "live-user-003" }, "step_up"],
+      ["live-colleague", { userId: "live-user-004" }, "allow"],
+    ];
+
     // ── The SAME server, reading LIVE, against a stub Graph ──────────────────
     //
     // Everything above runs the estate core in FIXTURE mode, so every launch-status
@@ -3272,6 +3511,8 @@ async function run() {
           ? { value: [
               { id: "live-user-001", userPrincipalName: "live-user-001@stub.invalid", accountEnabled: true },
               { id: "live-user-002", userPrincipalName: "live-user-002@stub.invalid", accountEnabled: false },
+              { id: "live-user-003", userPrincipalName: "live-user-003@stub.invalid", accountEnabled: true },
+              { id: "live-user-004", userPrincipalName: "live-user-004@stub.invalid", accountEnabled: true },
             ] }
           : url.pathname === "/deviceManagement/managedDevices"
             ? { value: [
@@ -3279,9 +3520,11 @@ async function run() {
                   managementState: "managed", deviceRegistrationState: "registered", lastSyncDateTime: "2026-09-18T09:00:00.000Z" },
                 { id: "live-device-002", userId: "live-user-002", deviceName: "Stub 002", complianceState: "noncompliant",
                   managementState: "managed", deviceRegistrationState: "registered", lastSyncDateTime: "2026-09-18T09:00:00.000Z" },
+                ...liveFacts.map(([id, facts]) => ({ id, userId: "live-user-001", complianceState: "compliant", managementState: "managed",
+                  managedDeviceOwnerType: "company", lastSyncDateTime: new Date().toISOString(), isEncrypted: true, operatingSystem: "iOS", osVersion: "18.0", jailBroken: "False", ...facts })),
               ] }
             : url.pathname === "/identityProtection/riskyUsers"
-              ? { value: [] }
+              ? { value: [{ id: "live-user-003", riskLevel: "high", riskState: "atRisk" }] }
               : null;
       if (body === null) { httpRes.writeHead(404).end("{}"); return; }
       httpRes.writeHead(200, { "content-type": "application/json" });
@@ -3289,16 +3532,150 @@ async function run() {
     });
     await new Promise((r) => graphStub.listen(STUB_PORT, "127.0.0.1", r));
 
-    const liveServer = spawn("node", [serverEntry], {
+    const startLive = (port, extra = {}) => spawn("node", [serverEntry], {
       env: estateEnv({
-        PORT: String(PORT13),
+        PORT: String(port),
         SIGNALGRID_TIER: "beta",
         SIGNALGRID_LIVE_INTEGRATIONS: "true",
         GRAPH_ACCESS_TOKEN: "stub-graph-token-not-a-secret",
         GRAPH_BASE_URL: `http://127.0.0.1:${STUB_PORT}`,
+        ...extra,
       }),
       stdio: ["ignore", "ignore", "inherit"],
     });
+    // The same stub behind a door that can be shut: a server that has read once, and whose next
+    // read fails, stops saying "live". Started first because the shortest refresh is 30 seconds.
+    let doorShut = false;
+    const door = netCreateHttpServer((httpReq, httpRes) => {
+      if (doorShut) { httpRes.writeHead(500).end("{}"); return; }
+      graphStub.emit("request", httpReq, httpRes);
+    });
+    const DOOR_PORT = await freePort("127.0.0.1");
+    const PORT15 = await freePort();
+    await new Promise((r) => door.listen(DOOR_PORT, "127.0.0.1", r));
+    const doorServer = startLive(PORT15, {
+      GRAPH_BASE_URL: `http://127.0.0.1:${DOOR_PORT}`,
+      SIGNALGRID_ESTATE_MIN_OS: "ios=18.0",
+      SIGNALGRID_ESTATE_SHIFT_CONTEXT_SOURCE: "none",
+      SIGNALGRID_ESTATE_REFRESH_SECONDS: "30",
+    });
+    const askDoor = () => fetch(`http://localhost:${PORT15}/api/v1/authorize`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${ESTATE_OWNER}`, "content-type": "application/json" },
+      body: JSON.stringify({ identityRef: "live-user-001", deviceRef: "live-healthy", workflowKey: "shared-device-session" }),
+    }).then((r) => r.json()).catch(() => null);
+    const doorRun = (async () => {
+      const up = await waitReady(PORT15);
+      const first = await askDoor();
+      doorShut = true;
+      let last = first;
+      for (let i = 0; i < 90 && last?.basis === "live"; i++) {
+        await new Promise((r) => setTimeout(r, 500));
+        last = await askDoor();
+      }
+      return { up, first, last };
+    })();
+    // The same again for one PERSON: allowed on a colleague's device until a refresh reads them as high risk.
+    let flagged = false;
+    const riskDoor = netCreateHttpServer((httpReq, httpRes) => {
+      if (flagged && httpReq.url.startsWith("/identityProtection/riskyUsers")) {
+        httpRes.writeHead(200, { "content-type": "application/json" });
+        httpRes.end(JSON.stringify({ value: [{ id: "live-user-001", riskLevel: "high", riskState: "atRisk" }] }));
+        return;
+      }
+      graphStub.emit("request", httpReq, httpRes);
+    });
+    const RISK_DOOR_PORT = await freePort("127.0.0.1");
+    const PORT16 = await freePort();
+    await new Promise((r) => riskDoor.listen(RISK_DOOR_PORT, "127.0.0.1", r));
+    const riskServer = startLive(PORT16, {
+      GRAPH_BASE_URL: `http://127.0.0.1:${RISK_DOOR_PORT}`,
+      SIGNALGRID_ESTATE_MIN_OS: "ios=18.0",
+      SIGNALGRID_ESTATE_SHIFT_CONTEXT_SOURCE: "none",
+      SIGNALGRID_ESTATE_REFRESH_SECONDS: "30",
+    });
+    const askOnColleagues = (identityRef) => fetch(`http://localhost:${PORT16}/api/v1/authorize`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${ESTATE_OWNER}`, "content-type": "application/json" },
+      body: JSON.stringify({ identityRef, deviceRef: "live-colleague", workflowKey: "shared-device-session" }),
+    }).then((r) => r.json()).then((a) => a.assist).catch(() => null);
+    const riskRun = (async () => {
+      const up = await waitReady(PORT16);
+      const first = await askOnColleagues("live-user-001");
+      const alreadyRisky = await askOnColleagues("live-user-003");
+      flagged = true;
+      let last = first;
+      for (let i = 0; i < 90 && last === "allow"; i++) {
+        await new Promise((r) => setTimeout(r, 500));
+        last = await askOnColleagues("live-user-001");
+      }
+      return { up, first, alreadyRisky, last, owner: await askOnColleagues("live-user-004") };
+    })();
+    const minimumOs = startLive(PORT14, { SIGNALGRID_ESTATE_MIN_OS: "ios=18.0", SIGNALGRID_ESTATE_SHIFT_CONTEXT_SOURCE: "none" });
+    try {
+      check("estate minimum OS: a live estate that declares ios=18.0 came up", await waitReady(PORT14));
+      for (const [deviceRef, facts, want] of liveFacts) {
+        const answer = await fetch(`http://localhost:${PORT14}/api/v1/authorize`, {
+          method: "POST",
+          headers: { authorization: `Bearer ${ESTATE_OWNER}`, "content-type": "application/json" },
+          body: JSON.stringify({ identityRef: facts.userId ?? "live-user-001", deviceRef, workflowKey: "shared-device-session" }),
+        }).then((r) => r.json()).catch(() => null);
+        check(`estate minimum OS: /v1/authorize answers ${want} for ${deviceRef} (got ${answer?.assist} [${answer?.reasons}])`, answer?.assist === want);
+      }
+    } finally {
+      minimumOs.kill("SIGTERM");
+      await exitOf(minimumOs);
+    }
+    // The kinds of work an estate asks about: the app's own key is answered once it is
+    // declared, and what is not declared is refused as not found, the built-in one too.
+    const [healthyDevice, healthyFacts] = liveFacts.find(([, , want]) => want === "allow");
+    for (const [workflows, wanted] of [
+      [undefined, { "shared-device-session": "allow", "clinical-session": 404 }],
+      ["clinical-session=elevated,pick-pack=standard", { "clinical-session": "allow", "pick-pack": "allow", "shared-device-session": 404 }],
+    ]) {
+      const server = startLive(PORT14, {
+        SIGNALGRID_ESTATE_MIN_OS: "ios=18.0",
+        SIGNALGRID_ESTATE_SHIFT_CONTEXT_SOURCE: "none",
+        ...(workflows === undefined ? {} : { SIGNALGRID_ESTATE_WORKFLOWS: workflows }),
+      });
+      try {
+        check(`estate workflows: a live estate with ${workflows ?? "none declared"} came up`, await waitReady(PORT14));
+        for (const [workflowKey, want] of Object.entries(wanted)) {
+          const res = await fetch(`http://localhost:${PORT14}/api/v1/authorize`, {
+            method: "POST",
+            headers: { authorization: `Bearer ${ESTATE_OWNER}`, "content-type": "application/json" },
+            body: JSON.stringify({ identityRef: healthyFacts.userId ?? "live-user-001", deviceRef: healthyDevice, workflowKey }),
+          });
+          const got = res.status === 200 ? (await res.json()).assist : res.status;
+          check(`estate workflows: with ${workflows ?? "none declared"}, ${workflowKey} answers ${want} (got ${got})`, got === want);
+        }
+      } finally {
+        server.kill("SIGTERM");
+        await exitOf(server);
+      }
+    }
+    const doorSaw = await doorRun.finally(async () => {
+      doorServer.kill("SIGTERM");
+      await exitOf(doorServer);
+      await new Promise((r) => door.close(r));
+    });
+    const riskSaw = await riskRun.finally(async () => {
+      riskServer.kill("SIGTERM");
+      await exitOf(riskServer);
+      await new Promise((r) => riskDoor.close(r));
+    });
+    check(`estate user risk: a person without risk is allowed on a colleague's device (got ${riskSaw.first})`, riskSaw.up && riskSaw.first === "allow");
+    check(`estate user risk: a high-risk person is not, on that same device (got ${riskSaw.alreadyRisky})`, riskSaw.alreadyRisky === "step_up");
+    check(`estate user risk: a refresh that reads the person as high risk ends their allow there (got ${riskSaw.last})`, riskSaw.last === "step_up");
+    check(`estate user risk: the colleague keeps theirs (got ${riskSaw.owner})`, riskSaw.owner === "allow");
+    check("estate basis: a server that just read the customer's source answers allow and says live",
+      doorSaw.up && doorSaw.first?.assist === "allow" && doorSaw.first?.basis === "live");
+    check(`estate basis: when its next read fails it still answers, and no longer says live (got ${doorSaw.last?.assist}/${doorSaw.last?.basis})`,
+      doorSaw.last?.assist === "allow" && doorSaw.last?.basis === "unknown");
+    graphStubSaw.length = 0;
+    graphStubAuth.length = 0;
+
+    const liveServer = startLive(PORT13);
     try {
       check("estate core reading LIVE through the built image came up", await waitReady(PORT13));
       const asOwner13 = async (path) => {
@@ -3445,10 +3822,24 @@ async function run() {
     // `configured` and UNSET (undeclared) step up with SHIFT_CONTEXT_UNVERIFIED because no
     // labor reading exists; anything else refuses at boot with the fixed message.
     const shiftSourceDecision = async (value) => {
-      const extra = value === undefined ? {} : { SIGNALGRID_ESTATE_SHIFT_CONTEXT_SOURCE: value };
-      const child = spawn("node", [serverEntry], { env: estateEnv(extra), stdio: ["ignore", "ignore", "ignore"] });
+      const env = estateEnv({ SIGNALGRID_TIER: "dev", SIGNALGRID_LIVE_INTEGRATIONS: "false" });
+      if (value === undefined) delete env.SIGNALGRID_ESTATE_SHIFT_CONTEXT_SOURCE;
+      else env.SIGNALGRID_ESTATE_SHIFT_CONTEXT_SOURCE = value;
+      const child = spawn("node", [serverEntry], { env, stdio: ["ignore", "pipe", "inherit"] });
+      const closed = new Promise((r) => child.once("close", r));
+      let bootLog = "";
+      child.stdout.on("data", (chunk) => { bootLog += String(chunk); });
+      const label = value === undefined ? "unset" : JSON.stringify(value);
+      const expectedCount = value === "none" ? 0 : 1;
       try {
-        if (!(await waitReady(PORT12))) return null;
+        // The listening log follows the boot warning on the same stream; a health
+        // response alone does not guarantee stdout has reached this parent yet.
+        if (!(await waitReady(PORT12, () => jsonLogLines(bootLog).some((entry) => entry.msg === "Server listening")))) return null;
+        const warnings = shiftContextWarnings(bootLog);
+        check(`estate shift-context: SOURCE=${label} has ${expectedCount} missing-shift warning before evaluation, with the exact message, warning level and declaration state`,
+          warnings.length === expectedCount && warnings.every((entry) =>
+            entry.msg === shiftContextWarningMessage && entry.level === 40 &&
+            entry.shiftContextSource === (value === "configured" ? "configured" : "undeclared")));
         const res = await fetch(`${BASE12}/v1/decisions/evaluate`, {
           method: "POST",
           headers: { authorization: `Bearer ${ESTATE_OWNER}`, "content-type": "application/json" },
@@ -3457,7 +3848,9 @@ async function run() {
         return (await res.json().catch(() => null))?.decision ?? null;
       } finally {
         child.kill("SIGTERM");
-        await exitOf(child);
+        await closed;
+        check(`estate shift-context: SOURCE=${label} emits exactly ${expectedCount} missing-shift warning through close`,
+          shiftContextWarnings(bootLog).length === expectedCount);
       }
     };
     const declNone = await shiftSourceDecision("none");
@@ -3469,6 +3862,9 @@ async function run() {
     const declUnset = await shiftSourceDecision(undefined);
     check(`estate shift-context: SOURCE unset (undeclared) → step_up SHIFT_CONTEXT_UNVERIFIED — unknown never reads as none (got ${declUnset?.outcome} [${declUnset?.reasonCodes}])`,
       declUnset !== null && declUnset.outcome === "step_up" && declUnset.reasonCodes.includes("SHIFT_CONTEXT_UNVERIFIED"));
+    const declEmpty = await shiftSourceDecision("");
+    check(`estate shift-context: SOURCE empty (undeclared) → step_up SHIFT_CONTEXT_UNVERIFIED (got ${declEmpty?.outcome} [${declEmpty?.reasonCodes}])`,
+      declEmpty !== null && declEmpty.outcome === "step_up" && declEmpty.reasonCodes.includes("SHIFT_CONTEXT_UNVERIFIED"));
     for (const bad of ["None", "NONE", "maybe", " none", "true"]) {
       const badChild = spawn("node", [serverEntry], {
         env: estateEnv({ SIGNALGRID_ESTATE_SHIFT_CONTEXT_SOURCE: bad }),
@@ -3481,12 +3877,38 @@ async function run() {
         badExit !== "still-running" && badExit !== 0 && badErr.includes('SIGNALGRID_ESTATE_SHIFT_CONTEXT_SOURCE must be "none" or "configured"'));
     }
 
+    for (const bad of ["ios", "ios=18.x", "ios=18, android=14", "ios=18,iOS=17", "ios=0", " "]) {
+      const badChild = spawn("node", [serverEntry], {
+        env: estateEnv({ SIGNALGRID_ESTATE_MIN_OS: bad }),
+        stdio: ["ignore", "ignore", "pipe"],
+      });
+      let badErr = "";
+      badChild.stderr.on("data", (c) => { badErr += String(c); });
+      const badExit = await exitOf(badChild);
+      check(`estate minimum OS: ${JSON.stringify(bad)} refuses at boot with the fixed message`,
+        badExit !== "still-running" && badExit !== 0 && badErr.includes("SIGNALGRID_ESTATE_MIN_OS must list name=version pairs"));
+    }
+
+    for (const bad of ["clinical-session", "clinical-session=high", "clinical-session=", "=standard", "a=low, b=low", "a=low,a=critical", "a=low,", "A=low", " "]) {
+      const badChild = spawn("node", [serverEntry], {
+        env: estateEnv({ SIGNALGRID_ESTATE_WORKFLOWS: bad }),
+        stdio: ["ignore", "ignore", "pipe"],
+      });
+      let badErr = "";
+      badChild.stderr.on("data", (c) => { badErr += String(c); });
+      const badExit = await exitOf(badChild);
+      check(`estate workflows: ${JSON.stringify(bad)} refuses at boot with the fixed message`,
+        badExit !== "still-running" && badExit !== 0 && badErr.includes("SIGNALGRID_ESTATE_WORKFLOWS must list key=tier pairs"));
+    }
+
     // Overlapping ticks must not run concurrently (a slow older read landing after a
     // newer one overwrites fresher posture). Pinned by source text: importing core.ts
     // from a proof fails typecheck (TS6059).
     const coreSrc = await readFile(new URL("../src/lib/core.ts", import.meta.url), "utf8");
     check("estate refresh: the served loop builds its tick from singleFlightTick and the timer calls it (an unguarded loop lets an older read land last)",
       /const tick = singleFlightTick\(/.test(coreSrc) && /setInterval\(\(\) => \{\s*void tick\(\);/.test(coreSrc));
+    check("estate minimum OS: the boot read and every refresh map with the declared versions",
+      (coreSrc.match(/toEstateSubjects\(signals, \{ minimumOsVersions/g) ?? []).length === 2 && (coreSrc.match(/toEstateSubjects\(/g) ?? []).length === 2);
   }
 
   // ── A WHITESPACE-ONLY SIGNALGRID_PRODUCT_PROFILE must refuse to boot ──────────
@@ -3517,6 +3939,93 @@ async function run() {
     } finally {
       padded.kill("SIGTERM");
       await exitOfP(padded);
+    }
+  }
+
+  // ── app-workflow decisions against a REAL Postgres (opt-in) ──────────────
+  // Runs only with SIGNALGRID_TEST_DATABASE_URL, an ADMIN connection to a throwaway
+  // cluster: it creates tables and, for the refused write, a trigger. A URL alone is not
+  // consent, so SIGNALGRID_DB_DISPOSABLE=1 is required as well, and its absence FAILS
+  // here instead of skipping (the rule of scripts/src/lib/db-guard.ts). DATABASE_URL
+  // reaches this one child only. The fake-pg twin above always runs.
+  const testDatabaseUrl = process.env.SIGNALGRID_TEST_DATABASE_URL;
+  if (!testDatabaseUrl) {
+    console.log("SKIPPED: app-workflow decisions against a real Postgres (SIGNALGRID_TEST_DATABASE_URL is unset)");
+  } else if (process.env.SIGNALGRID_DB_DISPOSABLE !== "1") {
+    check("real Postgres: SIGNALGRID_TEST_DATABASE_URL is set, so SIGNALGRID_DB_DISPOSABLE=1 must declare the cluster throwaway", false);
+  } else {
+    const pg = (await import("pg")).default;
+    const pool = new pg.Pool({ connectionString: testDatabaseUrl, max: 1 });
+    // A bounded code only: a driver message can carry private values.
+    pool.on("error", (err) => console.error("real Postgres: idle client error", /^[0-9A-Z]{5}$/.test(err?.code) ? err.code : "unknown"));
+    const dropRefusal = () => pool.query(`
+      DROP TRIGGER IF EXISTS sg_test_refuse_decision ON public.decisions;
+      DROP FUNCTION IF EXISTS public.sg_test_refuse_decision();`);
+    const PORT_PG = await freePort();
+    const BASE_PG = `http://localhost:${PORT_PG}/api`;
+    const serverPg = spawn("node", [serverEntry], {
+      env: { ...process.env, PORT: String(PORT_PG), NODE_ENV: "production", LOG_LEVEL: "silent", DATABASE_URL: testDatabaseUrl },
+      stdio: ["ignore", "ignore", "inherit"],
+    });
+    let triggerPlanted = false;
+    try {
+      let up = false;
+      const startPg = Date.now();
+      while (Date.now() - startPg < 15000) {
+        try { if ((await fetch(`${BASE_PG}/healthz`)).ok) { up = true; break; } } catch { /* not up yet */ }
+        await new Promise((r) => setTimeout(r, 250));
+      }
+      check("real Postgres: the durable server boots", up);
+      const getPg = async (path) => {
+        const res = await fetch(`${BASE_PG}${path}`, { headers: { authorization: `Bearer ${KEYS.operator}` } });
+        return { status: res.status, json: await res.json().catch(() => null) };
+      };
+      const total = async () => (await getPg("/v1/decisions")).json?.total;
+      /** Listed, counted once and evidence verified, all read back over HTTP. */
+      const savedOnce = async (id, before) => {
+        const list = await getPg("/v1/decisions");
+        const evidence = await getPg(`/v1/decisions/${id}/evidence`);
+        return typeof id === "string" && Number.isInteger(before) && list.json?.total === before + 1 &&
+          list.json.decisions.some((d) => d.id === id) && evidence.status === 200 && evidence.json?.verified === true;
+      };
+
+      let beforeEvaluate;
+      let beforeComplete;
+      const flow = await appWorkflowCeremony(BASE_PG, {
+        beforeEvaluate: async () => { beforeEvaluate = await total(); },
+        beforeComplete: async () => { beforeComplete = await total(); },
+      });
+      const evaluatedId = flow.evaluated.json?.decision?.decisionId;
+      const evaluatedEvidence = await getPg(`/v1/decisions/${evaluatedId}/evidence`);
+      check("real Postgres: app-workflow evaluate adds exactly one decision to the list, and its evidence verifies",
+        flow.evaluated.status === 200 && Number.isInteger(beforeEvaluate) && beforeComplete === beforeEvaluate + 1 &&
+        (await getPg("/v1/decisions")).json?.decisions?.some((d) => d.id === evaluatedId) === true &&
+        evaluatedEvidence.status === 200 && evaluatedEvidence.json?.verified === true);
+      check("real Postgres: complete-step-up adds exactly one decision to the list, and its evidence verifies",
+        flow.ceremonyReady && flow.completed.status === 200 && flow.completed.json?.stepUp?.released === true &&
+        await savedOnce(flow.completed.json?.decision?.decisionId, beforeComplete));
+
+      // The database refuses the write: both POSTs are errors and hand out nothing.
+      await dropRefusal();
+      triggerPlanted = true;
+      await pool.query(`
+        CREATE FUNCTION public.sg_test_refuse_decision() RETURNS trigger LANGUAGE plpgsql
+          AS $$ BEGIN RAISE EXCEPTION 'planted decision write refusal'; END $$;
+        CREATE TRIGGER sg_test_refuse_decision BEFORE INSERT ON public.decisions
+          FOR EACH ROW EXECUTE FUNCTION public.sg_test_refuse_decision();`);
+      const beforeRefusal = await total();
+      const refused = await appWorkflowCeremony(BASE_PG);
+      const handsOutNothing = (r) => r.status === 500 && r.json?.decision === undefined && r.json?.plan === undefined && r.json?.stepUp === undefined;
+      check("real Postgres: a refused insert makes app-workflow evaluate a 500 with no decision and no plan", handsOutNothing(refused.evaluated));
+      check("real Postgres: a refused insert makes complete-step-up a 500 that releases nothing", refused.ceremonyReady && handsOutNothing(refused.completed));
+      check("real Postgres: the refused decisions are not in the list", Number.isInteger(beforeRefusal) && (await total()) === beforeRefusal);
+    } finally {
+      try {
+        if (triggerPlanted) await dropRefusal();
+      } finally {
+        serverPg.kill("SIGTERM");
+        await pool.end();
+      }
     }
   }
 

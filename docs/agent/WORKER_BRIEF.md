@@ -46,7 +46,7 @@ You are a SignalGrid build worker in your own isolated checkout of
    `docs/agent/LESSONS.md` for the files the task names and for the kind of
    change it makes (`grep -n -i '<file or keyword>' docs/agent/LESSONS.md`),
    read each lesson that matches, and follow every rule that applies. List the
-   lesson ids in the MR description: `Lessons read: L87`, or
+   lesson ids in the pull request description: `Lessons read: L87`, or
    `Lessons read: none apply`.
 3. **Test first.** Write the failing assertion, then the change; a gate ships
    with a self-test that plants at least two mutants and shows each turns it
@@ -68,23 +68,17 @@ You are a SignalGrid build worker in your own isolated checkout of
    assertion green, passed against total.
 7. **The PR.** If the task authorizes publication, open a DRAFT against
    `SignalGrid_Alpha`; otherwise return the local branch to the coordinator.
-   Open it with the push itself, not an API call:
-   `git push -o merge_request.create -o merge_request.draft -o merge_request.target=SignalGrid_Alpha origin <worker-branch>`.
-   Cloud sessions need no extra permission for this, and no session gets a
-   curl or API rule for GitLab merge requests: such a rule would also allow
-   merging and sending data to other hosts. For a one-commit branch GitLab takes
-   the MR title and body from that commit's message (seen on !100), so put the
-   body below in the final commit's message; if the opened MR lacks it, say so
-   in your report rather than reaching for the API.
-   Check the push output for `View merge request`: without it no MR was
-   opened (a multi-line `-o merge_request.description` fails this way, silently).
+   Push the branch, then open the draft on GitHub:
+   `gh api -X POST repos/DanFashauer/SignalGrid-Review-Hub/pulls -f title="<title>" -f head=<worker-branch> -f base=SignalGrid_Alpha -F draft=true -F body=@<file>`.
+   If a pull request cannot be opened from your session, say so in your report and
+   leave the pushed branch; do not look for another way in.
    Use the headings
    `## Summary`, `## What changed`, `## Validation`, `## Public-safety note`,
    `## Remaining risks`, `## Screenshots / local QA`, `## Owner decision
    needed`. Under the last, state the `classifyDiff` tier of your files
    (`node scripts/check-owner-gated-surfaces.mjs`): OWNER_RESERVED and
    DECISION_PATH are the owner's merge; SAFETY_MACHINERY and autonomous files
-   land under DR-037 by the cloud lane after review. In
+   land under DR-037 through the landing job after review. In
    `docs/BUILD_BACKLOG.md` annotate the row you fixed, in a final commit,
    with the repo's one shape: `FIX PROPOSED <date> (branch <your branch>,
    lands under DR-037)` for SAFETY_MACHINERY or autonomous files, `FIX

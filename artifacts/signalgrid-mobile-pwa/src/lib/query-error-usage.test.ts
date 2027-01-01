@@ -10,11 +10,15 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readdirSync, readFileSync } from "node:fs";
+import path from "node:path";
+import { QueryClient, QueryClientProvider, onlineManager } from "@tanstack/react-query";
+import { createElement } from "react";
+import { renderToString } from "react-dom/server";
+import { createServer } from "vite";
 
 // Reads that ignore a failed request today, per file under src/pages. Every
 // other file has none. When you fix one, lower its number; never raise one.
 const IGNORED: Record<string, number> = {
-  "Overview.tsx": 1,
 };
 
 type Read = { line: number; seesError: boolean };
@@ -67,4 +71,82 @@ test("no page gains an API read that ignores a failed request", () => {
   assert.notEqual(found, 0, "the scan found no API reads, so it checked nothing");
   assert.deepEqual(over, [], `take isError from the read and show the failure:\n${over.join("\n")}`);
   assert.deepEqual(stale, [], `lower the recorded number in IGNORED:\n${stale.join("\n")}`);
+});
+
+// When the signal feed fails, the hidden status text for screen readers must not
+// keep the counts of the last good answer. The page is drawn to HTML to see it.
+const KEY = ["signals", "all"];
+const FEED = {
+  signals: [{
+    id: "s1", deviceId: "device-1", platform: "ios", signalType: "identity",
+    status: "critical", receivedAt: "2026-01-01T00:00:00Z", value: { state: "x" },
+  }],
+};
+
+async function draw(online: boolean, prepare: (client: QueryClient) => unknown) {
+  const root = path.resolve(import.meta.dirname, "../..");
+  const server = await createServer({
+    configFile: false, root, logLevel: "error", appType: "custom",
+    server: { middlewareMode: true, hmr: false, ws: false, watch: null },
+    optimizeDeps: { noDiscovery: true, include: [] },
+    resolve: { alias: { "@": path.join(root, "src") } },
+    oxc: { jsx: { runtime: "automatic" } },
+  });
+  try {
+    const { default: Page } = await server.ssrLoadModule("/src/pages/Signals.tsx");
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false, retryOnMount: false, gcTime: Infinity } } });
+    await prepare(client);
+    onlineManager.setOnline(online);
+    const html = renderToString(createElement(QueryClientProvider, { client }, createElement(Page)));
+    const region = (role: string) => html.match(new RegExp(`<div role="${role}"[^>]*>([^<]*)</div>`))?.[1];
+    return { html, status: region("status"), alert: region("alert") };
+  } finally {
+    onlineManager.setOnline(true);
+    await server.close();
+  }
+}
+const load = (client: QueryClient) => client.setQueryData(KEY, FEED);
+
+test("failed refresh: the status text drops the old counts and the alert speaks", async () => {
+  const page = await draw(true, async (client) => {
+    load(client);
+    await client.prefetchQuery({ queryKey: KEY, queryFn: () => Promise.reject(new Error("down")) });
+  });
+  assert.match(page.html, /Signal feed unreachable — nothing is known/);
+  assert.equal(page.status, "");
+  assert.equal(page.alert, "Signal feed unreachable; critical signal count unknown.");
+});
+
+test("a good answer: the status text names the counts and the alert is silent", async () => {
+  const page = await draw(true, load);
+  assert.match(page.status ?? "", /^all filter: 1 signals, 1 critical; newest: critical identity on device-1/);
+  assert.equal(page.alert, "");
+});
+
+// The row already said "unknown" for such a time, while the status text read
+// "Invalid Date", or a clock time from a day the feed never named.
+test("a received time that is not known reads unknown in the status text, as in the row", async () => {
+  for (const receivedAt of ["not a date", "", null, "2026-02-31"]) {
+    const page = await draw(true, (client) =>
+      client.setQueryData(KEY, { signals: [{ ...FEED.signals[0], receivedAt }] }));
+    assert.match(page.status ?? "", /on device-1, received unknown\.$/, JSON.stringify(receivedAt));
+    assert.match(page.html, />unknown<\/span>/, JSON.stringify(receivedAt));
+  }
+  const good = await draw(true, load);
+  const clock = new Date(FEED.signals[0].receivedAt).toLocaleTimeString();
+  assert.ok(good.status?.endsWith(`received ${clock}.`), good.status);
+});
+
+test("offline with an earlier answer: the list stays, so its counts stay", async () => {
+  const page = await draw(false, load);
+  assert.match(page.html, /Offline: these signals may be out of date\./);
+  assert.match(page.status ?? "", /^all filter: 1 signals, 1 critical/);
+  assert.match(page.status ?? "", /Offline: these signals may be out of date\.$/);
+  assert.equal(page.alert, "");
+});
+
+test("offline with no earlier answer: no counts, and the alert speaks", async () => {
+  const page = await draw(false, () => {});
+  assert.equal(page.status, "");
+  assert.equal(page.alert, "Signal feed unreachable; critical signal count unknown.");
 });

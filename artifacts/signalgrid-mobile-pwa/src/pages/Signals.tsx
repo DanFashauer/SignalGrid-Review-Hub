@@ -1,5 +1,6 @@
 import React, { useState } from "react";
 import { useListLatestSignals, ListLatestSignalsSignalType } from "@workspace/api-client-react";
+import { formatClockTime } from "@/lib/date-time";
 import { formatTimeAgo } from "@/lib/format";
 import { StatusDot } from "@/components/StatusDot";
 import { SignalBadge } from "@/components/SignalBadge";
@@ -8,7 +9,7 @@ import { LiveRegion } from "@/components/LiveRegion";
 export default function Signals() {
   const [filter, setFilter] = useState<ListLatestSignalsSignalType | "all">("all");
 
-  const { data, isLoading, isError: failed, isPaused } = useListLatestSignals({ 
+  const { data, isLoading, isError: failed, isPaused, dataUpdatedAt } = useListLatestSignals({ 
     limit: 50,
     signalType: filter === "all" ? undefined : filter
   }, {
@@ -23,7 +24,7 @@ export default function Signals() {
   return (
     <div className="h-full w-full flex flex-col pt-safe bg-background">
       <LiveRegion
-        message={data ? `${filter} filter: ${data.signals.length} signals, ${data.signals.filter((s) => s.status === "critical").length} critical${newest ? `; newest: ${newest.status} ${newest.signalType} on ${newest.deviceId}, received ${new Date(newest.receivedAt).toLocaleTimeString()}` : ""}.` : ""}
+        message={data && !isError ? `${filter} filter: ${data.signals.length} signals, ${data.signals.filter((s) => s.status === "critical").length} critical${newest ? `; newest: ${newest.status} ${newest.signalType} on ${newest.deviceId}, received ${formatClockTime(newest.receivedAt)}` : ""}.${isPaused ? " Offline: these signals may be out of date." : ""}` : ""}
         alert={failed || isError ? "Signal feed unreachable; critical signal count unknown." : ""}
       />
       <header className="px-4 py-3 shrink-0 bg-background z-10 border-b border-border/50">
@@ -60,7 +61,7 @@ export default function Signals() {
             {filter === "all" ? "No signals received yet." : "No signals of this type."}
           </div>
         ) : (
-          <div className="divide-y divide-border/50 pb-safe">
+          <div className="divide-y divide-border/50 pb-safe" data-updated-at={dataUpdatedAt}>
             {(data?.signals ?? []).map(s => {
               const previewKey = Object.keys(s.value)[0];
               const previewValue = previewKey ? String(s.value[previewKey]) : "No data";

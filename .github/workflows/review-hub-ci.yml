@@ -141,6 +141,9 @@ jobs:
       - name: Intune / Entra posture proof
         run: pnpm run proof:intune-entra-posture
 
+      - name: macOS posture bridge test
+        run: node --test native/macos/posture-bridge/bridge.test.mjs
+
       - name: SignalGrid core proof
         run: pnpm run proof:signalgrid-core
 
@@ -383,8 +386,8 @@ jobs:
       - name: Lane status line self-test (open hands and unread mail counted from a fixture tree; an unreadable part is left out, never zeroed)
         run: bash scripts/mac/statusline.sh --self-test
       # Runs in this Node-only job on purpose. The rules it mirrors are enforced
-      # for real by swiftlint in ios-ci.yml's `Lint & Security` job on a macOS
-      # runner ~20 minutes later; PR #387 failed there on four violations that
+      # for real by swiftlint in ios-ci.yml's `Lint & Security` job, a separate
+      # workflow; PR #387 failed there on four violations that
       # were all plain text matching. This moves that class of failure to the
       # front of the run without needing a Swift toolchain.
       - name: Swift serious violations self-test (the gate must be able to fail)

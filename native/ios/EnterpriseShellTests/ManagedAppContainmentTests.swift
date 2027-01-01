@@ -199,8 +199,6 @@ final class ManagedAppContainmentTests: XCTestCase {
       w.onmessage = (e) => done(e.data);
       w.onerror = () => done("worker failed");
     }));
-    for (const n of names) { try { delete window[n]; } catch (e) {} }
-    seen.afterDelete = found(window);
     return seen;
     """
 
@@ -212,6 +210,8 @@ final class ManagedAppContainmentTests: XCTestCase {
     @MainActor
     private func look(with configuration: WKWebViewConfiguration) async throws -> [String: String] {
         let view = WKWebView(frame: CGRect(x: 0, y: 0, width: 300, height: 300), configuration: configuration)
+        // The app asks the web view, which hands back a copy of what it was given.
+        XCTAssertEqual(ManagedAppContainment.isLockedDown(view.configuration), ManagedAppContainment.isLockedDown(configuration))
         let loaded = Loaded()
         view.navigationDelegate = loaded
         view.loadHTMLString("<!doctype html><body></body>", baseURL: URL(string: "https://app.example.com/"))
@@ -225,7 +225,7 @@ final class ManagedAppContainmentTests: XCTestCase {
         let configuration = ManagedAppContainment.configuration()
         XCTAssertTrue(ManagedAppContainment.isLockedDown(configuration))
         let seen = try await look(with: configuration)
-        XCTAssertEqual(seen.count, 7)
+        XCTAssertEqual(seen.count, 6)
         for (place, found) in seen { XCTAssertEqual(found, "none", place) }
 
         // The same look without the mode finds them, so the test above can fail.

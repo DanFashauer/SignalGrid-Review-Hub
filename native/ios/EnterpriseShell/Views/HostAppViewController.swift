@@ -129,6 +129,7 @@ final class HostAppViewController: UIViewController {
     private let primaryButton = UIButton(type: .system)
     private var topBarBottom: NSLayoutYAxisAnchor!
     private var appBarBottom: NSLayoutYAxisAnchor!
+    private let appBarWhoLabel = UILabel()
     private var appBarInlineConstraints: [NSLayoutConstraint] = []
     private var appBarStackedConstraints: [NSLayoutConstraint] = []
 
@@ -546,7 +547,7 @@ final class HostAppViewController: UIViewController {
         name.numberOfLines = 0
         name.translatesAutoresizingMaskIntoConstraints = false
 
-        let who = UILabel()
+        let who = appBarWhoLabel
         who.text = config.whoLabel
         who.textColor = UIColor.white.withAlphaComponent(0.85)
         who.font = SG.sans(12, .regular)
@@ -593,8 +594,10 @@ final class HostAppViewController: UIViewController {
 
     private func updateAppBarLayout() {
         NSLayoutConstraint.deactivate(appBarInlineConstraints + appBarStackedConstraints)
-        NSLayoutConstraint.activate(traitCollection.preferredContentSizeCategory.isAccessibilityCategory
-                                    ? appBarStackedConstraints : appBarInlineConstraints)
+        let stacked = traitCollection.preferredContentSizeCategory.isAccessibilityCategory
+        appBarWhoLabel.setContentCompressionResistancePriority(stacked ? .defaultLow : .required,
+                                                              for: .horizontal)
+        NSLayoutConstraint.activate(stacked ? appBarStackedConstraints : appBarInlineConstraints)
     }
 
     private func buildBody() {

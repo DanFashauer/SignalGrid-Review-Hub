@@ -9,10 +9,13 @@ import {
   type Connector,
   type Device,
   type ConnectorSyncRun,
+  type Identity,
+  type IdentityState,
   type NormalizedSignal,
   type SignalCategory,
   type SubjectType,
   type OwnerType,
+  type RowReadings,
 } from "./types";
 
 /** Freshness windows (hours) applied when normalizing posture signals. */
@@ -29,8 +32,17 @@ export interface FixturePostureRecord {
   identityRef: string;
   identityEnabled: boolean;
   managed: boolean;
+  /**
+   * What the source can vouch for about the PERSON, on whatever device they use. Present, it
+   * replaces the stored state, and a person a refresh of this kind no longer names reads as
+   * `unknown`. A source that found the account flagged says `unknown` here, not only on the
+   * device it lists under that person.
+   */
+  identityState?: IdentityState;
   /** Who the source says owns the device. Present, it replaces the stored owner; an estate refresh must state it. */
   ownerType?: OwnerType;
+  /** What other rows of the same listing say about the owner, when they disagree. A rule against one of these fires too. */
+  otherOwnerTypes?: readonly OwnerType[];
   compliance: "compliant" | "non_compliant" | "unknown";
   /**
    * Optional: a source that did not read encryption (Graph's managedDevices list
@@ -43,6 +55,10 @@ export interface FixturePostureRecord {
   osSupported?: boolean;
   /** Last Intune sync time; drives posture freshness. */
   lastSyncAt: string | null;
+  /** Each row on its own, when the source lists the device more than once. The fields above are then the strictest of them. */
+  rows?: readonly PostureRow[];
+  /** What each row that names this person says about them, on whatever device: enabled, not enabled, or not vouched for. */
+  personRows?: readonly (boolean | "unknown")[];
   /**
    * Optional security-baseline (CIS/hardening) alignment reported by the
    * posture source against the device's assigned benchmark profile. Absent =
@@ -63,6 +79,9 @@ export interface FixturePostureRecord {
   localAuthority?: LocalAuthorityGrantState;
   sourceReference: string;
 }
+
+/** What one row of a listing says, before the rows of one device are folded into one answer. */
+export type PostureRow = Pick<FixturePostureRecord, "managed" | "compliance" | "encrypted" | "osSupported" | "lastSyncAt">;
 
 /**
  * Run a fixture-backed connector sync. Mirrors the plan's connector-worker
@@ -117,6 +136,7 @@ export function runPostureSync(
   // no prior run and retracts nothing, so the pinned first-sync snapshots stand.
   const isRefresh = store.listSyncRuns(connector.tenantId, connector.id).length > 0;
   const emittedByDevice = new Map<string, Set<SignalCategory>>();
+  const statedPeople = new Set<string>();
   let retracted = 0;
 
   for (const record of records) {
@@ -130,7 +150,17 @@ export function runPostureSync(
       recordsSkipped += 1;
       continue;
     }
-    if (record.ownerType !== undefined) store.putDevice(withOwner(device, record.ownerType));
+    if (record.ownerType !== undefined || record.rows !== undefined || device.rowReadings !== undefined) {
+      const known = record.ownerType === undefined ? device : withOwner(device, record.ownerType, record.otherOwnerTypes);
+      store.putDevice(withReadings(known, connector.id, record.rows === undefined ? undefined : readRows(record.rows, nowIso)));
+    }
+    if (record.identityState !== undefined) {
+      statedPeople.add(identity.id);
+    }
+    if (record.identityState !== undefined || record.personRows !== undefined || identity.rowReadings !== undefined) {
+      const person = { ...identity, state: record.identityState ?? identity.state };
+      store.putIdentity(withReadings(person, connector.id, record.personRows === undefined ? undefined : { identityEnabled: record.personRows }));
+    }
 
     const postureFreshness = classifyFreshness(
       record.lastSyncAt,
@@ -222,15 +252,30 @@ export function runPostureSync(
       const reported = store
         .listSignalsForSubject(connector.tenantId, "device", device.id)
         .filter((s) => s.connectorId === connector.id);
+      // What its rows said goes with the facts: a device this connector does not list now keeps no reading of its own.
+      if (device.rowReadings?.[connector.id] !== undefined && !emittedByDevice.has(device.id)) {
+        store.putDevice(withReadings(device, connector.id, undefined));
+      }
       // The owner is a reported fact too: a device this connector covers and applied no record for
       // reads as unknown. A device only another source reported on keeps its owner.
       if (reported.length > 0 && !emittedByDevice.has(device.id) && device.ownerType !== "unknown") {
-        store.putDevice(withOwner(device, "unknown"));
+        store.putDevice(withOwner(store.findDeviceByRef(connector.tenantId, device.externalRef) ?? device, "unknown"));
         retracted += 1;
       }
       const prior = reported.filter((s) => s.value !== null && !emitted.has(s.category));
       for (const s of prior) {
         store.putSignal(buildSignal(connector, "device", device.id, s.category, null, nowIso, "unknown", s.sourceReference));
+        retracted += 1;
+      }
+    }
+    // The same for people, when this run states people at all: one this connector reported before
+    // and no longer names is not vouched for. (A run without records leaves no device to allow on.)
+    for (const identity of statedPeople.size > 0 ? store.listIdentities(connector.tenantId) : []) {
+      const covered = store
+        .listSignalsForSubject(connector.tenantId, "identity", identity.id)
+        .some((s) => s.connectorId === connector.id);
+      if (covered && !statedPeople.has(identity.id) && identity.state === "enabled") {
+        store.putIdentity({ ...identity, state: "unknown" });
         retracted += 1;
       }
     }
@@ -268,11 +313,31 @@ export function runPostureSync(
   return run;
 }
 
-/** The owner as read now. When it can no longer be read, the last one stays beside it, so a rule against it still fires. */
-function withOwner(device: Device, read: OwnerType): Device {
-  const { lastKnownOwnerType, ...rest } = device;
-  const last = device.ownerType === "unknown" ? lastKnownOwnerType : device.ownerType;
-  return { ...rest, ownerType: read, ...(read === "unknown" && last !== undefined ? { lastKnownOwnerType: last } : {}) };
+/** The owner as read now, beside it what other rows say. When it, or one of those rows, cannot be read, the last ones stay beside it too, so a rule against them still fires. */
+function withOwner(device: Device, read: OwnerType, others: readonly OwnerType[] = []): Device {
+  const { otherOwnerTypes = [], ...rest } = device;
+  const last = [read, ...others].includes("unknown") ? [device.ownerType, ...otherOwnerTypes] : [];
+  const beside = [...new Set([...others, ...last])].filter((owner) => owner !== read).sort();
+  return { ...rest, ownerType: read, ...(beside.length > 0 ? { otherOwnerTypes: beside } : {}) };
+}
+
+/** The same device or person with what this connector's rows say replaced, or ended; what another connector's rows say stays. */
+function withReadings<T extends Pick<Device, "rowReadings"> | Pick<Identity, "rowReadings">>(subject: T, connectorId: string, said: NonNullable<T["rowReadings"]>[string] | undefined): T {
+  const { rowReadings = {}, ...rest } = subject;
+  const { [connectorId]: _own, ...others } = rowReadings;
+  const all = said === undefined ? others : { ...others, [connectorId]: said };
+  return { ...rest, ...(Object.keys(all).length === 0 ? {} : { rowReadings: all }) } as T;
+}
+
+/** Every value the rows name, per fact. A fact a row does not state is "unknown", as it is for a device listed once. */
+function readRows(rows: readonly PostureRow[], nowIso: string): RowReadings {
+  return {
+    deviceManaged: rows.map((row) => row.managed),
+    deviceCompliance: rows.map((row) => row.compliance),
+    deviceEncrypted: rows.map((row) => row.encrypted ?? "unknown"),
+    osSupported: rows.map((row) => row.osSupported ?? "unknown"),
+    postureFreshness: rows.map((row) => classifyFreshness(row.lastSyncAt, nowIso, FRESH_WINDOW_HOURS, STALE_WINDOW_HOURS)),
+  };
 }
 
 function buildSignal(

@@ -25,6 +25,7 @@ import {
   evaluateConditionalAccess,
   normalizeSignInConditionalAccess,
   guardReadOnly,
+  parseMinimumOsVersions,
   resolveGraphPostureConnector,
   toEstateSubjects,
   type GraphHttpResponse,
@@ -503,6 +504,127 @@ checkLiveGateIsolated({
   check("ownership: the fixture devices carry the new fields (company, personal and a null profile all present)",
     [...fx.values()].some((x) => x.ownership === "corporate") && [...fx.values()].some((x) => x.ownership === "personal") &&
     [...fx.values()].some((x) => x.enrollmentProfileName === null) && [...fx.values()].some((x) => typeof x.enrollmentProfileName === "string"));
+}
+
+// ENCRYPTION AND OS SUPPORT. managedDevice v1.0 `isEncrypted` is a Boolean; `operatingSystem` and `osVersion` are free
+// Strings, and OS support is the operator's declared line, never a Graph fact. Fail-closed: a value that is not exactly
+// readable, or has no declared line, is absent from the mapped posture, and no reading but `true` counts as encrypted.
+{
+  const read = async (raw: Record<string, unknown>, riskyUsers: unknown[] | undefined = []): Promise<GraphPostureSignal> =>
+    (await new GraphPostureConnector({ accessToken: "t", baseUrl: BASE_URL }, createMockGraphTransport({
+      users: [{ id: "u1", accountEnabled: true }], devices: [{ id: "d1", userId: "u1", jailBroken: "False", ...raw } as GraphManagedDeviceRaw],
+      riskyUsers: riskyUsers as GraphRiskyUserRaw[] | undefined, expectedToken: "t", baseUrl: BASE_URL,
+    })).fetchPosture(OBSERVED_AT))[0]!;
+  const minimums = parseMinimumOsVersions("ios=18.9,Android=14,macOS=10.15.3");
+  const posture = (signal: GraphPostureSignal, minimumOsVersions = minimums ?? undefined) =>
+    toEstateSubjects([signal], { minimumOsVersions }).subjects[0]!.posture;
+
+  for (const [value, signal, mapped] of [
+    [true, true, true], [false, false, undefined], [undefined, null, undefined], [null, null, undefined],
+    ["true", null, undefined], [1, null, undefined], [{}, null, undefined],
+  ] as const) {
+    const s = await read({ isEncrypted: value, managedDeviceOwnerType: "company" });
+    check(`encryption: isEncrypted ${JSON.stringify(value) ?? "missing"} reads ${signal} and maps to ${mapped ?? "absent"}`,
+      s.encrypted === signal && posture(s).encrypted === mapped && "encrypted" in posture(s) === (mapped !== undefined));
+  }
+  for (const [operatingSystem, osVersion, want] of [
+    ["iOS", "18.9", true], ["iOS", "18.10", true], ["IOS", "18.9.0", true], ["iOS", "19", true], ["iOS", "18.9.1", true],
+    ["iOS", "18.8.9", false], ["iOS", "9.99", false], ["iOS", "18", false],
+    ["Android", "14.0", true], ["Android", "14", true], ["android", "13.9", false],
+    ["macOS", "10.15.3 (19D2064)", true], ["macOS", "10.15.2 (19C57)", false], ["macOS", "10.15.3 (", undefined],
+    ["iPadOS", "26.0", undefined], ["Windows", "10.0.22631.3235", undefined], ["iOS ", "18.9", undefined], ["", "18.9", undefined],
+    [undefined, "18.9", undefined], [7, "18.9", undefined], ["iOS", undefined, undefined], ["iOS", "", undefined], ["iOS", 19, undefined],
+    ["iOS", "19 beta", undefined], ["iOS", "18.9.1a", undefined], ["iOS", "v19", undefined], ["iOS", "19.", undefined], ["iOS", "19..1", undefined],
+    ["iOS", "-19", undefined], ["iOS", " 19", undefined], ["iOS", "19\n", undefined], ["iOS", "1e9", undefined], ["iOS", "9".repeat(400), undefined], ["iOS", "19.0.0.0.0.0.0", undefined],
+  ] as const) {
+    const p = posture(await read({ operatingSystem, osVersion, complianceState: "compliant" }));
+    check(`OS support: ${JSON.stringify(operatingSystem) ?? "no system"} ${JSON.stringify(osVersion)?.slice(0, 20) ?? "no version"} maps to ${want ?? "absent"}`,
+      p.osSupported === want && "osSupported" in p === (want !== undefined));
+  }
+  for (const [value, signal] of [
+    ["False", false], ["false", false], ["FALSE", false], ["True", true], ["Unknown", null], ["", null], ["False ", null], ["No", null],
+    [undefined, null], [null, null], [false, null], [0, null],
+  ] as const) {
+    const s = await read({ jailBroken: value, operatingSystem: "iOS", osVersion: "26.0" });
+    check(`jailbreak: ${JSON.stringify(value) ?? "missing"} reads ${signal} and ${signal === false ? "keeps" : "withholds"} OS support`,
+      s.jailBroken === signal && posture(s).osSupported === (signal === false ? true : undefined));
+  }
+  for (const [riskyUsers, risk] of [
+    [[], "none"], [[{ id: "u2", riskLevel: "high", riskState: "atRisk" }], "none"],
+    [[{ id: "u1", riskLevel: "none", riskState: "remediated" }], "none"], [[{ id: "u1", riskLevel: "low", riskState: "atRisk" }], "low"],
+    [[{ id: "u1", riskLevel: "medium", riskState: "atRisk" }], "medium"], [[{ id: "u1", riskLevel: "high", riskState: "atRisk" }], "high"],
+    [[{ id: "u1", riskLevel: "none", riskState: "confirmedCompromised" }], "high"],
+    [[{ id: "u1", riskLevel: "hidden", riskState: "atRisk" }], "unknown"], [[{ id: "u1", riskLevel: "unknownFutureValue", riskState: "atRisk" }], "unknown"],
+    [[{ id: "u1", riskState: "atRisk" }], "unknown"], [[{ id: "u1", riskLevel: "low", riskState: "unknownFutureValue" }], "unknown"], [[{ id: "u1", riskLevel: "none" }], "unknown"],
+    [[{ id: "u1", riskLevel: "high", riskState: "atRisk" }, { id: "u1", riskLevel: "none", riskState: "none" }], "unknown"],
+  ] as const) {
+    const s = await read({ isEncrypted: true, managedDeviceOwnerType: "company" }, [...riskyUsers]);
+    const passes = risk === "none" || risk === "low";
+    check(`user risk: ${JSON.stringify(riskyUsers)} reads ${risk}, leaves the person ${passes ? "enabled" : "unknown"} and the device's encryption alone`,
+      s.userRisk === risk && toEstateSubjects([s]).subjects[0]!.identity.state === (passes ? "enabled" : "unknown") && posture(s).encrypted === true);
+  }
+  // Only a macOS release build is dropped; every other suffix leaves the version unread.
+  for (const [operatingSystem, osVersion, want] of [
+    ["iOS", "18.9 (22A5282m)", undefined], ["iOS", "19.0 (beta)", undefined], ["iOS", "19.0 (23A341)", undefined], ["Android", "14 (UP1A)", undefined],
+    ["macOS", "10.15.3 (19D2064a)", undefined], ["macOS", "10.15.3 (beta)", undefined], ["macOS", "10.15.3 (19D2064) (19D2064)", undefined],
+    ["macOS", "10.15.4 (19E266)", true],
+  ] as const) {
+    const p = posture(await read({ operatingSystem, osVersion }));
+    check(`OS support: the suffix in ${operatingSystem} ${osVersion} maps to ${want ?? "absent"}`, p.osSupported === want && "osSupported" in p === (want !== undefined));
+  }
+  // A risk row that names nobody may be about anybody: everybody's risk reads unknown, a row of their own or not.
+  const highRow = { riskLevel: "high", riskState: "atRisk" };
+  for (const id of [undefined, null, 7, "", " ", " u1", {}]) {
+    const own = { id: "u1", riskLevel: "low", riskState: "atRisk" };
+    const [alone, first, last] = [await read({}, [{ ...highRow, id }]), await read({}, [{ ...highRow, id }, own]), await read({}, [own, { ...highRow, id }])];
+    check(`user risk: a high-risk row with id ${JSON.stringify(id) ?? "missing"} makes everybody's risk unknown, never none or low`,
+      [alone, first, last].every((s) => s.userRisk === "unknown"));
+  }
+  check("user risk: an id in other letter case is the same person", (await read({}, [{ ...highRow, id: "U1" }])).userRisk === "high");
+  // The directory: whichever order its rows come in, a conflict keeps the strictest reading.
+  const person = async (users: unknown[], device: Record<string, unknown> = { userId: "u1" }): Promise<string> => {
+    const seen = await Promise.all([users, [...users].reverse()].map(async (rows) =>
+      (await new GraphPostureConnector({ accessToken: "t", baseUrl: BASE_URL }, createMockGraphTransport({
+        users: rows as GraphUserRaw[], devices: [{ id: "d1", ...device } as GraphManagedDeviceRaw], riskyUsers: [], expectedToken: "t", baseUrl: BASE_URL,
+      })).fetchPosture(OBSERVED_AT))[0]!));
+    return seen.map((s) => `${s.identityStatus}/${s.userRisk}`).join();
+  };
+  const on = { id: "u1", accountEnabled: true };
+  const upn = { userPrincipalName: "a@example.test" };
+  for (const [name, users, device, want] of [
+    ["listed once", [on], undefined, "enabled/none"],
+    ["listed twice, both enabled", [on, on], undefined, "enabled/none"],
+    ["listed enabled and disabled", [on, { id: "u1", accountEnabled: false }], undefined, "disabled/none"],
+    ["listed enabled and unstated", [on, { id: "u1" }], undefined, "unknown/none"],
+    ["listed enabled, and disabled in other letter case", [on, { id: "U1", accountEnabled: false }], undefined, "disabled/none"],
+    ["listed beside a disabled row without an id", [on, { accountEnabled: false }], undefined, "unknown/none"],
+    ["found by a sign-in name that two people carry", [{ ...on, ...upn }, { id: "u2", accountEnabled: true, ...upn }], upn, "unknown/unknown"],
+    ["found by a sign-in name that a disabled person also carries", [{ ...on, ...upn }, { id: "u2", accountEnabled: false, ...upn }], upn, "disabled/unknown"],
+    ["whose id and sign-in name point at two people", [on, { id: "u2", accountEnabled: true, ...upn }], { userId: "u1", ...upn }, "unknown/unknown"],
+    ["found by sign-in name and disabled in a second row of the same id", [{ ...on, ...upn }, { id: "u1", accountEnabled: false }], upn, "disabled/none"],
+    ["nowhere in the directory", [{ id: "u2", accountEnabled: true }], undefined, "unknown/unknown"],
+  ] as const) {
+    const got = await person([...users], device);
+    check(`directory: a person ${name} reads ${want} in either order (got ${got})`, got === `${want},${want}`);
+  }
+  const compliant = await read({ operatingSystem: "iOS", osVersion: "26.0", complianceState: "compliant", isEncrypted: true, managedDeviceOwnerType: "personal" });
+  check("encryption: a device with a known owner, listed once, carries it", posture(compliant).encrypted === true);
+  check("encryption: a device whose owner is unknown or unstated maps to absent",
+    [{ ...compliant, ownership: "unknown" as const }, { ...compliant, ownership: undefined }].every((s) => !("encrypted" in posture(s))));
+  check("encryption: a device listed twice maps to absent on every row, with or without a user on the other row",
+    [compliant, { ...compliant, encrypted: false }, { ...compliant, subjectId: null }].every((other) =>
+      toEstateSubjects([compliant, other]).subjects.every((s) => !("encrypted" in s.posture))));
+  check("OS support: nothing declared leaves it absent, however new or compliant the device",
+    !("osSupported" in toEstateSubjects([compliant]).subjects[0]!.posture));
+  check("OS support: a signal without the optional fields maps both facts to absent",
+    (() => { const { encrypted, operatingSystem, osVersion, ...bare } = compliant; void [encrypted, operatingSystem, osVersion];
+      return !("osSupported" in posture(bare)) && !("encrypted" in posture(bare)); })());
+  check("OS support: a declared list keeps every entry, names in lower case",
+    JSON.stringify([...(parseMinimumOsVersions("ios=18.0,iPadOS=17,Android (AOSP)=14") ?? [])]) === '[["ios",[18,0]],["ipados",[17]],["android (aosp)",[14]]]');
+  for (const bad of ["", " ", "ios", "ios=", "=18", "ios=18,", ",ios=18", "ios=18,,android=14", "ios=18;android=14", "ios=18, android=14", " ios=18", "ios =18", "ios= 18",
+    "ios=18.x", "ios=18.", "ios=.18", "ios=-18", "ios=1e1", "ios=0", "ios=0.0", "ios=18,iOS=17", "ios==18", "ios=18=17", "ios=1234567890", "ios=>18"]) {
+    check(`OS support: a malformed list ${JSON.stringify(bad)} is refused whole`, parseMinimumOsVersions(bad) === null);
+  }
 }
 
 // Renewal is opt-in: no resolver or environment behavior changes. Fake milliseconds

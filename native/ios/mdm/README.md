@@ -62,6 +62,8 @@ The shell reads these keys from Managed App Config (delivered under
 | `BackendBearerToken` | String | — | Tenant bearer the served `/v1` surface requires. |
 | `BackendWorkflowKey` | String | `clinical-session` | `workflowKey` sent at session start. |
 | `badge_reader_type` | String | `keyboard_wedge` | Which badge-reader provider the shell builds (`BadgeReaderType` raw value). A present managed dictionary answers only from itself; the environment fallback exists on the simulator or with no dictionary. |
+| `badge_reader_service_uuid` | String | — | The Bluetooth service the `bluetooth_le` reader searches for: a UUID, full or in the 4- or 8-digit short form. Required for that reader, with `badge_reader_characteristic_uuid`; without both, no reader is built and the lock screen says which one is missing. Same precedence as `badge_reader_type` (`BADGE_READER_SERVICE_UUID` in the environment). |
+| `badge_reader_characteristic_uuid` | String | — | The one characteristic in that service that carries the badge number. Same form, precedence and effect when missing as `badge_reader_service_uuid` (`BADGE_READER_CHAR_UUID` in the environment). |
 | `identity_provider_type` | String | — | `IdentityProviderType` raw value, same precedence as `badge_reader_type`; unset ⇒ the control-plane session provider. |
 
 ## Not in this profile: declarative configurations

@@ -106,7 +106,7 @@ decisions, stops everything and removes the database. Exit 0 means all five pass
 2. the same decision numbers in the decision record and the audit log, and the ledger check passes;
 3. the numbers are still there after the server is restarted;
 4. an unknown device and an unknown person are never allowed;
-5. a demo key is refused.
+5. a demo key is refused, and `/v1/keys` hands out none.
 
 **The devices and people are samples.** The server reads them from a stand-in for Microsoft Graph
 on the same computer; no real tenant or device is read.
@@ -122,6 +122,22 @@ It needs one of these:
 `--self-check` needs no Postgres. Each pretend server breaks one rule and must turn its check red.
 
 Both have run on macOS and on Linux. No automatic lane runs them yet.
+
+## iPhone connection test
+
+```bash
+pnpm run test:iphone-way
+```
+
+Starts `scripts/mac/iphone-way.sh`, the encrypted way from one test iPhone to the API server on a
+Mac in the same network, and checks it with real connections. With the test certificate authority
+trusted the connection works; without it, over plain http or under a wrong name it is refused. One
+pretend phone signs in and gets a decision, a second one gets nothing. After the script ends,
+nothing listens and its temporary folder is gone.
+
+It builds the API server first and needs a local network address. The people and devices are
+samples, and no iPhone takes part. It has run on macOS and on Linux. How to connect a real test
+iPhone: [One test iPhone, one Mac, one network](IPHONE_TEST_CONNECTION.md).
 
 ## Phase gate
 

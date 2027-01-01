@@ -175,7 +175,7 @@ REQCNF
     FLEET_IMG="${FLEET_IMAGE:-$SG_IMAGE_FLEET}"
     echo "   fleet image: $FLEET_IMG"
     "$SG_ENGINE" run --rm --platform linux/amd64 --network sg-fleetnet $E "$FLEET_IMG" fleet prepare db --no-prompt >/dev/null 2>&1
-    "$SG_ENGINE" run -d --name sg-fleet --platform linux/amd64 --network sg-fleetnet -p 8412:8080 \
+    "$SG_ENGINE" run -d --name sg-fleet --platform linux/amd64 --network sg-fleetnet -p 127.0.0.1:8412:8080 \
       -v "$FLEET_TLS_DIR:/fleet-tls" $E "$FLEET_IMG" fleet serve >/dev/null 2>&1
     WAIT_CACERT="$FLEET_TLS_DIR/fleet.crt"
     if wait_http https://127.0.0.1:8412/healthz 120; then
@@ -310,7 +310,7 @@ if wanted location; then
   if [ -z "${TRACCAR_URL:-}" ] && have_engine; then
     echo "-- bringing up Traccar"
     "$SG_ENGINE" rm -f sg-traccar >/dev/null 2>&1
-    "$SG_ENGINE" run -d --name sg-traccar -p 8482:8082 -p 5055:5055 docker.io/traccar/traccar:latest >/dev/null 2>&1
+    "$SG_ENGINE" run -d --name sg-traccar -p 127.0.0.1:8482:8082 -p 127.0.0.1:5055:5055 docker.io/traccar/traccar:latest >/dev/null 2>&1
     if wait_http http://127.0.0.1:8482/api/server 120; then
       started="$started sg-traccar"
       curl -s -X POST http://127.0.0.1:8482/api/users -H 'Content-Type: application/json' \
@@ -330,7 +330,7 @@ if wanted keycloak; then
   if [ -z "${KEYCLOAK_URL:-}" ] && have_engine; then
     echo "-- bringing up Keycloak (DPoP feature)"
     "$SG_ENGINE" rm -f sg-keycloak >/dev/null 2>&1
-    "$SG_ENGINE" run -d --name sg-keycloak -p 8480:8080 -e KC_BOOTSTRAP_ADMIN_USERNAME=admin \
+    "$SG_ENGINE" run -d --name sg-keycloak -p 127.0.0.1:8480:8080 -e KC_BOOTSTRAP_ADMIN_USERNAME=admin \
       -e KC_BOOTSTRAP_ADMIN_PASSWORD=admin quay.io/keycloak/keycloak:26.4 start-dev --features=dpop >/dev/null 2>&1
     if wait_http http://127.0.0.1:8480/realms/master 180; then
       started="$started sg-keycloak"
@@ -376,7 +376,7 @@ if wanted edr; then
     rm -f "$HOME"/.sg-wazuh-ca.* 2>/dev/null  # residue from any pre-trap crash, swept like the containers are
     WAZUH_IMG="${WAZUH_IMAGE:-$SG_IMAGE_WAZUH}"
     echo "   wazuh image: $WAZUH_IMG"
-    "$SG_ENGINE" run -d --name sg-wazuh -p 55000:55000 "$WAZUH_IMG" >/dev/null 2>&1
+    "$SG_ENGINE" run -d --name sg-wazuh -p 127.0.0.1:55000:55000 "$WAZUH_IMG" >/dev/null 2>&1
     # Tracked the moment it exists: a container whose API never becomes healthy
     # must still be torn down, or the failure path leaks a running Wazuh.
     started="$started sg-wazuh"
@@ -454,7 +454,7 @@ if wanted glpi; then
       -e MARIADB_RANDOM_ROOT_PASSWORD=yes \
       "${SG_IMAGE_MARIADB:-docker.io/library/mariadb:11}" >/dev/null 2>&1
     # GLPI serves on 80 in-container; bind high so rootless podman is happy.
-    "$SG_ENGINE" run -d --name sg-glpi --network sg-glpinet -p 8430:80 \
+    "$SG_ENGINE" run -d --name sg-glpi --network sg-glpinet -p 127.0.0.1:8430:80 \
       -e GLPI_DB_HOST=sg-glpi-db -e GLPI_DB_NAME=glpi \
       -e GLPI_DB_USER=glpi -e GLPI_DB_PASSWORD=glpi \
       "${SG_IMAGE_GLPI:-docker.io/glpi/glpi:11.0.8}" >/dev/null 2>&1

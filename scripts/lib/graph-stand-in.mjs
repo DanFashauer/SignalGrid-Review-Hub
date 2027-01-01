@@ -13,10 +13,11 @@ const DIFFERS = {
   deny: { user: { accountEnabled: false } },
 };
 
-export function graphData(now = Date.now()) {
+/** `sample`: which person and device stand for which answer; the four above unless the caller has its own. */
+export function graphData(now = Date.now(), sample = SAMPLE) {
   const users = [];
   const devices = [];
-  for (const [k, { person, device }] of Object.entries(SAMPLE)) {
+  for (const [k, { person, device }] of Object.entries(sample)) {
     const d = DIFFERS[k];
     users.push({ id: person, userPrincipalName: `${person}@stand-in.invalid`, accountEnabled: true, ...d.user });
     devices.push({
@@ -29,8 +30,7 @@ export function graphData(now = Date.now()) {
 }
 
 /** `asked` collects the paths served, so the walk can see that the server really read here. */
-export async function startGraphStandIn({ token }) {
-  const data = graphData();
+export async function startGraphStandIn({ token, data = graphData() }) {
   const asked = new Set();
   const server = http.createServer((req, res) => {
     const where = new URL(req.url, "http://localhost").pathname;

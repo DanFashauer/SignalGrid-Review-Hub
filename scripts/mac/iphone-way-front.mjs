@@ -4,11 +4,13 @@
 // stand-in for Microsoft Graph on this computer. This run makes up one device name; the
 // stand-in holds it with one made-up person and nothing else, and the phone gets the same
 // name when the app is started (start-app.sh), the way a management system would give it.
-// The first phone that asks is the phone of this run. A second one is refused.
+// The first phone that signs in is the phone of this run: its network address and its own
+// number. The app's work questions carry no number, so the address is what every request
+// with the token is held to. Another device is refused, with or without a number.
 //
 // The phone holds this run's token only. The server's own token never leaves this process.
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
-import { readFileSync, writeFileSync } from "node:fs";
+import { readFileSync, rmSync, writeFileSync } from "node:fs";
 import http from "node:http";
 import https from "node:https";
 import { graphData, startGraphStandIn } from "../lib/graph-stand-in.mjs";
@@ -22,7 +24,7 @@ const digest = (s) => createHash("sha256").update(s).digest();
 const wanted = digest(`Bearer ${readFileSync(`${dir}/token`, "utf8").trim()}`);
 
 const DEVICE = `sample-phone-${randomBytes(4).toString("hex")}`;
-let phone = null; // the app's own number of the one phone of this run
+let phone = null; // the one phone of this run: { number, address }
 let server = null;
 let api = null;
 let graph = null;
@@ -71,9 +73,10 @@ async function handle(req, res) {
   if (!timingSafeEqual(digest(req.headers.authorization ?? ""), wanted)) return res.writeHead(401).end();
   if (!req.url.startsWith("/api/")) return res.writeHead(404).end();
   const device = req.headers["x-device-id"];
-  if (device !== undefined && phone === null && UUID.test(device)) phone = device;
+  const address = req.socket.remoteAddress;
+  if (device !== undefined && phone === null && UUID.test(device)) phone = { number: device, address };
   if (phone === null) return say(409, "no phone has asked yet");
-  if (device !== undefined && device !== phone) return say(403, "this run is for another phone");
+  if (address !== phone.address || (device !== undefined && device !== phone.number)) return say(403, "this run is for another phone");
   const headers = { ...req.headers, host: `127.0.0.1:${server.port}`, authorization: `Bearer ${server.upstream}` };
   const out = http.request({ host: "127.0.0.1", port: server.port, method: req.method, path: req.url, headers, timeout: 30_000 }, (back) => {
     res.writeHead(back.statusCode, back.headers);
@@ -100,5 +103,14 @@ else {
   }).catch((e) => end(1, e.message));
   setTimeout(() => void end(0), limit);
   const parent = process.ppid;
-  setInterval(() => process.ppid !== parent && void end(1), 1000).unref();
+  setInterval(() => {
+    if (process.ppid === parent || ending) return;
+    // The script was killed outright, so its own clean-up never ran. It is done here.
+    try {
+      rmSync(dir, { recursive: true, force: true });
+    } catch (e) {
+      console.error(`iphone-way: FAIL: could not remove ${dir} (${e.code}). It holds this run's keys and token: delete it by hand.`);
+    }
+    void end(1);
+  }, 1000).unref();
 }

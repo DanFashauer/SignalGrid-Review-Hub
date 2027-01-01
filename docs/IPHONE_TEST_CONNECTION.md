@@ -12,7 +12,9 @@ without it, over plain http or under a wrong name it is refused; nothing listens
 on all addresses; after the script ends nothing listens and the folder is gone.
 A caller that sends what the app sends signs in, gets a decision for its work, and
 the server holds that decision under the same number. A second phone, an unknown
-device and an unknown person get nothing.
+device and an unknown person get nothing. The first phone that signs in is the phone of the
+run: from then on every question with the token has to come from its network address, so a
+phone that gets a new address needs a new run.
 
 Run on a Mac on 2027-01-01: the same checks, and the app itself over this way in the iPhone
 simulator (iOS 27.0). With the authority trusted it signs in and works, and each of
@@ -31,7 +33,10 @@ bash scripts/mac/iphone-way.sh      # Ctrl-C stops it and removes everything
 ```
 
 It prints the https address, the profile file, the token file and the command that
-starts the app. It stops by itself after 120 minutes (`SG_PHONE_MINUTES`).
+starts the app. It stops by itself after 120 minutes (`SG_PHONE_MINUTES`). If the script is
+killed outright once it is listening, its https front stops everything and removes the folder. If both are killed at
+once, or the Mac loses power, the folder stays: delete `sg-iphone-…` in the temporary folder by
+hand. It holds the server's key and that run's token.
 
 The server is started the way a customer would start it, and reads its people and
 devices from a stand-in for Microsoft Graph on this Mac. The stand-in holds one device
@@ -107,7 +112,9 @@ The script writes `start-app.sh` into its folder
 and prints the whole command. It gives this one start of the app what a management system
 would give it for good: the address, the token, the device name the server knows this
 phone by (`DeviceRef`) and that no zone rule applies to it (`ExpectedZone` is `none`).
-Opened from the home screen the app has none of these: it has no server and signs nobody in.
+Opened from the home screen the app has none of these. It has no server, so no session on the
+server starts; with the local sign-in below turned on, **Manual login** then opens a session on
+the phone alone.
 
 First without the token. The lock screen must then name the Mac under "Backend":
 

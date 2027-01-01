@@ -79,10 +79,10 @@ async function start(extra = {}) {
 }
 
 /** What the app sends: a question as JSON, with this run's token and its own device number. */
-const ask = (run, path, body, { device, token = run.token } = {}) =>
+const ask = (run, path, body, { device, token = run.token, from } = {}) =>
   new Promise((done, reject) => {
     const req = https.request({
-      host: ADDRESS, port: run.port, secureContext: run.trust, servername: NAME, agent: false, timeout: 30_000,
+      host: ADDRESS, port: run.port, secureContext: run.trust, servername: NAME, agent: false, timeout: 30_000, localAddress: from,
       path: `/api/v1/${path}`, method: body ? "POST" : "GET",
       headers: { authorization: `Bearer ${token}`, "content-type": "application/json", ...(device ? { "x-device-id": device } : {}) },
     }, (res) => {
@@ -172,6 +172,14 @@ try {
 
   const other = randomUUID().toUpperCase();
   assert.equal((await ask(run, "sessions/start", question(run.device), { device: other })).status, 403);
+  // Another device in the network that holds the token: every kind of question, also without a number.
+  const elsewhere = { from: "127.0.0.1" };
+  for (const named of [{}, { device: other }, { device: phone }]) {
+    for (const [path, body] of [["sessions/start", question(run.device)], ["authorize", question(run.device)], [`decisions/${work.json.decisionId}`], ["decisions"]]) {
+      assert.equal((await ask(run, path, body, { ...named, ...elsewhere })).status, 403, `${path} from another address`);
+    }
+  }
+  assert.equal((await ask(run, "authorize", question(run.device))).status, 200, "the phone of this run was shut out");
   for (const unknown of [other, phone]) assert.equal((await ask(run, "authorize", question(unknown))).status, 404);
   assert.equal((await ask(run, "authorize", question(run.device, "badge:12345678"))).status, 404);
   ok("a second phone, an unknown device and an unknown person get nothing");
@@ -264,13 +272,20 @@ try {
   for (const d of [held, stuck.dir]) rmSync(d, { recursive: true });
   ok("a folder that cannot be removed is named, and the run ends with 1");
 
+  const orphaned = await start();
+  orphaned.child.kill("SIGKILL"); // the script alone, with no chance to clean up
+  await orphaned.exit;
+  await gone(orphaned, "script killed outright");
+  ok("the script killed outright: the front stops everything and removes the folder");
+
+  // The front killed with it: nobody is left to remove the folder, and the guide says so.
   const killed = await start();
   await ask(killed, "sessions/start", question(killed.device), { device: phone });
   process.kill(-killed.child.pid, "SIGKILL");
   await killed.exit;
   for (let i = 0; i < 50 && (await connects("127.0.0.1", killed.apiPort())); i++) await new Promise((r) => setTimeout(r, 100));
   assert.equal(await connects("127.0.0.1", killed.apiPort()), false, "the server outlived a killed script");
-  ok("killed outright: the server ends by itself");
+  ok("script and front killed outright: the server ends by itself");
 
   console.log(`iphone-way: ${passed} checks passed`);
 } finally {

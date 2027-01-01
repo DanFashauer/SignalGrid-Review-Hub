@@ -358,16 +358,17 @@ const UNDOING = {
     } finally { fs.rmSync(dir, { recursive: true, force: true }); }
   },
   "a program that is gone while its child holds the output is over, one that goes on is stopped, and neither leaves its child": async () => {
-    const child = "setTimeout(() => {}, 60000)";
-    const leaves = `const c = require("node:child_process").spawn(process.execPath, ["-e", ${JSON.stringify(child)}], { stdio: "inherit" }); console.log("child " + c.pid);`;
-    const alive = (pid) => { try { process.kill(pid, 0); return true; } catch { return false; } };
-    for (const [what, script, ms, wanted] of [["gone", `${leaves} process.nextTick(() => process.exit(0))`, 20_000, /^0$/], ["goes on", `${leaves} ${child}`, 2000, /stopped after 2 seconds/]]) {
-      const p = ownProcess(process.execPath, ["-e", script]);
+    // The child answers on a port, and only then does its parent go on. Its number would not tell:
+    // where nobody clears away what has ended, a stopped program keeps it.
+    const script = (port, then) => `const c = require("node:child_process").spawn(process.execPath, ["-e", ${JSON.stringify(`require("node:http").createServer((_, r) => r.end()).listen(${port}, "127.0.0.1", () => process.send("up"))`)}], { stdio: ["inherit", "inherit", "inherit", "ipc"] }); c.once("message", () => { console.log("child " + c.pid); ${then} });`;
+    for (const [what, then, ms, wanted] of [["gone", "process.nextTick(() => process.exit(0));", 20_000, /^0$/], ["goes on", "", 2000, /stopped after 2 seconds/]]) {
+      const port = await freePort();
+      const p = ownProcess(process.execPath, ["-e", script(port, then)]);
       const ended = await Promise.race([p.endsWithin(ms).then(String, (e) => e.message), wait(12_000).then(() => "still waiting after 12 seconds")]);
       const pid = Number(/child (\d+)/.exec(p.log)?.[1]);
-      for (let i = 0; i < 20 && alive(pid); i += 1) await wait(100); // the system needs a moment to clear it away
-      const left = alive(pid);
-      if (left) process.kill(pid, "SIGKILL");
+      let left = await answersOn(port);
+      for (let i = 0; i < 20 && left; i += 1) { await wait(100); left = await answersOn(port); } // the system needs a moment
+      if (left && pid) process.kill(pid, "SIGKILL");
       if (!wanted.test(ended)) return `${what}: ${ended}`;
       if (!pid || left) return `${what}: its child ${pid ? "still runs" : "never started"}`;
     }

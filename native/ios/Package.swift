@@ -69,6 +69,8 @@ let package = Package(
                 "Services/ManagedAppContainment.swift",
                 "Services/CertificatePinning.swift",
                 "Services/BLEBadgeReaderProvider.swift",
+                "Services/IdleLimit.swift",
+                "Services/SignInAttempt.swift",
                 "Models/SessionState.swift",
                 "Models/SessionData.swift"
             ],

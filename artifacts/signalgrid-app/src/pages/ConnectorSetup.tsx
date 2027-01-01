@@ -3,6 +3,7 @@ import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { Card, CardHeader, CardTitle, CardContent } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { AssuranceBadge } from "@/components/AssuranceBadge";
+import { LiveRegion } from "@/components/LiveRegion";
 import { formatDate } from "@/lib/format";
 import { getContextV1, listConnectorsV1, listSyncRunsV1, REVIEW_DEMO_BUILD, triggerSyncV1 } from "@/lib/v1";
 
@@ -184,6 +185,10 @@ export function ConnectorSetup() {
                 : null}
             </span>
           </div>
+          <LiveRegion
+            message={runSync.data ? `Sync ${runSync.data.status}, ${runSync.data.recordsProcessed} records, ${runSync.data.signalsNormalized} signals` : ""}
+            alert={runSync.error ? `Sync failed. ${runSync.error instanceof Error ? runSync.error.message : runSync.error}` : ""}
+          />
           {runSync.error && (
             <div className="text-xs text-muted-foreground">{String(runSync.error instanceof Error ? runSync.error.message : runSync.error)}</div>
           )}

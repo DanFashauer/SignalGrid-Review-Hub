@@ -296,6 +296,7 @@ final class DemoIdentityProvider: IdentityProvider {
         )
     }
 
+    func keep(_ result: AuthenticationResult) throws {}
     func refreshToken() async throws {}
     func revokeAuthentication(token: String) async throws {}
     func getAccessToken() -> String? { "demo-access-token" }

@@ -345,6 +345,16 @@ const UNDOING = {
       if (left.length) return `left behind: ${left.join(", ")}`;
     } finally { fs.rmSync(bin, { recursive: true, force: true }); }
   },
+  "Postgres is given the locale it needs on macOS": async () => {
+    const bin = fs.mkdtempSync(path.join(os.tmpdir(), "signalgrid-walk-check-"));
+    try {
+      fs.chmodSync(bin, 0o755); // as root, another account runs these
+      // Stand-ins: they only say which locale they were given.
+      for (const f of ["initdb", "postgres"]) fs.writeFileSync(path.join(bin, f), `#!/bin/sh\necho "${f}: locale <$LC_ALL>"\n[ ${f} = initdb ] && [ "$LC_ALL" = C ]\n`, { mode: 0o755 });
+      const ended = await startAndUndo((own) => startDatabase({ own, databaseUrl: "", bin, tmp: bin }));
+      if (!/Postgres ended at start:\npostgres: locale <C>/.test(ended)) return ended;
+    } finally { fs.rmSync(bin, { recursive: true, force: true }); }
+  },
   "a server that never answers is given up on, and stopped": async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "signalgrid-walk-check-"));
     try {

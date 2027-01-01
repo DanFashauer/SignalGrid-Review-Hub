@@ -98,7 +98,8 @@ export async function startDatabase({ own, databaseUrl = process.env.DATABASE_UR
   if (as.uid) for (const p of [dir, pwfile]) fs.chownSync(p, as.uid, as.gid);
   const data = path.join(dir, "data");
   const launch = (cmd, args) => {
-    const p = ownProcess(path.join(bin, cmd), args, { ...as, cwd: dir, env: { PATH: process.env.PATH, HOME: dir }, keep: 2000 });
+    // LC_ALL: without a valid locale Postgres refuses to start on macOS.
+    const p = ownProcess(path.join(bin, cmd), args, { ...as, cwd: dir, env: { PATH: process.env.PATH, HOME: dir, LC_ALL: "C" }, keep: 2000 });
     own(() => p.stop("SIGINT", 15_000)); // Postgres: end now, cleanly
     return p;
   };

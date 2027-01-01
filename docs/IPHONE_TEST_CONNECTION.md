@@ -13,8 +13,9 @@ on all addresses; after the script ends nothing listens and the folder is gone.
 A caller that sends what the app sends signs in, gets a decision for its work, and
 the server holds that decision under the same number. A second phone, an unknown
 device and an unknown person get nothing. The first phone that signs in is the phone of the
-run: from then on every question with the token has to come from its network address, so a
-phone that gets a new address needs a new run.
+run: from then on every question with the token has to come from its network address. Wi-Fi
+switched off and on, or a renewed private address, can give the phone a new one. It then gets
+403 until the script is started again; that is this rule and not a fault in the app.
 
 Run on a Mac on 2027-01-01: the checks of that day (not yet the other network address and
 the script killed outright), and the app itself over this way in the iPhone simulator (iOS
@@ -113,7 +114,8 @@ choice: a name can hold an apostrophe or a space that is easily typed differentl
 The script writes `start-app.sh` into its folder
 and prints the whole command. It gives this one start of the app what a management system
 would give it for good: the address, the token, the device name the server knows this
-phone by (`DeviceRef`) and that no zone rule applies to it (`ExpectedZone` is `none`).
+phone by (`DeviceRef`) and that no zone is expected (`ExpectedZone` is `none`; reading the
+zone on a real phone is deferred).
 Opened from the home screen the app has none of these. It has no server, so no session on the
 server starts; with the local sign-in below turned on, **Manual login** then opens a session on
 the phone alone.

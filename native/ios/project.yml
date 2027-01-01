@@ -1,4 +1,8 @@
 name: EnterpriseShell
+configs:
+  Debug: debug
+  Release: release
+  ScreenLayoutTests: debug
 options:
   # NO bundleIdPrefix: XcodeGen would then write PRODUCT_BUNDLE_IDENTIFIER into the
   # app target's build settings, which beat the xcconfig chain below.
@@ -23,10 +27,14 @@ settings:
     MARKETING_VERSION: "1.0.0"
     CURRENT_PROJECT_VERSION: "1"
     CODE_SIGN_ENTITLEMENTS: "EnterpriseShell/EnterpriseShell.entitlements"
+  configs:
+    ScreenLayoutTests:
+      SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited) DEBUG SCREEN_LAYOUT_TESTS"
 
 configFiles:
   Debug: Signing.xcconfig
   Release: Signing.xcconfig
+  ScreenLayoutTests: Signing.xcconfig
 
 targets:
   EnterpriseShell:
@@ -52,6 +60,11 @@ targets:
         LD_RUNPATH_SEARCH_PATHS:
           - $(inherited)
           - "@executable_path/Frameworks"
+      configs:
+        ScreenLayoutTests:
+          # A restored scene resolves the same runtime class name. Replace its
+          # implementation at compile time, before any normal scene can start.
+          "EXCLUDED_SOURCE_FILE_NAMES[sdk=iphonesimulator*]": SceneDelegate.swift
     # NOTE: intentionally no `info:` or `entitlements:` block here. Those make
     # XcodeGen GENERATE (and thus overwrite) the hand-maintained Info.plist and
     # entitlements, which strips the scene manifest, launch screen, background
@@ -140,9 +153,7 @@ schemes:
     run:
       config: Debug
     test:
-      config: Debug
-      environmentVariables:
-        SIGNALGRID_LAYOUT_TEST_HOST: "1"
+      config: ScreenLayoutTests
       targets:
         - EnterpriseShellTests
         - EnterpriseShellLayoutTests

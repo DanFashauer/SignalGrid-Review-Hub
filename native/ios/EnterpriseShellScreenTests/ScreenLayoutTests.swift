@@ -3,6 +3,7 @@ import UIKit
 import WebKit
 @testable import EnterpriseShell
 
+#if SCREEN_LAYOUT_TESTS && targetEnvironment(simulator)
 /// Load the app's real controllers. No bar or body constraints are rebuilt here.
 final class ScreenLayoutTests: XCTestCase {
     private struct Display {
@@ -84,11 +85,13 @@ final class ScreenLayoutTests: XCTestCase {
 
     @MainActor
     private func visible(_ view: UIView, in root: UIView, tappable: Bool = false,
+                         withinSafeArea: Bool = true,
                          file: StaticString = #filePath, line: UInt = #line) {
         let frame = view.convert(view.bounds, to: root)
         XCTAssertGreaterThan(frame.width, 0, file: file, line: line)
         XCTAssertGreaterThan(frame.height, 0, file: file, line: line)
-        XCTAssertTrue(root.safeAreaLayoutGuide.layoutFrame.insetBy(dx: -0.5, dy: -0.5).contains(frame),
+        let visibleBounds = withinSafeArea ? root.safeAreaLayoutGuide.layoutFrame : root.bounds
+        XCTAssertTrue(visibleBounds.insetBy(dx: -0.5, dy: -0.5).contains(frame),
                       "Offscreen: \(frame), screen: \(root.bounds)", file: file, line: line)
         var ancestor: UIView? = view
         while let current = ancestor {
@@ -108,6 +111,12 @@ final class ScreenLayoutTests: XCTestCase {
                       "View is covered", file: file, line: line)
         if let label = view as? UILabel {
             let needed = label.sizeThatFits(CGSize(width: frame.width, height: .greatestFiniteMagnitude))
+            XCTAssertLessThanOrEqual(needed.width, frame.width + 0.5,
+                                     "Text is truncated horizontally", file: file, line: line)
+            if label.numberOfLines == 1 {
+                XCTAssertLessThanOrEqual(label.intrinsicContentSize.width, frame.width + 0.5,
+                                         "Single-line text is truncated", file: file, line: line)
+            }
             XCTAssertLessThanOrEqual(needed.height, frame.height + 0.5,
                                      "Text does not fit", file: file, line: line)
         }
@@ -133,7 +142,9 @@ final class ScreenLayoutTests: XCTestCase {
         XCTAssertTrue(ScreenLayoutTestHost.isEnabled)
         XCTAssertFalse(UIApplication.shared.connectedScenes.isEmpty)
         XCTAssertTrue(UIApplication.shared.connectedScenes.allSatisfy {
-            $0.delegate is ScreenLayoutTestSceneDelegate
+            guard let delegate = $0.delegate as? SceneDelegate,
+                  let root = delegate.window?.rootViewController else { return false }
+            return type(of: root) == UIViewController.self && root.children.isEmpty
         }, "Unexpected scene delegates: \(UIApplication.shared.connectedScenes.map { String(describing: $0.delegate) })")
     }
 
@@ -167,9 +178,13 @@ final class ScreenLayoutTests: XCTestCase {
         var normalFont: CGFloat = 0
         try matrix({ _, root in
             let page = try XCTUnwrap(self.descendants(root).compactMap { $0 as? WKWebView }.first)
-            XCTAssertTrue(root.bounds.contains(page.convert(page.bounds, to: root)))
-            XCTAssertFalse(page.isHidden)
-            XCTAssertGreaterThan(page.bounds.height, 400, "Browser lost its page to the bar")
+            self.visible(page, in: root, withinSafeArea: false)
+            let pageFrame = page.convert(page.bounds, to: root)
+            let pageHit = root.hitTest(CGPoint(x: pageFrame.midX, y: pageFrame.midY), with: nil)
+            XCTAssertTrue(pageHit === page || pageHit?.isDescendant(of: page) == true,
+                          "Browser page is covered")
+            XCTAssertGreaterThan(pageFrame.intersection(root.safeAreaLayoutGuide.layoutFrame).height,
+                                 400, "Browser lost its page to the bar")
             let done = try self.button("Done", in: root)
             let font = try XCTUnwrap(done.titleLabel?.font.pointSize)
             if root.traitCollection.preferredContentSizeCategory == .large {
@@ -189,3 +204,4 @@ final class ScreenLayoutTests: XCTestCase {
         })
     }
 }
+#endif

@@ -134,7 +134,7 @@ final class ManagedAppViewController: UIViewController {
                 WKUserScript(source: js, injectionTime: .atDocumentStart, forMainFrameOnly: false))
         }
 
-        #if DEBUG && targetEnvironment(simulator)
+        #if SCREEN_LAYOUT_TESTS && targetEnvironment(simulator)
         if ScreenLayoutTestHost.isEnabled { return }
         #endif
         progress.startAnimating()

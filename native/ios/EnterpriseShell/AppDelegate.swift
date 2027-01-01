@@ -1,13 +1,13 @@
 import UIKit
 
-#if DEBUG && targetEnvironment(simulator)
-/// Used only by the app-hosted layout suite. Release/device builds have no switch.
+#if SCREEN_LAYOUT_TESTS && targetEnvironment(simulator)
+/// Present only in the dedicated screen-test simulator configuration.
 enum ScreenLayoutTestHost {
-    static let isEnabled = ProcessInfo.processInfo.environment["SIGNALGRID_LAYOUT_TEST_HOST"] == "1"
+    static let isEnabled = true
 }
 
 /// No session window, providers, observers, audit store, or network startup.
-final class ScreenLayoutTestSceneDelegate: UIResponder, UIWindowSceneDelegate {
+final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     var window: UIWindow?
     func scene(_ scene: UIScene, willConnectTo session: UISceneSession,
                options connectionOptions: UIScene.ConnectionOptions) {
@@ -27,7 +27,7 @@ class AppDelegate: UIResponder, UIApplicationDelegate {
         _ application: UIApplication,
         didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?
     ) -> Bool {
-        #if DEBUG && targetEnvironment(simulator)
+        #if SCREEN_LAYOUT_TESTS && targetEnvironment(simulator)
         if ScreenLayoutTestHost.isEnabled { return true }
         #endif
         // Before anything can ask for a decision.
@@ -69,15 +69,6 @@ class AppDelegate: UIResponder, UIApplicationDelegate {
         // Assign the delegate from the real Swift type — the Info.plist string
         // lookup (NSClassFromString) was silently failing, so willConnect never
         // fired and no window was created (black screen).
-        #if DEBUG && targetEnvironment(simulator)
-        if ScreenLayoutTestHost.isEnabled {
-            // A distinct name avoids inheriting the normal manifest configuration.
-            let isolated = UISceneConfiguration(name: "Screen Layout Tests", sessionRole: connectingSceneSession.role)
-            isolated.sceneClass = UIWindowScene.self
-            isolated.delegateClass = ScreenLayoutTestSceneDelegate.self
-            return isolated
-        }
-        #endif
         config.delegateClass = SceneDelegate.self
         return config
     }
@@ -92,7 +83,7 @@ class AppDelegate: UIResponder, UIApplicationDelegate {
     // MARK: - Background Tasks
     
     func applicationDidEnterBackground(_ application: UIApplication) {
-        #if DEBUG && targetEnvironment(simulator)
+        #if SCREEN_LAYOUT_TESTS && targetEnvironment(simulator)
         if ScreenLayoutTestHost.isEnabled { return }
         #endif
         // Log background entry
@@ -105,7 +96,7 @@ class AppDelegate: UIResponder, UIApplicationDelegate {
     }
     
     func applicationWillEnterForeground(_ application: UIApplication) {
-        #if DEBUG && targetEnvironment(simulator)
+        #if SCREEN_LAYOUT_TESTS && targetEnvironment(simulator)
         if ScreenLayoutTestHost.isEnabled { return }
         #endif
         // Log foreground entry

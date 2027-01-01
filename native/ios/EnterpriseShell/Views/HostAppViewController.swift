@@ -132,7 +132,7 @@ final class HostAppViewController: UIViewController {
         buildGlassPanel()
         renderStep()
         primaryButton.isEnabled = false   // held until the session verdict resolves
-        #if DEBUG && targetEnvironment(simulator)
+        #if SCREEN_LAYOUT_TESTS && targetEnvironment(simulator)
         if ScreenLayoutTestHost.isEnabled { return }
         #endif
         AuditLogger.shared.log(event: .appLaunched, metadata: [

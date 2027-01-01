@@ -289,8 +289,8 @@ function computeValidSignature(): string {
 2. BLEBadgeReaderProvider receives badge payload
 3. SecurityManager.validateBadgeId() validates format
 4. SecurityManager.isBadgeScanAllowed() checks rate limit
-5. BackendService.startSession() sends signed request
-6. Backend validates signature, timestamp, nonce
+5. BackendService.startSession() sends the request with the sign-in token
+6. Backend validates the sign-in token
 7. Backend returns session with persona
 8. App launches persona apps
 ```
@@ -397,7 +397,6 @@ bun test
 |------|----------|
 | Badge Validation | Valid badges accepted, invalid rejected |
 | Rate Limiting | 5 attempts/min, then lockout |
-| Request Signing | HMAC-SHA256 with timing-safe comparison |
 | Timestamp Window | ±5 minutes accepted |
 | Replay Prevention | Nonces stored for 10 minutes |
 | Masked Badge | Format: prefix2 + "****" + suffix2 |

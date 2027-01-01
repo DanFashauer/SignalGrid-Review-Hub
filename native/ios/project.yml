@@ -141,6 +141,8 @@ schemes:
       config: Debug
     test:
       config: Debug
+      environmentVariables:
+        SIGNALGRID_LAYOUT_TEST_HOST: "1"
       targets:
         - EnterpriseShellTests
         - EnterpriseShellLayoutTests

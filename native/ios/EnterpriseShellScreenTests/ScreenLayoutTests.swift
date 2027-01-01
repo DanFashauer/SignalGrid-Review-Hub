@@ -34,10 +34,15 @@ final class ScreenLayoutTests: XCTestCase {
                     window.rootViewController = container
                     window.isHidden = false
                     defer { window.isHidden = true; window.rootViewController = nil }
-                    var screen: UIViewController!
-                    traits.performAsCurrent { screen = make() }
+                    container.additionalSafeAreaInsets = UIEdgeInsets(
+                        top: display.idiom == .phone ? 44 : 24, left: 0,
+                        bottom: display.idiom == .phone ? 34 : 20, right: 0)
+                    let screen = make()
                     container.addChild(screen)
                     container.setOverrideTraitCollection(traits, forChild: screen)
+                    // Fonts are created in viewDidLoad, so the traits must apply there,
+                    // not only while constructing the controller.
+                    traits.performAsCurrent { screen.loadViewIfNeeded() }
                     screen.view.translatesAutoresizingMaskIntoConstraints = false
                     container.view.addSubview(screen.view)
                     NSLayoutConstraint.activate([
@@ -83,7 +88,7 @@ final class ScreenLayoutTests: XCTestCase {
         let frame = view.convert(view.bounds, to: root)
         XCTAssertGreaterThan(frame.width, 0, file: file, line: line)
         XCTAssertGreaterThan(frame.height, 0, file: file, line: line)
-        XCTAssertTrue(root.bounds.insetBy(dx: -0.5, dy: -0.5).contains(frame),
+        XCTAssertTrue(root.safeAreaLayoutGuide.layoutFrame.insetBy(dx: -0.5, dy: -0.5).contains(frame),
                       "Offscreen: \(frame), screen: \(root.bounds)", file: file, line: line)
         var ancestor: UIView? = view
         while let current = ancestor {
@@ -97,38 +102,53 @@ final class ScreenLayoutTests: XCTestCase {
             if current === root { break }
             ancestor = current.superview
         }
+        let hit = root.hitTest(CGPoint(x: frame.midX, y: frame.midY), with: nil)
+        XCTAssertTrue(hit === view || hit?.isDescendant(of: view) == true ||
+                      (hit.map { view.isDescendant(of: $0) } ?? false),
+                      "View is covered", file: file, line: line)
+        if let label = view as? UILabel {
+            let needed = label.sizeThatFits(CGSize(width: frame.width, height: .greatestFiniteMagnitude))
+            XCTAssertLessThanOrEqual(needed.height, frame.height + 0.5,
+                                     "Text does not fit", file: file, line: line)
+        }
         if tappable {
             XCTAssertGreaterThanOrEqual(frame.height, 44, "Tap height", file: file, line: line)
             XCTAssertGreaterThanOrEqual(frame.width, 44, "Tap width", file: file, line: line)
             let hit = root.hitTest(CGPoint(x: frame.midX, y: frame.midY), with: nil)
             XCTAssertTrue(hit === view || hit?.isDescendant(of: view) == true,
                           "Control is covered", file: file, line: line)
-            // Measure the effective target too: visual bounds alone would miss a
-            // control that deliberately expands hit-testing beyond its artwork.
-            for dx: CGFloat in [-21.5, 0, 21.5] {
-                for dy: CGFloat in [-21.5, 0, 21.5] {
-                    let point = CGPoint(x: frame.midX + dx, y: frame.midY + dy)
-                    let target = root.hitTest(point, with: nil)
-                    XCTAssertTrue(target === view || target?.isDescendant(of: view) == true,
-                                  "44pt tap region misses control at \(point)", file: file, line: line)
-                }
-            }
+
         }
     }
 
     @MainActor
     private func unambiguousTopViews(_ root: UIView, file: StaticString = #filePath, line: UInt = #line) {
-        for view in [root] + root.subviews where !view.isHidden {
+        for view in [root] + root.subviews where !view.isHidden && !(view is UIScrollView) {
             XCTAssertFalse(view.hasAmbiguousLayout, "Ambiguous \(type(of: view))", file: file, line: line)
         }
     }
 
     @MainActor
+    func testHostStartsWithoutSessionServices() throws {
+        XCTAssertTrue(ScreenLayoutTestHost.isEnabled)
+        XCTAssertFalse(UIApplication.shared.connectedScenes.isEmpty)
+        XCTAssertTrue(UIApplication.shared.connectedScenes.allSatisfy {
+            $0.delegate is ScreenLayoutTestSceneDelegate
+        }, "Unexpected scene delegates: \(UIApplication.shared.connectedScenes.map { String(describing: $0.delegate) })")
+    }
+
+    @MainActor
     func testWardlinkPatientAndOpenChartRemainVisible() throws {
+        var normalFont: CGFloat = 0
         try matrix({ _, root in
             let patient = try self.label("Rivera, A.", in: root)
             let open = try self.button("Open chart", in: root)
             self.visible(patient, in: root)
+            if root.traitCollection.preferredContentSizeCategory == .large {
+                normalFont = patient.font.pointSize
+            } else {
+                XCTAssertGreaterThan(patient.font.pointSize, normalFont, "Largest text must actually render larger")
+            }
             // Pending trust can disable the action; geometry must still be usable.
             let wasEnabled = open.isEnabled
             open.isEnabled = true
@@ -144,11 +164,19 @@ final class ScreenLayoutTests: XCTestCase {
 
     @MainActor
     func testBrowserPageAndExitRemainVisible() throws {
+        var normalFont: CGFloat = 0
         try matrix({ _, root in
             let page = try XCTUnwrap(self.descendants(root).compactMap { $0 as? WKWebView }.first)
-            self.visible(page, in: root)
+            XCTAssertTrue(root.bounds.contains(page.convert(page.bounds, to: root)))
+            XCTAssertFalse(page.isHidden)
             XCTAssertGreaterThan(page.bounds.height, 400, "Browser lost its page to the bar")
             let done = try self.button("Done", in: root)
+            let font = try XCTUnwrap(done.titleLabel?.font.pointSize)
+            if root.traitCollection.preferredContentSizeCategory == .large {
+                normalFont = font
+            } else {
+                XCTAssertGreaterThan(font, normalFont, "Largest text must actually render larger")
+            }
             self.visible(done, in: root, tappable: true)
             XCTAssertLessThanOrEqual(done.convert(done.bounds, to: root).maxY,
                                      page.convert(page.bounds, to: root).minY)

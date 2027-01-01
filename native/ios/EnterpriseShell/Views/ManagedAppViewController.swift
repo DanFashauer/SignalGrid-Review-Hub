@@ -101,6 +101,8 @@ final class ManagedAppViewController: UIViewController {
             title.bottomAnchor.constraint(lessThanOrEqualTo: bar.bottomAnchor, constant: -6),
             title.leadingAnchor.constraint(greaterThanOrEqualTo: bar.leadingAnchor, constant: 16),
             title.trailingAnchor.constraint(lessThanOrEqualTo: done.leadingAnchor, constant: -8),
+            done.widthAnchor.constraint(greaterThanOrEqualToConstant: 44),
+            done.heightAnchor.constraint(greaterThanOrEqualToConstant: 44),
             done.trailingAnchor.constraint(equalTo: bar.trailingAnchor, constant: -16),
             done.centerYAnchor.constraint(equalTo: bar.centerYAnchor),
             done.topAnchor.constraint(greaterThanOrEqualTo: bar.topAnchor, constant: 4),
@@ -132,6 +134,9 @@ final class ManagedAppViewController: UIViewController {
                 WKUserScript(source: js, injectionTime: .atDocumentStart, forMainFrameOnly: false))
         }
 
+        #if DEBUG && targetEnvironment(simulator)
+        if ScreenLayoutTestHost.isEnabled { return }
+        #endif
         progress.startAnimating()
         loadWithDomainContainment()
     }

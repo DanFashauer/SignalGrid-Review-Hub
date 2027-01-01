@@ -25,10 +25,10 @@
 //      that a restore would have erased.
 
 import { execFileSync } from "node:child_process";
-import { existsSync } from "node:fs";
+import { accessSync, constants, statSync } from "node:fs";
 import { mkdtemp, mkdir, readdir, readFile, writeFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { delimiter, join } from "node:path";
+import { delimiter, join, resolve } from "node:path";
 
 import {
   appendAuditRecord,
@@ -190,8 +190,16 @@ async function main() {
     await mkdir(bin);
     await mkdir(seen);
     for (const tool of ["pg_dump", "pg_restore"]) {
-      // No shell to find it: the first PATH entry that holds the tool.
-      const real = process.env.PATH!.split(delimiter).map((dir) => join(dir, tool)).find((file) => existsSync(file));
+      // No shell to find it: the first PATH entry that can run the tool. Absolute, so that
+      // an empty or "." entry cannot make the wrapper below find itself.
+      const real = process.env.PATH!.split(delimiter).map((dir) => resolve(dir, tool)).find((file) => {
+        try {
+          accessSync(file, constants.X_OK);
+          return statSync(file).isFile(); // a directory passes X_OK
+        } catch {
+          return false;
+        }
+      });
       if (!real) throw new Error(`${tool} is not on PATH`);
       await writeFile(
         join(bin, tool),

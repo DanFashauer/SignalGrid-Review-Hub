@@ -32,8 +32,12 @@ export async function openAddresses(port) {
   return answers.filter(Boolean);
 }
 
-/** The built server with these settings, answering `/api/readyz`. `entry` defaults to the build. */
-export async function startApiServer({ env, port, entry = "dist/index.mjs" }) {
+/**
+ * The built server with these settings, answering `/api/readyz` within `withinMs`. `entry`
+ * defaults to the build. `own(stop)` is called the moment the process exists. A start that
+ * fails in any way has stopped the process before it reports.
+ */
+export async function startApiServer({ env, port, entry = "dist/index.mjs", own = () => {}, withinMs = 30_000 }) {
   // detached: a Ctrl-C at the terminal reaches the walk alone, which then stops the server itself.
   const child = spawn(process.execPath, ["--import", `data:text/javascript,${encodeURIComponent(ONLY_HERE)}`, entry],
     { cwd: API, env: { PATH: process.env.PATH, HOME: process.env.HOME, ...env, PORT: String(port) }, stdio: ["ignore", "pipe", "pipe"], detached: true });
@@ -42,7 +46,11 @@ export async function startApiServer({ env, port, entry = "dist/index.mjs" }) {
   const hide = (text) => secrets.reduce((t, v) => t.replaceAll(v, "***"), text);
   for (const s of [child.stdout, child.stderr]) s.setEncoding("utf8").on("data", (d) => { log = hide(log + d).slice(-4000); });
   let over = false;
-  const exited = new Promise((done) => child.once("close", () => { over = true; done(); }));
+  const exited = new Promise((done) => {
+    const end = () => { over = true; done(); };
+    child.once("close", end);
+    child.on("error", (e) => { log = hide(log + e.message); if (child.pid === undefined) end(); }); // no pid: it never ran
+  });
   const kill = () => { if (!over) child.kill("SIGKILL"); };
   process.once("exit", kill);
   const stop = async () => {
@@ -52,17 +60,23 @@ export async function startApiServer({ env, port, entry = "dist/index.mjs" }) {
     clearTimeout(hard);
     process.removeListener("exit", kill);
   };
-  for (let i = 0; i < 150; i++) {
-    if (over) throw new Error(`the server ended at start:\n${log}`);
-    const r = await fetch(`http://127.0.0.1:${port}/api/readyz`).catch(() => null);
-    if (r?.ok) {
-      const open = await openAddresses(port);
-      if (open.length === 0) return { port, pid: child.pid, stop, log: () => log };
-      await stop();
-      throw new Error(`the server answers the network at ${open.join(", ")}`);
+  try {
+    own(stop);
+    const until = Date.now() + withinMs;
+    for (let left = withinMs; left > 0; left = until - Date.now()) {
+      if (over) throw new Error(`the server ended at start:\n${log}`);
+      // A server that takes the question and never answers must not outlast the limit.
+      const r = await fetch(`http://127.0.0.1:${port}/api/readyz`, { signal: AbortSignal.timeout(Math.min(left, 10_000)) }).catch(() => null);
+      if (r?.ok) {
+        const open = await openAddresses(port);
+        if (open.length === 0) return { port, pid: child.pid, stop, log: () => log };
+        throw new Error(`the server answers the network at ${open.join(", ")}`);
+      }
+      await sleep(200);
     }
-    await sleep(200);
+    throw new Error(`the server was not ready within ${withinMs / 1000} seconds:\n${log}`);
+  } catch (e) {
+    await stop();
+    throw e;
   }
-  await stop();
-  throw new Error(`the server was not ready within 30 seconds:\n${log}`);
 }

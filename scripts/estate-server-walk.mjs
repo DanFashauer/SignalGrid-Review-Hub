@@ -18,8 +18,10 @@
 // of Postgres itself are not exercised.
 import { spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
+import fs from "node:fs";
 import http from "node:http";
 import net from "node:net";
+import os from "node:os";
 import path from "node:path";
 import { SAMPLE, startGraphStandIn } from "./lib/graph-stand-in.mjs";
 import { isMainModule } from "./lib/is-main.mjs";
@@ -201,9 +203,7 @@ export async function real({ say = console.log, entry, build = true } = {}) {
   const server = {
     async start() {
       graph.asked.clear();
-      current = await startApiServer({ env, port, entry });
-      const { stop } = current;
-      own(stop);
+      current = await startApiServer({ env, port, entry, own });
       if (!graph.asked.has("/users") || !graph.asked.has("/deviceManagement/managedDevices")) throw new Error("the server did not read the stand-in for Graph");
       return current;
     },
@@ -266,6 +266,71 @@ export function pretend(lie, tokens) {
 export const LIES = [["never says allow", 1], ["records another outcome", 2], ["leaves the audit log empty", 2], ["has a broken ledger", 2],
   ["keeps the audit log in memory", 2], ["forgets the numbers at a restart", 3], ["does not stop", 3], ["allows an unknown device", 4], ["allows an unknown person", 4], ["accepts a demo key", 5], ["publishes its keys", 5]];
 
+const wait = (ms, keep = true) => new Promise((done) => { const t = setTimeout(done, ms); if (!keep) t.unref(); });
+/** Runs `start` with its own list of things to undo, undoes them, and says how the start ended. */
+async function startAndUndo(start, { interruptAfter } = {}) {
+  const todo = [];
+  const undoAll = async () => { while (todo.length) await todo.pop()(); };
+  const started = start((fn) => todo.push(fn)).then(() => "started", (e) => e.message);
+  if (interruptAfter) { await wait(interruptAfter); await undoAll(); }
+  const ended = await started;
+  await undoAll();
+  return ended;
+}
+
+/** A pretend database server that keeps a list. `bad` breaks one step of the creation. */
+function pretendPostgres(bad) {
+  const there = new Set();
+  class Client {
+    async connect() { if (bad === "connect") throw new Error("refused"); }
+    async query(text) {
+      const name = /DATABASE (?:IF EXISTS )?(\w+)/.exec(text)[1];
+      if (!text.startsWith("CREATE")) return there.delete(name);
+      await wait(bad === "slow" ? 150 : 1);
+      there.add(name);
+      if (bad === "answer") throw new Error("the connection broke after the creation");
+    }
+    async end() { if (bad === "end") throw new Error("the connection closed badly"); }
+  }
+  return { there, start: (own) => startDatabase({ own, databaseUrl: "postgres://stand-in.invalid/x", disposable: true, Client }) };
+}
+
+/** Nothing stays behind when a start goes wrong. Each answers with what is wrong, or nothing. */
+const UNDOING = {
+  "a database is dropped when its creation ends badly, or the run is interrupted during it": async () => {
+    for (const [bad, interruptAfter] of [["nothing"], ["end"], ["answer"], ["connect"], ["slow", 30]]) {
+      const { there, start } = pretendPostgres(bad);
+      const ended = await startAndUndo(start, { interruptAfter });
+      if (there.size) return `${bad}: ${there.size} left behind`;
+      if ((ended === "started") === ["answer", "connect"].includes(bad)) return `${bad}: ${ended}`;
+    }
+  },
+  "a Postgres that cannot be run is an error, and its folder is removed": async () => {
+    const bin = fs.mkdtempSync(path.join(os.tmpdir(), "signalgrid-walk-check-"));
+    try {
+      for (const f of ["initdb", "postgres"]) fs.writeFileSync(path.join(bin, f), "", { mode: 0o644 });
+      const folders = () => ["/tmp", os.tmpdir()].flatMap((d) => fs.readdirSync(d).filter((n) => n.startsWith("signalgrid-walk-pg-")));
+      const before = folders();
+      const ended = await startAndUndo((own) => startDatabase({ own, databaseUrl: "", bin }));
+      if (!/initdb failed[^]*EACCES/.test(ended)) return ended;
+      const left = folders().filter((n) => !before.includes(n));
+      if (left.length) return `left behind: ${left.join(", ")}`;
+    } finally { fs.rmSync(bin, { recursive: true, force: true }); }
+  },
+  "a server that never answers is given up on, and stopped": async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "signalgrid-walk-check-"));
+    try {
+      const entry = path.join(dir, "silent.mjs");
+      fs.writeFileSync(entry, `import http from "node:http"; http.createServer(() => {}).listen(Number(process.env.PORT), () => {});`);
+      const port = await freePort();
+      // No `own` here: the start itself must stop what it started.
+      const ended = await Promise.race([startApiServer({ env: {}, port, entry, withinMs: 1500 }).then(() => "started", (e) => e.message), wait(15_000, false).then(() => "still waiting after 15 seconds")]);
+      if (!/was not ready within 1.5 seconds/.test(ended)) return ended;
+      if (await new Promise((done) => { const c = net.connect({ port, host: "127.0.0.1" }, () => { c.destroy(); done(true); }); c.on("error", () => done(false)); })) return "it still runs";
+    } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+  },
+};
+
 async function selfCheck() {
   const tokens = { owner: randomBytes(16).toString("hex"), operator: randomBytes(16).toString("hex") };
   const one = async (lie) => {
@@ -281,6 +346,11 @@ async function selfCheck() {
   for (const [lie, n] of LIES) {
     const { results } = await one(lie);
     report(results[n - 1] === false, `a server that "${lie}" turns part ${n} red`);
+  }
+  for (const [what, check] of Object.entries(UNDOING)) {
+    let wrong;
+    try { wrong = await check(); } catch (e) { wrong = e.message; }
+    report(!wrong, `${what}${wrong ? ` (${wrong})` : ""}`);
   }
   console.log(bad ? `== ${bad} FAILED ==` : "== ALL PASSED ==");
   return bad;

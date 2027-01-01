@@ -112,6 +112,23 @@ targets:
         SWIFT_VERSION: "5.9"
         TARGETED_DEVICE_FAMILY: "1,2"
 
+  # App-hosted tests inspect shipped screens, not copies of their constraints.
+  EnterpriseShellScreenTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources:
+      - path: EnterpriseShellScreenTests
+    dependencies:
+      - target: EnterpriseShell
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.enterprise.shell.screen-tests
+        GENERATE_INFOPLIST_FILE: "YES"
+        SWIFT_VERSION: "5.9"
+        TARGETED_DEVICE_FAMILY: "1,2"
+        TEST_HOST: "$(BUILT_PRODUCTS_DIR)/EnterpriseShell.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/EnterpriseShell"
+        BUNDLE_LOADER: "$(TEST_HOST)"
+
 schemes:
   EnterpriseShell:
     build:
@@ -119,6 +136,7 @@ schemes:
         EnterpriseShell: all
         EnterpriseShellTests: [test]
         EnterpriseShellLayoutTests: [test]
+        EnterpriseShellScreenTests: [test]
     run:
       config: Debug
     test:
@@ -126,6 +144,7 @@ schemes:
       targets:
         - EnterpriseShellTests
         - EnterpriseShellLayoutTests
+        - EnterpriseShellScreenTests
     profile:
       config: Release
     analyze:

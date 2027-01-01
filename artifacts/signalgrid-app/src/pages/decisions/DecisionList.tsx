@@ -58,7 +58,7 @@ export function DecisionList() {
           </p>
         </div>
 
-        <div className="flex max-lg:flex-wrap items-center gap-3">
+        <div className="flex max-xl:min-w-0 max-xl:flex-wrap items-center gap-3">
           <Input
             aria-label="Search person or device ID" placeholder="Search person or device ID"
             value={search} onChange={(e) => setSearch(e.target.value)}

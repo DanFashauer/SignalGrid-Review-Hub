@@ -81,6 +81,15 @@ extension ManagedAppContainment {
         return configuration
     }
 
+    /// The browser itself: these settings, and no preview when a link is held down. WebKit
+    /// has previews on, and Apple's page on `allowsLinkPreview` says they do not keep people in the app.
+    @MainActor
+    static func webView() -> WKWebView {
+        let view = WKWebView(frame: .zero, configuration: configuration())
+        view.allowsLinkPreview = false
+        return view
+    }
+
     /// FAIL CLOSED: whether lockdown mode is really on. Before iOS 16 it does not exist, so this is
     /// false there and the browser opens no page.
     @MainActor

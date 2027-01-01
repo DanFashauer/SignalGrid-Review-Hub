@@ -19,12 +19,12 @@ final class ManagedAppViewController: UIViewController {
     /// enforce the advertised IN-SESSION restriction — a holder could copy web-app
     /// content and paste it into another permitted app before logout.
     private let allowCopyPaste: Bool
-    /// Per-session isolation on a SHARED device: `configuration()` has an ephemeral
+    /// Per-session isolation on a SHARED device: `webView()` makes one with an ephemeral
     /// (non-persistent) website data store, which keeps cookies, localStorage and cache in
     /// memory only, so nothing a web app writes survives to the next badge holder. Tearing
     /// down this VC drops the store entirely — the previous holder's authenticated web
     /// session cannot be reopened.
-    private let webView = WKWebView(frame: .zero, configuration: ManagedAppContainment.configuration())
+    private let webView = ManagedAppContainment.webView()
     private let progress = UIActivityIndicatorView(style: .medium)
 
     /// `allowCopyPaste` defaults to FALSE. It was `true`, so any call site that simply did not

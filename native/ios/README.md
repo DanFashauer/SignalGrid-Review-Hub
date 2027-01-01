@@ -508,6 +508,7 @@ Example data format:
 
 ### Web Apps in the In-App Browser
 - A page reaches its own site and the persona's permitted hosts, nothing else
+- Holding a link down shows no preview of it
 - Pages run in WebKit's lockdown mode, the strictest one it offers to an app. A web
   app has to work without what that mode takes away: among others peer connections
   (video calls), WebTransport, IndexedDB, service workers, `FileReader`, WebGL, web

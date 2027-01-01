@@ -1,4 +1,7 @@
 import Foundation
+#if canImport(WebKit)
+import WebKit
+#endif
 
 /// The pure host-containment policy for the in-app managed browser
 /// (`ManagedAppViewController`), factored out so the safety-critical matching can be
@@ -59,3 +62,31 @@ enum ManagedAppContainment {
         "^(blob:)?[a-z]+://([^/?#@:]+\\.)?" + NSRegularExpression.escapedPattern(for: host) + "(:[0-9]+)?/"
     }
 }
+
+#if canImport(WebKit)
+/// The settings every page in the in-app browser runs with.
+extension ManagedAppContainment {
+    /// Nothing is kept on the shared device, and WebKit's lockdown mode is on: no peer connections
+    /// and no WebTransport, in the page, its frames and its workers. The mode also takes other
+    /// interfaces away and makes scripts slower; native/ios/README.md says what that costs a page.
+    @MainActor
+    static func configuration() -> WKWebViewConfiguration {
+        let configuration = WKWebViewConfiguration()
+        configuration.websiteDataStore = .nonPersistent()
+        if #available(iOS 16.0, macOS 13.0, *) {
+            let page = WKWebpagePreferences()
+            page.isLockdownModeEnabled = true
+            configuration.defaultWebpagePreferences = page
+        }
+        return configuration
+    }
+
+    /// FAIL CLOSED: whether lockdown mode is really on. Before iOS 16 it does not exist, so this is
+    /// false there and the browser opens no page.
+    @MainActor
+    static func isLockedDown(_ configuration: WKWebViewConfiguration) -> Bool {
+        guard #available(iOS 16.0, macOS 13.0, *) else { return false }
+        return configuration.defaultWebpagePreferences.isLockdownModeEnabled
+    }
+}
+#endif

@@ -506,6 +506,15 @@ Example data format:
 - Automatic token revocation on end
 - Audit logging for all operations
 
+### Web Apps in the In-App Browser
+- A page reaches its own site and the persona's permitted hosts, nothing else
+- Pages run in WebKit's lockdown mode, the strictest one it offers to an app. A web
+  app has to work without what that mode takes away: among others peer connections
+  (video calls), WebTransport, IndexedDB, service workers, `FileReader`, WebGL, web
+  audio and WebKit's PDF viewer. Scripts also run slower. Try each web app in it
+  before a rollout
+- The mode exists from iOS 16. On iOS 15 the browser opens no page and says so
+
 ### Data Wipe
 On session end:
 - Keychain cleared

@@ -116,7 +116,7 @@ in the public repository, a public issue or a pull request.
 6. **Access that was already given.** We have not tested how long a Microsoft token that was already issued keeps
    working after the customer removes the permission.
 7. **The gap stays open.** This page is a list of steps, not a support promise or an incident process. The row in
-   [`FIRST_PILOT_GAPS.md`](FIRST_PILOT_GAPS.md) stays "Missing".
+   [`FIRST_PILOT_GAPS.md`](FIRST_PILOT_GAPS.md) says "Partly ready" and names what is still open.
 
 **How to do our steps:**
 

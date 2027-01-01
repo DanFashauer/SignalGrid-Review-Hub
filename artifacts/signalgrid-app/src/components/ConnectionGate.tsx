@@ -80,7 +80,7 @@ function SignIn({ checking, error }: { checking: boolean; error: string | null }
 
   return (
     <DoorCard title="Sign in" note="Use your company account. Your company's own sign-in page opens." noteId="sign-in-note">
-      <div className="space-y-4">
+      <div className="flex flex-col gap-4">
         {/* Always mounted, so a new text is announced. */}
         <p role="alert" aria-atomic="true" className="min-h-5 text-sm text-status-deny">
           {error}

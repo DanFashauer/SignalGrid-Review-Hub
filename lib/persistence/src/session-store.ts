@@ -59,8 +59,10 @@ function readReasonCodes(v: unknown): string[] | undefined {
 }
 
 export interface SessionStore {
-  /** Persist a newly-started session. */
-  start(session: Session): Promise<void>;
+  /** Persist a new session. An allowed, active sign-in may atomically replace
+   *  active sessions on exactly its tenant/device; returns the ended IDs.
+   *  Non-allow outcomes never replace anything. Raw fixture seeding opts out. */
+  start(session: Session, options?: { replaceActive: boolean }): Promise<string[]>;
   /** A session by id (only within the tenant), with expiry applied as of nowMs. */
   get(tenantId: string, id: string, nowMs: number): Promise<Session | null>;
   /** Extend an ACTIVE, unexpired session's TTL; returns the refreshed session, or
@@ -107,8 +109,23 @@ const KNOWN_STATUSES: ReadonlySet<string> = new Set<SessionStatus>(["active", "e
 export class InMemorySessionStore implements SessionStore {
   private byId = new Map<string, Session>();
 
-  async start(session: Session): Promise<void> {
-    this.byId.set(session.id, stored(session));
+  async start(session: Session, options?: { replaceActive: boolean }): Promise<string[]> {
+    // Copy before changing anything; a malformed record must leave predecessors alone.
+    const next = stored(session);
+    if (options?.replaceActive && this.byId.has(next.id)) return [];
+    const replaced: string[] = [];
+    // No await between the read and write: concurrent starts and refreshes cannot
+    // slip into a partly-completed replacement in this process.
+    if (options?.replaceActive && next.outcome === "allow" && next.status === "active") {
+      for (const [id, current] of this.byId) {
+        if (current.tenantId === next.tenantId && current.deviceRef === next.deviceRef && current.status === "active") {
+          this.byId.set(id, { ...current, status: "ended" });
+          replaced.push(id);
+        }
+      }
+    }
+    this.byId.set(next.id, next);
+    return replaced.sort();
   }
 
   async get(tenantId: string, id: string, nowMs: number): Promise<Session | null> {
@@ -330,19 +347,49 @@ export class PostgresSessionStore implements SessionStore {
     };
   }
 
-  async start(s: Session): Promise<void> {
+  async start(s: Session, options?: { replaceActive: boolean }): Promise<string[]> {
     await this.ensureReady();
-    await this.pool.query(
-      `INSERT INTO public.sessions
-         (id, tenant_id, identity_ref, device_ref, workflow_key, status, outcome, decision_id, created_at, last_seen_at, expires_at,
-          reason_codes, evidence_snapshot_id)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12::jsonb,$13)
-       ON CONFLICT (id) DO NOTHING`,
-      [s.id, s.tenantId, s.identityRef, s.deviceRef, s.workflowKey, s.status, s.outcome, s.decisionId, s.createdAt, s.lastSeenAt, s.expiresAt,
-        // Absent stays SQL NULL (never "" or "[]"), so it reads back absent.
-        s.reasonCodes !== undefined ? JSON.stringify(s.reasonCodes) : null,
-        s.evidenceSnapshotId ?? null],
-    );
+    const replace = options?.replaceActive && s.outcome === "allow" && s.status === "active";
+    const client = replace ? await this.pool.connect() : this.pool;
+    try {
+      if (replace) {
+        // READ COMMITTED takes a fresh statement snapshot AFTER waiting for the
+        // other start. Row locks alone cannot serialize the first two starts on
+        // an empty device. The tuple is unambiguous; a hash collision only waits.
+        await client.query("BEGIN ISOLATION LEVEL READ COMMITTED");
+        await client.query("SET LOCAL search_path = pg_catalog, pg_temp");
+        await client.query("SET LOCAL row_security = off");
+        await client.query("SELECT pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended($1, 0))", [JSON.stringify(["session-start", s.tenantId, s.deviceRef])]);
+      }
+      const inserted = await client.query(
+        `INSERT INTO public.sessions
+           (id, tenant_id, identity_ref, device_ref, workflow_key, status, outcome, decision_id, created_at, last_seen_at, expires_at,
+            reason_codes, evidence_snapshot_id)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12::jsonb,$13)
+         ON CONFLICT (id) DO NOTHING RETURNING id`,
+        [s.id, s.tenantId, s.identityRef, s.deviceRef, s.workflowKey, s.status, s.outcome, s.decisionId, s.createdAt, s.lastSeenAt, s.expiresAt,
+          // Absent stays SQL NULL (never "" or "[]"), so it reads back absent.
+          s.reasonCodes !== undefined ? JSON.stringify(s.reasonCodes) : null,
+          s.evidenceSnapshotId ?? null],
+      );
+      let replaced: string[] = [];
+      // Inserting nothing is a retry, not a reason to end the current session.
+      // Insertion and replacement commit together; any failure rolls both back.
+      if (replace && inserted.rowCount === 1) {
+        const ended = await client.query(
+          "UPDATE ONLY public.sessions SET status = 'ended' WHERE tenant_id = $1 AND device_ref = $2 AND status = 'active' AND id <> $3 RETURNING id",
+          [s.tenantId, s.deviceRef, s.id],
+        );
+        replaced = ended.rows.map((row: { id: string }) => row.id).sort();
+      }
+      if (replace) await client.query("COMMIT");
+      return replaced;
+    } catch (err) {
+      if (replace) await client.query("ROLLBACK").catch(() => {});
+      throw err;
+    } finally {
+      if (replace) client.release();
+    }
   }
 
   async get(tenantId: string, id: string, nowMs: number): Promise<Session | null> {

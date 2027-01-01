@@ -35,6 +35,17 @@ The persistence layer (audit ledger, decision + evidence store, session store) i
 persist to Postgres and survive a restart. With it unset, the API runs entirely
 in-memory (the fixture-safe default used by the public build and CI).
 
+An allowed `POST /v1/sessions/start` ends older active sessions on the same tenant
+and device, including another worker's session. It retains their rows and decisions
+and writes `session.end` with `superseded_by_new_sign_in` and the replacement
+session ID. Non-allow attempts are recorded as ended and do not replace sessions.
+Concurrent allowed starts
+are serialized by the store, including across server instances using Postgres.
+The device reference is still caller-supplied; this does not prove device possession.
+Session persistence and audit append remain separate writes: a crash between them
+can leave a committed replacement without its audit row. An HTTP response lost after
+commit also cannot undo that committed replacement.
+
 ## Environment variables
 
 | Variable | Purpose | Default |

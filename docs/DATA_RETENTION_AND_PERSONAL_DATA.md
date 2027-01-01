@@ -95,7 +95,7 @@ designed. DR-003's 90-day figure is the **intended** default, not an implemented
 one. No data-subject-request (DSAR) procedure exists.
 
 Session **expiry** exists, is enforced LAZILY, and is not retention: the API
-answers with `expired` for a lapsed session, but the stored `status` is only
+answers with `expired` for a lapsed session, but the stored expiry status is only
 rewritten when that session is next read (`withExpiry` inside
 `PostgresSessionStore.get()`, `lib/persistence/src/session-store.ts`) — no
 timer or database job touches an unread row, so a direct database report can

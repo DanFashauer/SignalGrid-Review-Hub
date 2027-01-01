@@ -3516,10 +3516,11 @@ async function run() {
       stdio: ["ignore", "ignore", "inherit"],
     });
     // The same stub behind a door that can be shut: a server that has read once, and whose next
-    // read fails, stops saying "live". Started first because the shortest refresh is 30 seconds.
+    // read is refused (an expired token), stops saying "live" and shows it on the connector, until
+    // the door opens again. Started first because the shortest refresh is 30 seconds.
     let doorShut = false;
     const door = netCreateHttpServer((httpReq, httpRes) => {
-      if (doorShut) { httpRes.writeHead(500).end("{}"); return; }
+      if (doorShut) { httpRes.writeHead(401).end(JSON.stringify({ error: { message: "the-source-said-this" } })); return; }
       graphStub.emit("request", httpReq, httpRes);
     });
     const DOOR_PORT = await freePort("127.0.0.1");
@@ -3536,16 +3537,32 @@ async function run() {
       headers: { authorization: `Bearer ${ESTATE_OWNER}`, "content-type": "application/json" },
       body: JSON.stringify({ identityRef: "live-user-001", deviceRef: "live-healthy", workflowKey: "shared-device-session" }),
     }).then((r) => r.json()).catch(() => null);
+    const doorShows = async () => {
+      const read = (path) => fetch(`http://localhost:${PORT15}/api${path}`, { headers: { authorization: `Bearer ${ESTATE_OWNER}` } })
+        .then((r) => r.json()).catch(() => null);
+      const connector = (await read("/v1/connectors"))?.connectors?.[0];
+      const runs = (await read(`/v1/connectors/${connector?.id}/sync-runs`))?.syncRuns;
+      const audit = JSON.stringify((await read("/v1/audit")) ?? null);
+      return { status: connector?.status, at: connector?.lastSyncAt, runs: runs?.length, missed: audit.split("Estate posture NOT refreshed").length - 1, leaks: audit.includes("the-source-said-this") };
+    };
     const doorRun = (async () => {
       const up = await waitReady(PORT15);
       const first = await askDoor();
+      const before = await doorShows();
       doorShut = true;
       let last = first;
       for (let i = 0; i < 90 && last?.basis === "live"; i++) {
         await new Promise((r) => setTimeout(r, 500));
         last = await askDoor();
       }
-      return { up, first, last };
+      const shut = await doorShows();
+      doorShut = false;
+      let healed = last;
+      for (let i = 0; i < 90 && healed?.basis !== "live"; i++) {
+        await new Promise((r) => setTimeout(r, 500));
+        healed = await askDoor();
+      }
+      return { up, first, last, healed, before, shut, after: await doorShows() };
     })();
     // The same again for one PERSON: allowed on a colleague's device until a refresh reads them as high risk.
     let flagged = false;
@@ -3644,6 +3661,13 @@ async function run() {
       doorSaw.up && doorSaw.first?.assist === "allow" && doorSaw.first?.basis === "live");
     check(`estate basis: when its next read fails it still answers, and no longer says live (got ${doorSaw.last?.assist}/${doorSaw.last?.basis})`,
       doorSaw.last?.assist === "allow" && doorSaw.last?.basis === "unknown");
+    const { before: readOnce, shut: refused, after: readAgain } = doorSaw;
+    check(`estate outage: a refused read shows on the connector, its last real read time and its runs as they were (${JSON.stringify([readOnce, refused])})`,
+      readOnce.status === "healthy" && refused.status === "degraded" && Boolean(readOnce.at) && refused.at === readOnce.at && readOnce.runs > 0 && refused.runs === readOnce.runs);
+    check("estate outage: the audit log tells it once, without the source's own words",
+      readOnce.missed === 0 && refused.missed === 1 && readAgain.missed === 1 && !refused.leaks && !readAgain.leaks);
+    check(`estate outage: the next good read makes the connector healthy again and the answer live (${JSON.stringify(readAgain)}, got ${doorSaw.healed?.assist}/${doorSaw.healed?.basis})`,
+      readAgain.status === "healthy" && readAgain.at > readOnce.at && readAgain.runs === readOnce.runs + 1 && doorSaw.healed?.assist === "allow" && doorSaw.healed?.basis === "live");
     graphStubSaw.length = 0;
     graphStubAuth.length = 0;
 

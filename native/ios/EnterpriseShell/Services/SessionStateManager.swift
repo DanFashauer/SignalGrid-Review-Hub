@@ -34,6 +34,8 @@ final class SessionStateManager: ObservableObject, BadgeReaderProviderDelegate, 
     private var pendingReplayBadgeId: String?
     private var activityTimer: Timer?
     private var timeoutTimer: Timer?
+    /// The last touch, on a clock that goes on while the phone sleeps. Main thread only.
+    private var idle = IdleLimit()
     private let timeoutGracePeriod: TimeInterval = 5.0
     
     // MARK: - Initialization
@@ -140,6 +142,7 @@ final class SessionStateManager: ObservableObject, BadgeReaderProviderDelegate, 
         case .activeSession:
             stopActivityTimer()
             stopTimeoutTimer()
+            idle.stop()
         default:
             break
         }
@@ -190,6 +193,8 @@ final class SessionStateManager: ObservableObject, BadgeReaderProviderDelegate, 
             
         case .activeSession:
             startActivityTimer()
+            idle.start(limit: UserDefaults.standard.object(forKey: "idle_timeout") as? TimeInterval ?? 300.0,
+                       now: IdleLimit.now())
             startTimeoutTimer()
             // Authenticated → release the kiosk so the device is usable normally
             // (still constrained to admin-configured apps/policy via MDM).
@@ -819,18 +824,18 @@ final class SessionStateManager: ObservableObject, BadgeReaderProviderDelegate, 
         Task { await self.checkSessionTimeout() }
     }
 
+    /// Wakes the app when the time without a touch is used up. It only asks: `idle` decides,
+    /// because a timer stands still while the phone sleeps.
     private func startTimeoutTimer() {
-        let timeout = UserDefaults.standard.object(forKey: "idle_timeout") as? TimeInterval ?? 300.0
-
-        // Main run loop, same reasoning as startActivityTimer: this is reached from
-        // the private state queue AND from userDidInteract (any thread); a timer
-        // scheduled on a run-loop-less GCD worker never fires, which here means the
-        // idle timeout silently never expires (review finding).
+        // Main run loop, same reasoning as startActivityTimer: a timer scheduled on a
+        // run-loop-less GCD worker never fires, which here means the idle timeout
+        // silently never expires (review finding).
         DispatchQueue.main.async { [weak self] in
-            guard let self = self else { return }
+            guard let self = self, self.currentState == .activeSession else { return }
             self.timeoutTimer?.invalidate()
-            self.timeoutTimer = Timer.scheduledTimer(withTimeInterval: timeout, repeats: false) { [weak self] _ in
-                self?.handleSessionTimeout()
+            self.timeoutTimer = Timer.scheduledTimer(withTimeInterval: self.idle.remaining(now: IdleLimit.now()), repeats: false) { [weak self] _ in
+                guard let self = self, !self.endIfLeftTooLong() else { return }
+                self.startTimeoutTimer()
             }
         }
     }
@@ -842,22 +847,39 @@ final class SessionStateManager: ObservableObject, BadgeReaderProviderDelegate, 
         }
     }
     
-    private func handleSessionTimeout() {
-        AuditLogger.shared.log(event: .sessionTimeout, metadata: nil)
-        endSession(userInitiated: false)
+    /// Ends the session when nobody has touched the phone for too long, sleep included.
+    /// True when it is over: nothing of it may be shown any more. Call on the main thread.
+    @discardableResult
+    func endIfLeftTooLong() -> Bool {
+        guard currentState == .activeSession, idle.remaining(now: IdleLimit.now()) <= 0 else { return false }
+        if !isTerminating {
+            AuditLogger.shared.log(event: .sessionTimeout, metadata: nil)
+            endSession(userInitiated: false)
+        }
+        return true
     }
 
     /// Reset the inactivity timeout in response to genuine user interaction.
     /// The 60s activity heartbeat deliberately does NOT call this — otherwise the
     /// session could never idle-out. Wired to real touches via SessionWindow.
-    func userDidInteract() {
-        guard currentState == .activeSession else { return }
+    ///
+    /// A touch after the limit ends the session instead: on a phone that just woke, it can
+    /// arrive before any other check. False then, and the touch must not reach the old screen.
+    @discardableResult
+    func userDidInteract() -> Bool {
+        guard currentState == .activeSession else { return true }
+        guard idle.touch(now: IdleLimit.now()) else {
+            endIfLeftTooLong()
+            return false
+        }
         startTimeoutTimer()
+        return true
     }
     
     // MARK: - Session Validation
     
     func checkSessionTimeout() async {
+        if await MainActor.run(body: { self.endIfLeftTooLong() }) { return }
         guard isSessionActive else { return }
         
         if let expiresAt = currentSession?.expiresAt,
@@ -868,6 +890,8 @@ final class SessionStateManager: ObservableObject, BadgeReaderProviderDelegate, 
     }
     
     func validateActiveSession() async {
+        // First: a session nobody touched for too long is ended, never refreshed.
+        if await MainActor.run(body: { self.endIfLeftTooLong() }) { return }
         guard isSessionActive else { return }
         
         // Check if token needs refresh

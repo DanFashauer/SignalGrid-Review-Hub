@@ -2619,8 +2619,8 @@ async function run() {
       const startRow = (auditFBody?.events ?? []).find((e) => e.type === "session.start" && e.subject === startedFBody?.session?.id);
       check("session start audit: the durable server starts a session and serves its session.start row",
         bootedF.up === true && startedF.status === 200 && typeof startedFBody?.session?.id === "string" && startRow !== undefined);
-      // workflowKey is not asserted: the ledger's redactor matches any meta key containing
-      // "key", so the row stores it as "[REDACTED]" (reported on #154, not changed here).
+      // The exact workflowKey field is public routing metadata; the outcome matrix
+      // below checks that the durable ledger keeps it readable (#2098).
       check("session start audit: the row keeps deviceRef and outcome",
         startRow?.ledgerRecord?.meta?.deviceRef === "ipad-ward-01" &&
         startRow?.ledgerRecord?.meta?.outcome === startedFBody?.decision?.outcome);
@@ -2629,6 +2629,34 @@ async function run() {
         JSON.stringify(startRow?.ledgerRecord?.meta?.reasonCodes) === JSON.stringify(startedFBody.decision.reasonCodes) &&
         typeof startedFBody?.decision?.evidenceSnapshotId === "string" &&
         startRow?.ledgerRecord?.meta?.evidenceSnapshotId === startedFBody.decision.evidenceSnapshotId);
+
+      for (const [identityRef, deviceRef, outcome] of [
+        ["nurse.compliant", "ipad-ward-01", "allow"],
+        ["nurse.stale", "ipad-ward-03", "step_up"],
+        ["nurse.noncompliant", "ipad-ward-02", "restrict"],
+        ["nurse.badge_forced", "ipad-badge-02", "deny"],
+      ]) {
+        const response = await fetch(`http://localhost:${PORT7F}/api/v1/sessions/start`, {
+          method: "POST",
+          headers: { authorization: `Bearer ${KEYS.operator}`, "content-type": "application/json" },
+          body: JSON.stringify({ identityRef, deviceRef, workflowKey: "clinical-session", ttlSeconds: 600 }),
+        });
+        const body = await response.json().catch(() => null);
+        const decisionId = body?.decision?.decisionId;
+        check(`session start audit (${outcome}): the fixture returns its expected outcome and a nonempty decision id`,
+          response.status === 200 && body?.decision?.outcome === outcome &&
+          typeof decisionId === "string" && decisionId.trim() !== "");
+        const audit = await getAudit(PORT7F);
+        const auditBody = await audit.json().catch(() => null);
+        const row = (auditBody?.events ?? []).find((event) =>
+          event.type === "session.start" && event.ledgerRecord?.meta?.decisionId === decisionId);
+        check(`session start audit (${outcome}): the decision locates a row with readable workflowKey and the session subject`,
+          audit.status === 200 && typeof decisionId === "string" && decisionId.trim() !== "" &&
+          row?.ledgerRecord?.meta?.workflowKey === "clinical-session" &&
+          typeof body?.session?.id === "string" && body.session.id.trim() !== "" &&
+          row?.subject === body.session.id);
+      }
+
       // SESSION START SAVES ITS GATING DECISION (#155): on the durable server the
       // session's decisionId must resolve at GET /v1/decisions/:id and /evidence in its
       // own tenant (the real-Postgres twin lives in proof:decision-store-pg).

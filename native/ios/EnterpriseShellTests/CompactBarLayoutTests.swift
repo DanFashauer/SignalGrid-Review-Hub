@@ -1,3 +1,5 @@
+// SwiftPM scans this directory for the logic suite; layout runs in its Xcode bundle.
+#if canImport(UIKit) && !SWIFT_PACKAGE
 import XCTest
 import UIKit
 
@@ -71,3 +73,4 @@ final class CompactBarLayoutTests: XCTestCase {
         XCTAssertEqual(heights.reduce(0, +), 874, accuracy: 0.5)
     }
 }
+#endif

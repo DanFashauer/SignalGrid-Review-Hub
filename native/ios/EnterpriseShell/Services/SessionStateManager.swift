@@ -216,6 +216,13 @@ final class SessionStateManager: ObservableObject, BadgeReaderProviderDelegate, 
             }
             
         case .activeSession:
+            // Here, because the time limit can still refuse the session until now. No user id:
+            // this log stays on a shared phone after the session. The server's own record says
+            // who held the session with this id.
+            AuditLogger.shared.log(event: .sessionStarted, metadata: [
+                "sessionId": currentSession?.sessionId ?? "unknown",
+                "persona": currentSession?.persona.roleName ?? "unknown"
+            ])
             startActivityTimer()
             startTimeoutTimer()
             // Authenticated → release the kiosk so the device is usable normally
@@ -358,16 +365,20 @@ final class SessionStateManager: ObservableObject, BadgeReaderProviderDelegate, 
                 additionalData: startSessionResponse.expiresAt.map { ["expiresAt": ISO8601Wire.string($0)] }
             )
             
-            let authResult: AuthenticationResult
-            if let provider = identityProvider {
-                authResult = try await provider.authenticate(credentials: credentials, persona: persona)
-            } else {
+            guard let provider = identityProvider else {
                 // FLAGGED (get-it-building): OIDCAuthService returns OIDCTokenResult,
                 // which is NOT adapted to AuthenticationResult here — assigning it was a
                 // type error. Rather than guess the mapping, fail closed and require a
                 // configured identity provider. TODO: add an OIDCTokenResult ->
                 // AuthenticationResult adapter to restore this legacy fallback.
                 throw SessionError.authenticationFailed("No identity provider configured")
+            }
+            let authResult: AuthenticationResult
+            do {
+                authResult = try await provider.authenticate(credentials: credentials, persona: persona)
+            } catch {
+                await endUnused(startSessionResponse.controlPlaneSessionId)
+                throw error
             }
             
             // Create session data. The id is the CONTROL PLANE's session id when it
@@ -385,21 +396,16 @@ final class SessionStateManager: ObservableObject, BadgeReaderProviderDelegate, 
             )
             
             // In one step on the main thread, so that the sign-in cannot be dropped in between.
-            let (taken, nobodyElse) = await MainActor.run { () -> (Bool, Bool) in
-                guard self.attempt.isRunning(number) else { return (false, self.currentState == .lockedIdle) }
+            let taken = try await MainActor.run { () throws -> Bool in
+                guard self.attempt.isRunning(number) else { return false }
+                try provider.keep(authResult)
                 self.currentSession = session
                 AuditLogger.shared.currentSessionId = session.sessionId
                 self.transition(to: .provisioning)
-                return (true, false)
+                return true
             }
             if !taken {
-                // With the next person already signing in, the provider holds their tokens:
-                // then only the server's session is closed.
-                if nobodyElse {
-                    try? await endRemotely(session, reason: .timeout)
-                } else {
-                    await endUnused(startSessionResponse.controlPlaneSessionId)
-                }
+                try? await endRemotely(session, reason: .timeout)
             }
 
         } catch {
@@ -507,8 +513,8 @@ final class SessionStateManager: ObservableObject, BadgeReaderProviderDelegate, 
             // dropped while the apps opened. In an UNSIGNED simulator build the keychain has no
             // entitlement and returns errSecMissingEntitlement (-34018); don't let that abort the
             // demo lifecycle (real/signed builds persist normally).
-            let kept = try await MainActor.run { () throws -> Bool in
-                guard self.attempt.isRunning(number) else { return false }
+            try await MainActor.run {
+                guard self.attempt.isRunning(number) else { return }
                 #if targetEnvironment(simulator)
                 if DemoMode.isEnabled {
                     try? KeychainService.shared.saveSession(session)
@@ -519,17 +525,8 @@ final class SessionStateManager: ObservableObject, BadgeReaderProviderDelegate, 
                 try KeychainService.shared.saveSession(session)
                 #endif
                 self.transition(to: .activeSession)
-                return true
             }
-            guard kept else { return }
 
-            // No user id: this log stays on a shared phone after the session. The
-            // server's own record says who held the session with this id.
-            AuditLogger.shared.log(event: .sessionStarted, metadata: [
-                "sessionId": session.sessionId,
-                "persona": session.persona.roleName
-            ])
-            
         } catch {
             guard await isRunning(number) else { return }
             AuditLogger.shared.log(event: .sessionProvisioningFailed, metadata: [
@@ -607,7 +604,7 @@ final class SessionStateManager: ObservableObject, BadgeReaderProviderDelegate, 
             "The sign-in took too long. Tap your badge again."))
     }
 
-    /// The server opened a session for a sign-in that is over.
+    /// The server opened a session for a sign-in that is over or was refused.
     private func endUnused(_ sessionId: String?) async {
         guard let sessionId else { return }
         _ = try? await BackendService.shared.endSession(sessionId: sessionId, reason: .timeout)

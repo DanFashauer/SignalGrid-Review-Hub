@@ -123,6 +123,20 @@ test("a good answer: the status text names the counts and the alert is silent", 
   assert.equal(page.alert, "");
 });
 
+// The row already said "unknown" for such a time, while the status text read
+// "Invalid Date", or a clock time from a day the feed never named.
+test("a received time that is not known reads unknown in the status text, as in the row", async () => {
+  for (const receivedAt of ["not a date", "", null, "2026-02-31"]) {
+    const page = await draw(true, (client) =>
+      client.setQueryData(KEY, { signals: [{ ...FEED.signals[0], receivedAt }] }));
+    assert.match(page.status ?? "", /on device-1, received unknown\.$/, JSON.stringify(receivedAt));
+    assert.match(page.html, />unknown<\/span>/, JSON.stringify(receivedAt));
+  }
+  const good = await draw(true, load);
+  const clock = new Date(FEED.signals[0].receivedAt).toLocaleTimeString();
+  assert.ok(good.status?.endsWith(`received ${clock}.`), good.status);
+});
+
 test("offline with an earlier answer: the list stays, so its counts stay", async () => {
   const page = await draw(false, load);
   assert.match(page.html, /Offline: these signals may be out of date\./);

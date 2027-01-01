@@ -2,10 +2,9 @@
 # =============================================================================
 # SignalGrid — the Mac lane's automatic tick. Runs WITHOUT a person and WITHOUT a
 # Claude session, from launchd (scripts/mac/install-launchd.sh); the interval is the
-# installer's (default 5 min). A short interval picks up queued sim requests fast; to
-# keep protected mail PRs paced, an unchanged outcome gets a two-hour keepalive.
-# A changed outcome is submitted immediately. The work poll remains five minutes;
-# canonical delivery is pending until the PR passes its checks and merges.
+# installer's (default 5 min). A short interval picks up queued sim requests fast. The
+# sign of life goes to the branch signal/mac-lane-tick without a pull request: at once
+# when the outcome changed, else every 30 minutes (sign_of_life below, #1543).
 #
 #   bash scripts/mac/lane-tick.sh            # one tick, prints what it did
 #   bash scripts/mac/lane-tick.sh --dry-run  # say what would run, run nothing
@@ -328,6 +327,54 @@ append_host_health_state() {
   esac
 }
 
+# The sign of life goes to its own branch on GitHub (#1543): one ordinary commit on top of the last,
+# never forced, with no pull request and no wait for a confirmation. As a file on mainline it was
+# late 10 times in 10 days while the Mac worked, because each one had to land first. The branch is
+# the only memory: what was sent last is read from it, so a sign that got lost never stops the next.
+# It holds this one file, so a push there starts no workflow. Due when the result changed or the
+# last one is 30 minutes old. Returns 1 only when origin is not GitHub: then the older route below
+# runs. A failure is said and tried again at the next tick.
+# ponytail: one small commit per sign, about 50 a day; start the branch anew if a fetch gets slow.
+sign_of_life() {
+  case "$(git -C "$EXECUTION_ROOT" config --get remote.origin.url)" in
+    git@github.com:*|ssh://git@github.com/*|https://github.com/*) ;;
+    *) return 1 ;;
+  esac
+  local ref=refs/heads/signal/mac-lane-tick file=artifacts/agent-heartbeats/mac-lane-tick.json
+  local head last="" text id rc
+  _sol_git() { GIT_TERMINAL_PROMPT=0 sg_run_bounded 120 git -C "$EXECUTION_ROOT" "$@" 8<&-; }
+  head="$(_sol_git ls-remote --exit-code origin "$ref" 2>/dev/null)"; rc=$?
+  head="${head%%[[:space:]]*}"
+  if [ "$rc" = 0 ] && _sol_git fetch -q --no-tags --no-write-fetch-head origin "$ref" 2>/dev/null; then
+    last="$(_sol_git show "$head:$file" 2>/dev/null)"
+  elif [ "$rc" != 2 ]; then
+    say "WARN sign of life not sent: the branch could not be read; next tick tries again"; return 0
+  fi
+  # The branch is public: no local path in the text.
+  if ! text="$(node -e '
+    const [result, last] = process.argv.slice(1), now = Date.now();
+    const clean = result.replace(/(?:\/Users|\/home|\/private|\/var|\/tmp)\/[^\s;,)\]]*/g, "(local path)");
+    let was = {}; try { was = JSON.parse(last) ?? {}; } catch {}
+    const age = now - Date.parse(was.firedAt);
+    if (was.result === clean && age >= 0 && age < 30 * 60_000) process.exit(0);
+    console.log(JSON.stringify({ firedAt: new Date(now).toISOString(), result: clean }, null, 2));
+  ' "$RESULT" "$last" 8<&-)"; then
+    say "WARN sign of life not sent: its text could not be written; next tick tries again"; return 0
+  fi
+  if [ -z "$text" ]; then say "sign of life unchanged, sent <30m ago"; return 0; fi
+  if id="$(printf '%s\n' "$text" | git -C "$EXECUTION_ROOT" hash-object -w --stdin)" \
+    && id="$(printf '100644 blob %s\t%s\n' "$id" mac-lane-tick.json | git -C "$EXECUTION_ROOT" mktree)" \
+    && id="$(printf '040000 tree %s\t%s\n' "$id" agent-heartbeats | git -C "$EXECUTION_ROOT" mktree)" \
+    && id="$(printf '040000 tree %s\t%s\n' "$id" artifacts | git -C "$EXECUTION_ROOT" mktree)" \
+    && id="$(git -C "$EXECUTION_ROOT" commit-tree "$id" ${head:+-p "$head"} -m "mac-lane-tick: sign of life")" \
+    && _sol_git push -q origin "$id:$ref" >/dev/null 2>&1; then
+    say "sign of life sent: $RESULT"
+  else
+    say "WARN sign of life not sent: the push did not go through; next tick tries again"
+  fi
+  return 0
+}
+
 heartbeat() {
   if [ -n "${TICK_RECOVERED:-}" ]; then RESULT="$RESULT; recovered: $TICK_RECOVERED"; fi
   # A cause refused past its retry cap is held; say so on every heartbeat (DR-054).
@@ -350,6 +397,7 @@ heartbeat() {
     fi
   fi
   if [ "$DRY" = "1" ]; then say "dry-run: would heartbeat: $RESULT"; return 0; fi
+  if sign_of_life; then return 0; fi
 
   _hb_hold() {
     say "RAISED HAND: $1; READBACK ONLY, no submission (see docs/LANE_COORDINATION.md, held deliveries)"

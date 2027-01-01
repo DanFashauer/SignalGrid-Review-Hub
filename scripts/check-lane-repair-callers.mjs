@@ -800,3 +800,53 @@ frozen('GC15','a link that takes the place of the count file just before the mov
  const kept=keptFiles(c);assert.equal(kept.length,1);
  assert.ok(lstatSync(kept[0]).isSymbolicLink());assert.equal(readFileSync(target,'utf8'),DROPPED);
 });
+
+// ── The sign of life goes to its own branch (#1543). Real git against a bare repository; GitHub's address is only mapped to it. ──
+function signFixture(f,{url='git@github.com:DanFashauer/SignalGrid-Review-Hub.git'}={}) {
+ const bare=join(f.parent,'github.git'),ref='refs/heads/signal/mac-lane-tick',file='artifacts/agent-heartbeats/mac-lane-tick.json';
+ f.git(['init','-q','--bare',bare]);
+ if(spawnSync(GIT,['-C',f.root,'remote'],{env:f.env,encoding:'utf8'}).stdout.split('\n').includes('origin'))f.git(['remote','remove','origin']);
+ f.git(['remote','add','origin',url]);f.git(['config',`url.${bare}.insteadOf`,url]);
+ const text=readFileSync(join(SOURCE,'scripts/mac/lane-tick.sh'),'utf8'),cut=(name,from=text.indexOf('\n'+name+'() {')+1)=>{assert.ok(from>0,name+' required');return text.slice(from,text.indexOf('\n}\n',from)+3);};
+ const realGit={...f.env,PATH:f.env.PATH.split(':').slice(1).join(':')}; // without the fixture's stand-ins
+ const sh=(result,before='')=>{
+  const script=join(f.parent,'sign-'+(++serial)+'.sh'),called=join(f.parent,'old-route');
+  put(script,`set -u\nEXECUTION_ROOT=${quote(f.root)}\nRECORD_DIR=${quote(f.store)}\nDRY=0\nRESULT=${quote(result)}\nESTATE_RESULT=/nonexistent\nHB_LAST_ATTEMPT=${quote(join(f.store,'.sg-last-heartbeat-attempt'))}\nHB_LAST_RESULT=${quote(join(f.store,'.sg-last-heartbeat-result'))}\nSTAMP=20261101T010000Z\nQUIET_HEARTBEAT_MIN=120\nsay(){ printf '%s\\n' "$1"; }\nappend_unread_state(){ :; }\nappend_raised_hands_state(){ :; }\nappend_host_health_state(){ :; }\ntick_record(){ : > ${quote(called)}; return 1; }\n${cut('sg_run_bounded')}\n${cut('sign_of_life')}\n${cut('heartbeat').replace(/\n {2}if _hb_caps=[\s\S]*?\n {2}fi\n/,'\n')}\n${before}\nheartbeat\n`);
+  const r=spawnSync('/bin/bash',[script],{cwd:f.root,env:realGit,encoding:'utf8',timeout:60_000});
+  return {out:r.stdout+r.stderr,status:r.status,old:existsSync(called)};
+ };
+ const show=(...a)=>{const r=spawnSync(GIT,['--git-dir',bare,...a],{env:f.env,encoding:'utf8'});return r.status===0?r.stdout.trim():null;};
+ return {sh,bare,ref,show,count:()=>Number(show('rev-list','--count',ref)??0),last:()=>JSON.parse(show('show',`${ref}:${file}`)),files:()=>show('ls-tree','-r','--name-only',ref),
+  age(minutes){const at=new Date(Date.now()-minutes*60_000).toISOString(),blob=spawnSync(GIT,['--git-dir',bare,'hash-object','-w','--stdin'],{env:f.env,encoding:'utf8',input:JSON.stringify({firedAt:at,result:this.last().result})}).stdout.trim();
+   let id=`100644 blob ${blob}\tmac-lane-tick.json`;for(const dir of ['agent-heartbeats','artifacts',null]){id=spawnSync(GIT,['--git-dir',bare,'mktree'],{env:f.env,encoding:'utf8',input:id+'\n'}).stdout.trim();if(dir)id=`040000 tree ${id}\t${dir}`;}
+   show('update-ref',ref,show('commit-tree',id,'-p',show('rev-parse',ref),'-m','older'));}};
+}
+frozen('SL01','the first sign makes the branch with this one file; the second goes on top although nothing confirmed the first',f=>{
+ const s=signFixture(f),first=s.sh('quiet');assert.equal(first.status,0,first.out);assert.equal(s.count(),1,first.out);assert.equal(s.files(),'artifacts/agent-heartbeats/mac-lane-tick.json');
+ assert.deepEqual(Object.keys(s.last()),['firedAt','result']);assert.ok(Math.abs(Date.now()-Date.parse(s.last().firedAt))<60_000);
+ const one=s.show('rev-parse',s.ref);s.sh('acted: sim run');assert.equal(s.count(),2);assert.equal(s.last().result,'acted: sim run');assert.equal(s.show('rev-parse',s.ref+'^'),one,'on top, never forced');
+});
+frozen('SL02','the same result waits 30 minutes, then goes again',f=>{
+ const s=signFixture(f);s.sh('quiet');assert.match(s.sh('quiet').out,/unchanged/);assert.equal(s.count(),1);
+ s.age(29);s.sh('quiet');assert.equal(s.count(),2,'29 minutes: nothing new');s.age(31);s.sh('quiet');assert.equal(s.count(),4,'31 minutes: sent');
+ s.age(-60);s.sh('quiet');assert.equal(s.count(),6,'a time in the future never silences the Mac');
+});
+frozen('SL03','an old attempt that is still open, or broken, stops nothing and stays as it is',f=>{
+ const s=signFixture(f),p=join(f.store,'.sg-last-heartbeat-attempt');put(p,'not an attempt');
+ const r=s.sh('quiet');assert.equal(s.count(),1,r.out);assert.equal(r.old,false);assert.ok(!r.out.includes('RAISED HAND'));assert.equal(readFileSync(p,'utf8'),'not an attempt');
+});
+frozen('SL04','a server that cannot be read, or refuses the push, is said and tried again; nothing goes the old way',f=>{
+ const s=signFixture(f);f.git(['config','--unset-all',`url.${s.bare}.insteadOf`]);f.git(['config',`url.${join(f.parent,'nowhere.git')}.insteadOf`,'git@github.com:DanFashauer/SignalGrid-Review-Hub.git']);
+ let r=s.sh('quiet');assert.match(r.out,/WARN sign of life not sent/);assert.equal(r.old,false);assert.equal(r.status,0);
+ f.git(['config','--unset-all',`url.${join(f.parent,'nowhere.git')}.insteadOf`]);f.git(['config',`url.${s.bare}.insteadOf`,'git@github.com:DanFashauer/SignalGrid-Review-Hub.git']);
+ const hook=join(s.bare,'hooks/pre-receive');mkdirSync(dirname(hook),{recursive:true});writeFileSync(hook,'#!/bin/sh\nexit 1\n');chmodSync(hook,0o755);
+ r=s.sh('quiet');assert.match(r.out,/WARN sign of life not sent: the push/);assert.equal(r.old,false);assert.equal(s.count(),0);
+ writeFileSync(hook,'#!/bin/sh\nexit 0\n');s.sh('quiet');assert.equal(s.count(),1,'the next tick gets through');
+});
+frozen('SL05','no local path reaches the public branch, and quotes stay text',f=>{
+ const s=signFixture(f);s.sh(`failed: "x" in /Users/someone/Public/a.log; host=ok $(id) 'y'`);
+ assert.equal(s.last().result,`failed: "x" in (local path); host=ok $(id) 'y'`);
+});
+frozen('SL06','with an origin that is not GitHub the older route runs and the branch stays away',f=>{
+ const s=signFixture(f,{url:'git@gitlab.com:DanFashauer/signalgrid-review-hub.git'}),r=s.sh('quiet');assert.equal(r.old,true,r.out);assert.equal(s.count(),0);
+});

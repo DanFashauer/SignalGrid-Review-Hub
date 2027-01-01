@@ -35,6 +35,7 @@
 import {
   CoreError,
   SHARED_DEVICE_RULES_V1,
+  SHARED_DEVICE_RULES_V5,
   SignalGridCore,
   type Clock,
   type DockCustodyRecord,
@@ -275,6 +276,11 @@ function main(): void {
 
   // 6. custody events after boot (#248). Reason codes are READ from the policy, never re-encoded.
   const codeOf = (ruleId: string): string => SHARED_DEVICE_RULES_V1.find((r) => r.id === ruleId)!.reasonCode;
+  const codeOfV5 = (ruleId: string): string => SHARED_DEVICE_RULES_V5.find((r) => r.id === ruleId)!.reasonCode;
+  const activeVersionOf = (k: SignalGridCore) => {
+    const policy = k.listPolicies(OWNER).find((p) => p.key === "shared-device-baseline")!;
+    return k.listPolicyVersions(OWNER, policy.id).find((v) => v.id === policy.activeVersionId)!;
+  };
   const custodySpec = (): EstateSpec => ({
     ...spec([healthy]),
     workflows: [{ key: "clinical-session", name: "Clinical session", riskTier: "elevated" }],
@@ -285,6 +291,18 @@ function main(): void {
       credentialRef: "fixture:no-credential",
     },
   });
+  ok("a posture-only estate keeps V4 active", activeVersionOf(core).id.endsWith("_v4"), activeVersionOf(core).id);
+  const beforeBadgeRead = SignalGridCore.fromEstate(steppingClock(), custodySpec());
+  ok("a custody estate activates V5 before its first badge read",
+    activeVersionOf(beforeBadgeRead).id.endsWith("_v5"), activeVersionOf(beforeBadgeRead).id);
+  const missingBadge = beforeBadgeRead.evaluate(OPERATOR, {
+    identityRef: healthy.identity.externalRef,
+    deviceRef: healthy.device.externalRef,
+    workflowKey: "clinical-session",
+  });
+  ok("a configured custody feed without a badge read requires step_up with the policy's badge-unestablished code",
+    missingBadge.outcome === "step_up" && missingBadge.reasonCodes.includes(codeOfV5("badge-unestablished")),
+    `${missingBadge.outcome} ${missingBadge.reasonCodes}`);
   const dockRecord = (badge: DockCustodyRecord["badgeBinding"], observedAt: string): DockCustodyRecord => ({
     deviceRef: healthy.device.externalRef,
     hardwareVendor: "fixture",

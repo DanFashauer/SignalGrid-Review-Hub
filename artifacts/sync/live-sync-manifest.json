@@ -1,5 +1,5 @@
 {
-  "manifestVersion": 114,
+  "manifestVersion": 112,
   "fingerprint": "f8ad0c1b10eeccea2d2d5b6bae0076bbfe199d37955ebc0ae60b46de14e2cb3a",
   "body": {
     "schema": "signalgrid-live-sync-manifest/v1",

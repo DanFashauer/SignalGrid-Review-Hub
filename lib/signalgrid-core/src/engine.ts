@@ -141,9 +141,8 @@ export class SignalGridCore {
     if (!connector) {
       throw new CoreError("not_found", `Estate connector "${id}" not found.`, 404);
     }
-    // The replayable record set moves with the live one, so a later
-    // POST /v1/connectors/:id/sync replays what the estate last reported, not what it
-    // reported at boot.
+    // Fixture-mode manual sync replays the latest report, not the boot report.
+    // Live-mode manual sync refuses; only a caller's source read refreshes it.
     this.fixtureRecords[id] = records;
     const run = runPostureSync(this.store, this.clock, connector, records);
     appendAudit(this.store, {
@@ -538,12 +537,16 @@ export class SignalGridCore {
       return runShiftSync(this.store, this.clock, connector, shift);
     }
     const records = this.fixtureRecords[connector.id] ?? [];
-    // A live-mode connector replays the posture it was BUILT with; nothing here
-    // reaches a network. `runFixtureSync` keeps refusing non-fixture modes for
-    // the public-safe demo core, where every connector is a fixture anyway.
-    return connector.mode === "live"
-      ? runPostureSync(this.store, this.clock, connector, records)
-      : runFixtureSync(this.store, this.clock, connector, records);
+    // Replaying cached records is not a source read and must not stamp a live
+    // connector as freshly synced. Only fixture posture is replayable here.
+    if (connector.mode === "live") {
+      throw new CoreError(
+        "connector_unavailable",
+        "A manual sync does not read the source. A live connector is read by the timed refresh.",
+        503,
+      );
+    }
+    return runFixtureSync(this.store, this.clock, connector, records);
   }
 
   /**

@@ -140,7 +140,7 @@ XML
 # The token the phone presents. Read it from the file; it is never printed.
 openssl rand -hex 32 > "$DIR/token"
 
-node "$HERE/iphone-way-front.mjs" "$DIR" "$ADDRESS" "$PORT" "$MINUTES" "$ANSWER" &
+node "$HERE/iphone-way-front.mjs" "$DIR" "$ADDRESS" "$PORT" "$MINUTES" "$ANSWER" "$$" &
 FRONT_PID=$!
 
 for _ in $(seq 1 150); do

@@ -16,7 +16,7 @@ import https from "node:https";
 import { graphData, startGraphStandIn } from "../lib/graph-stand-in.mjs";
 import { freePort, startApiServer } from "../lib/local-server.mjs";
 
-const [dir, address, port, minutes, answer] = process.argv.slice(2);
+const [dir, address, port, minutes, answer, script] = process.argv.slice(2);
 /** Who "Manual login" signs in, the way in for a phone without a badge reader. */
 const PERSON = "badge:MANUAL-OVERRIDE";
 const UUID = /^[0-9A-F]{8}(-[0-9A-F]{4}){3}-[0-9A-F]{12}$/i;
@@ -102,9 +102,8 @@ else {
     front.listen(Number(port), address, () => writeFileSync(`${dir}/ready`, ""));
   }).catch((e) => end(1, e.message));
   setTimeout(() => void end(0), limit);
-  const parent = process.ppid;
   setInterval(() => {
-    if (process.ppid === parent || ending) return;
+    if (process.ppid === Number(script) || ending) return;
     // The script was killed outright, so its own clean-up never ran. It is done here.
     try {
       rmSync(dir, { recursive: true, force: true });

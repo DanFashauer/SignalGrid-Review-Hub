@@ -16,11 +16,12 @@ device and an unknown person get nothing. The first phone that signs in is the p
 run: from then on every question with the token has to come from its network address, so a
 phone that gets a new address needs a new run.
 
-Run on a Mac on 2027-01-01: the same checks, and the app itself over this way in the iPhone
-simulator (iOS 27.0). With the authority trusted it signs in and works, and each of
-`allow`, `step_up`, `restrict` and `deny` shows as it should; without the trust it uses no
-answer and names the invalid certificate. There the trust, the values and the badge were
-given by simulator commands, not by the steps below.
+Run on a Mac on 2027-01-01: the checks of that day (not yet the other network address and
+the script killed outright), and the app itself over this way in the iPhone simulator (iOS
+27.0). With the authority trusted it signs in and works, and each of `allow`, `step_up`,
+`restrict` and `deny` shows as it should; without the trust it uses no answer and names the
+invalid certificate. There the trust, the values and the badge were given by simulator
+commands, not by the steps below.
 
 **Not proven:** it has not run on a real iPhone. The taps below come from Apple's pages
 and have not been tried, and neither has `start-app.sh`.
@@ -32,11 +33,12 @@ pnpm --filter @workspace/api-server run build
 bash scripts/mac/iphone-way.sh      # Ctrl-C stops it and removes everything
 ```
 
-It prints the https address, the profile file, the token file and the command that
-starts the app. It stops by itself after 120 minutes (`SG_PHONE_MINUTES`). If the script is
-killed outright once it is listening, its https front stops everything and removes the folder. If both are killed at
-once, or the Mac loses power, the folder stays: delete `sg-iphone-…` in the temporary folder by
-hand. It holds the server's key and that run's token.
+It prints the https address, the profile file, the token file and the command that starts
+the app. It stops by itself after 120 minutes (`SG_PHONE_MINUTES`). If the script is killed
+outright once it is listening, its https front stops everything and removes the folder. If
+it is killed earlier, if both are killed at once, or if the Mac loses power, the folder can
+stay: delete `sg-iphone-…` in the temporary folder by hand. It can hold keys and that run's
+token.
 
 The server is started the way a customer would start it, and reads its people and
 devices from a stand-in for Microsoft Graph on this Mac. The stand-in holds one device

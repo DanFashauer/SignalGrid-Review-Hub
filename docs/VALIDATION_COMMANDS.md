@@ -13,7 +13,8 @@ pnpm run status -- --write                 # writes docs/STATUS.md: what exists 
 (An earlier version of this block said `node scripts/status-summary.mjs --md > STATUS.md`.
 The script reads only `--full` and `--write` — `grep -n argv scripts/status-summary.mjs` —
 so that line produced an untracked repo-root `STATUS.md` holding the plain report: a
-second, unmanaged copy of a file that has one tracked copy. The same phantom
+second, unmanaged copy of a file that has one tracked copy (`git ls-files | grep 'STATUS\.md$'`
+prints only `docs/STATUS.md`). The same phantom
 flag still sits in the script's own header comment, `scripts/status-summary.mjs:7`.)
 
 Emits one paste-ready report of whether the whole system is consistent and current:

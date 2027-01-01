@@ -162,7 +162,7 @@ if [ "\${2:-}" != "--no-token" ]; then
   DEVICECTL_CHILD_BACKEND_BEARER_TOKEN="\$(cat "$DIR/token")"
   export DEVICECTL_CHILD_BACKEND_BEARER_TOKEN
 fi
-exec xcrun devicectl device process launch --terminate-existing --device "\$1" com.enterprise.shell
+exec xcrun devicectl device process launch --terminate-existing --device "\$1" "\${SHELL_BUNDLE_ID:-com.enterprise.shell}"
 APP
 
 echo "iphone-way: listening on https://$NAME:$PORT (address $ADDRESS)"
@@ -170,6 +170,7 @@ echo "iphone-way: SAMPLE DATA: people and devices come from a stand-in on this M
 echo "iphone-way: profile for the iPhone: $PROFILE"
 echo "iphone-way: token file:             $DIR/token"
 echo "iphone-way: start the app with:     bash $DIR/start-app.sh \"<iPhone name>\""
+echo "iphone-way: (an app signed under your own bundle id: put SHELL_BUNDLE_ID=<bundle id> in front)"
 echo "iphone-way: stops after $MINUTES minutes, or press Ctrl-C"
 
 wait "$FRONT_PID" || die "the https front stopped"

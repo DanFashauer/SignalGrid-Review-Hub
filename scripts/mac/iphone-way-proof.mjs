@@ -46,7 +46,8 @@ const freePort = () =>
 // Starting the app: xcrun is played here, and says what it was given.
 const bin = mkdtempSync(join(os.tmpdir(), "iphone-way-xcrun-"));
 writeFileSync(join(bin, "xcrun"), '#!/bin/sh\nprintf "%s\\n" "$@"; env | grep ^DEVICECTL_CHILD_ | sort\n', { mode: 0o700 });
-const launch = (dir, ...args) => spawnSync("bash", [join(dir, "start-app.sh"), ...args], { encoding: "utf8", env: { PATH: `${bin}:${process.env.PATH}` } });
+const launchWith = (more, dir, ...args) => spawnSync("bash", [join(dir, "start-app.sh"), ...args], { encoding: "utf8", env: { PATH: `${bin}:${process.env.PATH}`, ...more } });
+const launch = (...args) => launchWith({}, ...args);
 const given = (dir, name) => new RegExp(`^DEVICECTL_CHILD_${name}=(.+)$`, "m").exec(launch(dir, "My iPhone").stdout)?.[1];
 
 const env = (extra) => ({ ...process.env, TMPDIR: tmp, SG_PHONE_ADDRESS: ADDRESS, SG_PHONE_NAME: NAME, ...extra });
@@ -152,6 +153,7 @@ try {
   const settings = [`DEVICECTL_CHILD_BACKEND_BASE_URL=https://${NAME}:${run.port}`, `DEVICECTL_CHILD_BACKEND_BEARER_TOKEN=${token}`, `DEVICECTL_CHILD_DEVICE_REF=${readFileSync(join(run.dir, "device"), "utf8")}`, "DEVICECTL_CHILD_EXPECTED_ZONE=none"];
   assert.deepEqual(launch(run.dir, "My iPhone").stdout.trim().split("\n"), [...command, ...settings]);
   assert.deepEqual(launch(run.dir, "My iPhone", "--no-token").stdout.trim().split("\n"), [...command, settings[0], settings[2], settings[3]]);
+  assert.deepEqual(launchWith({ SHELL_BUNDLE_ID: "com.example.own" }, run.dir, "My iPhone").stdout.trim().split("\n"), [...command.slice(0, -1), "com.example.own", ...settings]);
   assert.equal(launch(run.dir).status, 1);
   assert.ok(!readFileSync(join(run.dir, "start-app.sh"), "utf8").includes(token), "the token is written into the start file");
   ok("the app is started with the address, the device name and the zone rule; the token comes from its file");

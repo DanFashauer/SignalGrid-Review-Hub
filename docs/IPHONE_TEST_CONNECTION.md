@@ -35,7 +35,9 @@ The answers say `live` because the server really read a source. **That source is
 data**, and the script says so when it starts. `SG_PHONE_ANSWER` (`allow`, `step_up`, `restrict`, `deny`; default `allow`) says
 how the stand-in describes the phone, so each answer can be seen once.
 
-`SG_PHONE_ADDRESS`, `SG_PHONE_NAME` and `SG_PHONE_PORT` override what it detects.
+`SG_PHONE_ADDRESS`, `SG_PHONE_NAME` and `SG_PHONE_PORT` override what it detects. With a
+VPN on, or a network cable next to Wi-Fi, it can find the wrong address: give it the
+Wi-Fi one.
 If macOS asks whether `node` may accept incoming connections, allow it.
 
 What it makes, in a private temporary folder outside the repository (files 600):
@@ -85,7 +87,13 @@ If iOS asks whether the app may find devices on your local network, tap **Allow*
 
 ## Start the app
 
-The app must be installed from Xcode. The script writes `start-app.sh` into its folder
+The app must be installed from Xcode. A build for a real iPhone is signed under a bundle id
+of your own (`native/ios/Signing.local.xcconfig.example`): put `SHELL_BUNDLE_ID=<bundle id>`
+in front of the commands below, or an app is asked for that is not on the phone. For
+`<iPhone name>`, the identifier that `xcrun devicectl list devices` shows is the safer
+choice: a name can hold an apostrophe or a space that is easily typed differently.
+
+The script writes `start-app.sh` into its folder
 and prints the whole command. It gives this one start of the app what a management system
 would give it for good: the address, the token, the device name the server knows this
 phone by (`DeviceRef`) and that no zone rule applies to it (`ExpectedZone` is `none`).

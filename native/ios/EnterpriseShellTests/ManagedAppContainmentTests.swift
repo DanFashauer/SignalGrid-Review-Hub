@@ -178,5 +178,16 @@ final class ManagedAppContainmentTests: XCTestCase {
     func testNothingIsKept() {
         XCTAssertFalse(ManagedAppContainment.configuration().websiteDataStore.isPersistent)
     }
+
+    @MainActor
+    func testTheBrowserUsesTheseSettingsAndShowsNoLinkPreview() {
+        let browser = ManagedAppContainment.webView()
+        XCTAssertFalse(browser.allowsLinkPreview)
+        XCTAssertFalse(browser.configuration.websiteDataStore.isPersistent)
+        XCTAssertEqual(
+            ManagedAppContainment.isLockedDown(browser.configuration),
+            ManagedAppContainment.isLockedDown(ManagedAppContainment.configuration())
+        )
+    }
     #endif
 }

@@ -66,7 +66,6 @@ targets:
     type: bundle.unit-test
     platform: iOS
     sources:
-      - path: EnterpriseShellTests
       - path: EnterpriseShell/Services/DecisionEngine.swift
       - path: EnterpriseShell/Services/AppWorkflows.swift
       - path: EnterpriseShell/Services/DecisionService.swift
@@ -84,6 +83,9 @@ targets:
       - path: EnterpriseShell/Services/AssistWire.swift
       - path: EnterpriseShell/Models/SessionState.swift
       - path: EnterpriseShell/Models/SessionData.swift
+      - path: EnterpriseShellTests
+        excludes:
+          - CompactBarLayoutTests.swift
     settings:
       base:
         # The hermetic test bundle keeps a literal id; it never installs on a device.
@@ -95,18 +97,34 @@ targets:
         SWIFT_VERSION: "5.9"
         TARGETED_DEVICE_FAMILY: "1,2"
 
+  # UIKit layout has its own hostless bundle: the logic port remains Foundation-only.
+  EnterpriseShellLayoutTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources:
+      - path: EnterpriseShellTests/CompactBarLayoutTests.swift
+      - path: EnterpriseShell/Views/CompactBarLayout.swift
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.enterprise.shell.layout-tests
+        GENERATE_INFOPLIST_FILE: "YES"
+        SWIFT_VERSION: "5.9"
+        TARGETED_DEVICE_FAMILY: "1,2"
+
 schemes:
   EnterpriseShell:
     build:
       targets:
         EnterpriseShell: all
         EnterpriseShellTests: [test]
+        EnterpriseShellLayoutTests: [test]
     run:
       config: Debug
     test:
       config: Debug
       targets:
         - EnterpriseShellTests
+        - EnterpriseShellLayoutTests
     profile:
       config: Release
     analyze:

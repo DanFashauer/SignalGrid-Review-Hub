@@ -89,11 +89,11 @@ final class ManagedAppViewController: UIViewController {
         view.addSubview(webView)
         view.addSubview(progress)
 
+        NSLayoutConstraint.activate(CompactBarLayout.heightConstraints(for: bar, minimum: 48))
         NSLayoutConstraint.activate([
             bar.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor),
             bar.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             bar.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-            bar.heightAnchor.constraint(greaterThanOrEqualToConstant: 48),
 
             title.centerXAnchor.constraint(equalTo: bar.centerXAnchor),
             title.centerYAnchor.constraint(equalTo: bar.centerYAnchor),

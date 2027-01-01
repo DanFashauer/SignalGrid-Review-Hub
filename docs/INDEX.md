@@ -115,6 +115,7 @@ Everything below is the full catalog, deepest first.
 
   These live proofs REFUSE without a server and are skipped by name, never silently; they are opt-in, and the fixture proofs remain the CI-gated evidence of record.
 - [Run on a Mac, iPhone, or iPad](RUN_ON_MAC.md): the owner's one-command path to seeing it run.
+- [One test iPhone, one Mac, one network](IPHONE_TEST_CONNECTION.md): the https way from one test iPhone to the api-server on a Mac, what the phone owner taps, and what is not yet proven.
 - [Inspiration & positioning references](inspiration/INSPIRATION.md): the IAM-landscape framing (Domains → Capabilities → Outcomes) mapped to SignalGrid, plus verdict-first XDR fusion and the NIST SP 800-207 policy-engine model.
 - **Source catalogs and research behind the built dimensions** — filed verbatim so a later
   edit is visibly an edit, and linked here because a source nobody can reach is a source

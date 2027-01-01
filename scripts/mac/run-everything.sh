@@ -11,6 +11,8 @@
 # WHAT THIS COVERS, and what it honestly cannot:
 #   proofs   — the full deterministic suite CI runs (validate-sim-macos.sh)
 #   api      — the real /v1 decision API, built and exercised end-to-end (test:api)
+#   way      — the encrypted way from the phone to the server on this Mac, tried
+#              with a pretend phone (test:iphone-way)
 #   mcp      — the SignalGrid MCP server, spoken to over real JSON-RPC exactly the
 #              way Claude Desktop would; tools listed live, one tool invoked
 #   ios      — EnterpriseShell in the iOS Simulator with MIMICKED HARDWARE: the
@@ -61,6 +63,8 @@ Plan (nothing will run):
      M failed ==" — M must be 0.
   3. api     — pnpm --filter @workspace/api-server run test:api. Builds the real
      api-server and exercises the /v1 surface end to end; prints N/N assertions.
+  3b. way    — pnpm run test:iphone-way. The encrypted way from the phone to the
+     server on this Mac, tried with a pretend phone.
   4. mcp     — builds artifacts/mcp-server, then speaks real JSON-RPC to it over
      stdio (initialize → tools/list → one signal_catalog call), exactly the
      handshake Claude Desktop performs. Prints the live tool list and the
@@ -128,6 +132,18 @@ if [ "$PREREQ_OK" = "1" ]; then
   fi
 else
   record api SKIPPED "prereqs failed"
+fi
+
+# ── 3b. iphone way ────────────────────────────────────────────────────────────
+say "3b/5 iphone way (the encrypted way from the phone to the server on this Mac)"
+if [ "$PREREQ_OK" = "1" ]; then
+  if pnpm run test:iphone-way; then
+    record way PASS "test:iphone-way green (its checks are listed above)"
+  else
+    record way FAIL "test:iphone-way failed — the first failing check is named above"
+  fi
+else
+  record way SKIPPED "prereqs failed"
 fi
 
 # ── 4. mcp ────────────────────────────────────────────────────────────────────

@@ -12,13 +12,15 @@ const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
 export const freePort = () => new Promise((done, no) => { const s = net.createServer().once("error", no).listen(0, "127.0.0.1", () => { const { port } = s.address(); s.close(() => done(port)); }); });
 
 // The server listens on every address. Loaded before it, this keeps it on this
-// computer; any other way to listen stops it.
+// computer; any other way to listen stops it. It also ends when the walk is killed outright.
 const ONLY_HERE = `import net from "node:net";
 const listen = net.Server.prototype.listen;
 net.Server.prototype.listen = function (port, done, ...more) {
   if (typeof port !== "number" || typeof done !== "function" || more.length) throw new Error("the walk does not know this way to listen");
   return listen.call(this, { port, host: "127.0.0.1" }, done);
-};`;
+};
+const parent = process.ppid;
+setInterval(() => process.ppid !== parent && process.exit(1), 1000).unref();`;
 
 /** The addresses other computers would use, where something answers on this port. */
 export async function openAddresses(port) {

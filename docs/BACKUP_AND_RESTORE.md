@@ -55,7 +55,7 @@ on for any customer**, and nothing in this repository switches it on. You do tha
 | --- | --- |
 | [`backup.sh`](../scripts/pilot/backup.sh) | Takes one backup and checks it, with the two commands above. Only if both succeed does it write the time and the archive's name to `last-good-backup.txt` |
 | [`signalgrid-backup.service`](../scripts/pilot/signalgrid-backup.service) | Runs `backup.sh` once, as the user `signalgrid`, into `/var/backups/signalgrid` |
-| [`signalgrid-backup.timer`](../scripts/pilot/signalgrid-backup.timer) | Starts the service every day at 02:30, server time. If the server was off then, it runs after the next start |
+| [`signalgrid-backup.timer`](../scripts/pilot/signalgrid-backup.timer) | Starts the service every day at 02:30, server time. If the server was off then, it runs after the next start ([systemd: `Persistent=`](https://www.freedesktop.org/software/systemd/man/latest/systemd.timer.html)) |
 
 ### How the backup reaches the database
 
@@ -72,7 +72,9 @@ else.
 **Open decision for the database in `docker-compose.prod.yml`.** A daily backup needs that port open every day, and
 `docker-compose.migrate.yml` says not to leave it open on a production server. Nothing here opens it for the backup and
 closes it again. Until this is decided, take backups of that database by hand: open the port, back up, close it. Each
-change re-creates the database container, so the server can't reach its database for a moment.
+change stops the database container and creates it again
+([Docker: `compose up`](https://docs.docker.com/reference/cli/docker/compose/up/)), so the server can't reach its
+database for a moment.
 
 ### Switch it on
 
@@ -85,8 +87,9 @@ change re-creates the database container, so the server can't reach its database
    sudo install -d -m 700 -o signalgrid /var/backups/signalgrid
    ```
 
-3. Check that this user finds the tools where systemd looks for them. This must print three paths and the pnpm version
-   that `package.json` names:
+3. Check that this user finds the tools where systemd looks for them
+   ([systemd: `$PATH`](https://www.freedesktop.org/software/systemd/man/latest/systemd.exec.html)). This must print three
+   paths and the pnpm version that `package.json` names:
 
    ```bash
    cd /opt/signalgrid
@@ -132,7 +135,7 @@ has to look.
 
 | Command | What it shows |
 | --- | --- |
-| `systemctl list-timers signalgrid-backup.timer` | When the timer last started a backup and when it starts the next one. It does not show that the backup was good |
+| `systemctl list-timers signalgrid-backup.timer` | When the timer last started a backup and when it starts the next one ([systemd: `list-timers`](https://www.freedesktop.org/software/systemd/man/latest/systemctl.html)). It does not show that the backup was good |
 | `sudo journalctl -u signalgrid-backup.service` | The result of each run: `good`, `FAILED at step ...`, or `refused, no backup was started`, with the reason for a refusal |
 
 `FAILED` does not give the cause, because an error of these tools can contain the database address. To see it, run the
@@ -201,10 +204,11 @@ statement about a prefix, never about the chain.)
 ### Try a restore
 
 Use an empty database on a **separate PostgreSQL server**, for example on a test machine. A second database on the
-server that holds the live one does not work: the restore refuses it, before it changes anything. The login
-`signalgrid_runtime` belongs to the whole PostgreSQL server and already has rights in the live database, and the restore
-accepts no rights of that login in another database
-([`role-split.ts`](../lib/persistence/src/role-split.ts), `assertRoleSplitProvisionable`).
+server that holds the live one does not work: the restore refuses it, before it changes anything. A login
+belongs to the whole PostgreSQL server, not to one database
+([PostgreSQL: database roles](https://www.postgresql.org/docs/16/database-roles.html)). So `signalgrid_runtime` is the
+same login in both databases, and it already has rights in the live one. The restore accepts no rights of that login in
+another database ([`role-split.ts`](../lib/persistence/src/role-split.ts), `assertRoleSplitProvisionable`).
 
 **Do not follow the advice in that error message on a live server.** It says to remove the rights in the other
 database. Here that is the live database, and the server would lose its access to it.

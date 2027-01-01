@@ -12,7 +12,8 @@ guides that it links to. No customer runs this server yet.
 - **The place.** Put the copy in `/opt/signalgrid`, because the daily backup looks there
   ([`signalgrid-backup.service`](../scripts/pilot/signalgrid-backup.service)). Run `pnpm install --frozen-lockfile` in it.
 - **The pnpm version.** Install the version that `packageManager` in [`package.json`](../package.json) names. With
-  another version, pnpm first downloads the named one, for each user who runs it.
+  another version, pnpm downloads the named one and runs that
+  ([pnpm: `managePackageManagerVersions`](https://pnpm.io/10.x/settings#managepackagemanagerversions)).
 
 ## The order
 

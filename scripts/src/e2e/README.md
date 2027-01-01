@@ -93,8 +93,9 @@ script to show that it answers on this computer only.
 - **`gateway-connect.spec.ts`** — the console built for the gateway profile
   against the estate server: no page without a token, each refusal in its own
   words, one decision with the same number in the list, on its page and in the
-  audit ledger, and the token forgotten on reload and on Disconnect. It does not
-  cover company sign-in, which the console does not have yet.
+  audit ledger, and the token forgotten on reload and on Disconnect. This console
+  is built without the company sign-in settings; `company-sign-in.spec.ts` covers a
+  console that has them.
 
 ## The gap this suite caught on its maiden run (was red; fixed in the same change)
 

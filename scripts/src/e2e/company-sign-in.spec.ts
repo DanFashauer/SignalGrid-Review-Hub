@@ -130,7 +130,7 @@ test.beforeAll(async () => {
     }
     idp.handler(req, res);
   });
-  await new Promise<void>((resolve) => idpServer.listen(idpPort, resolve));
+  await new Promise<void>((resolve) => idpServer.listen(idpPort, "127.0.0.1", resolve));
 
   const settings = {
     PORT: String(consolePort),

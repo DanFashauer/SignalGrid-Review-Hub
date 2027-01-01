@@ -14,9 +14,14 @@ A caller that sends what the app sends signs in, gets a decision for its work, a
 the server holds that decision under the same number. A second phone, an unknown
 device and an unknown person get nothing.
 
-**Not proven:** it has not run on a Mac, an iPhone or the iOS simulator. The taps
-below come from Apple's pages and have not been tried, and neither has starting the app
-with the values below.
+Run on a Mac on 2027-01-01: the same checks, and the app itself over this way in the iPhone
+simulator (iOS 27.0). With the authority trusted it signs in and works, and each of
+`allow`, `step_up`, `restrict` and `deny` shows as it should; without the trust it uses no
+answer and names the invalid certificate. There the trust, the values and the badge were
+given by simulator commands, not by the steps below.
+
+**Not proven:** it has not run on a real iPhone. The taps below come from Apple's pages
+and have not been tried, and neither has `start-app.sh`.
 
 ## Run it on the Mac
 
@@ -34,6 +39,11 @@ name (`sample-phone-…`) and one made-up person, nothing else; no real tenant i
 The answers say `live` because the server really read a source. **That source is sample
 data**, and the script says so when it starts. `SG_PHONE_ANSWER` (`allow`, `step_up`, `restrict`, `deny`; default `allow`) says
 how the stand-in describes the phone, so each answer can be seen once.
+
+Two settings the app depends on, and the script makes both. For a server or a start of your own:
+the server needs `SIGNALGRID_ESTATE_WORKFLOWS=clinical-session=elevated`, or the sign-in gets
+a 404; and the app is told its device name by `DEVICE_REF`. The demo flag
+`-DemoBackendDevice` is not the same: with it the app rightly asks for one more step.
 
 `SG_PHONE_ADDRESS`, `SG_PHONE_NAME` and `SG_PHONE_PORT` override what it detects. With a
 VPN on, or a network cable next to Wi-Fi, it can find the wrong address: give it the

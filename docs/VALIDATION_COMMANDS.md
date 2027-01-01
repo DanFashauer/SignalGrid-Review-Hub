@@ -122,6 +122,22 @@ It needs one of these:
 
 Both have run on macOS and on Linux. No automatic lane runs them yet.
 
+## iPhone connection test
+
+```bash
+pnpm run test:iphone-way
+```
+
+Starts `scripts/mac/iphone-way.sh`, the encrypted way from one test iPhone to the API server on a
+Mac in the same network, and checks it with real connections. With the test certificate authority
+trusted the connection works; without it, over plain http or under a wrong name it is refused. One
+pretend phone signs in and gets a decision, a second one gets nothing. After the script ends,
+nothing listens and its temporary folder is gone.
+
+It builds the API server first and needs a local network address. The people and devices are
+samples, and no iPhone takes part. It has run on macOS and on Linux. How to connect a real test
+iPhone: [One test iPhone, one Mac, one network](IPHONE_TEST_CONNECTION.md).
+
 ## Phase gate
 
 ```bash

@@ -61,6 +61,9 @@ async function sha256File(path: string): Promise<string> {
  * `pg_restore`: every account on the server can read a running program's arguments.
  * The client gets it as PGPASSWORD instead. An address this cannot take apart is
  * refused (without echoing it), never passed through.
+ *
+ * A password in the address together with a service is refused too: libpq ranks a
+ * service file above PGPASSWORD, so the client could log in with a different one.
  */
 export function passwordOutOfUrl(url: string): { url: string; env: NodeJS.ProcessEnv } {
   const parts = /^(postgres(?:ql)?:\/\/)([^/?#]*)([^?#]*)(\?[^#]*)?$/i.exec(url);
@@ -78,16 +81,23 @@ export function passwordOutOfUrl(url: string): { url: string; env: NodeJS.Proces
     password = authority.slice(colon + 1, at);
     host = authority.slice(0, colon) + authority.slice(at);
   }
+  let service = Boolean(process.env.PGSERVICE);
   // Filter the raw text: re-serialising would change how other parameters are encoded.
   const kept = query
     .slice(1)
     .split("&")
     .filter((param) => {
       const [name, ...value] = param.split("=");
+      if (decodeURIComponent(name) === "service") service = true;
       if (decodeURIComponent(name) !== "password") return param !== "";
       password = value.join("="); // libpq lets the parameter override the userinfo
       return false;
     });
+  if (password && service) {
+    throw new BackupError(
+      "a password in the database address cannot be combined with a service (service= or PGSERVICE): put the password in the service file, or drop the service",
+    );
+  }
   return {
     url: `${scheme}${host}${path}${kept.length ? `?${kept.join("&")}` : ""}`,
     env: password ? { ...process.env, PGPASSWORD: decodeURIComponent(password) } : process.env,

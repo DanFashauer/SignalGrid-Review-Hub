@@ -25,7 +25,7 @@
 //      that a restore would have erased.
 
 import { execFileSync } from "node:child_process";
-import { mkdtemp, mkdir, readFile, writeFile, rm } from "node:fs/promises";
+import { mkdtemp, mkdir, readdir, readFile, writeFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 
@@ -185,13 +185,15 @@ async function main() {
     // Arguments are readable by every account on the server. Stand-ins on PATH record
     // what each client was handed, then run the real tool.
     const bin = join(workdir, "bin");
-    const seen = join(workdir, "seen.log");
+    const seen = join(workdir, "seen");
     await mkdir(bin);
+    await mkdir(seen);
     for (const tool of ["pg_dump", "pg_restore"]) {
       const real = execFileSync("sh", ["-c", `command -v ${tool}`], { encoding: "utf8" }).trim();
       await writeFile(
         join(bin, tool),
-        `#!/bin/sh\nprintf '%s|%s|%s\\n' ${tool} "$PGPASSWORD" "$*" >> '${seen}'\nexec '${real}' "$@"\n`,
+        // One file per call, NUL-separated: a password may hold any other character.
+        `#!/bin/sh\nprintf '%s\\0' ${tool} "$PGPASSWORD" "$@" > '${seen}'/${tool}.$$\nexec '${real}' "$@"\n`,
         { mode: 0o755 },
       );
     }
@@ -203,31 +205,70 @@ async function main() {
     } finally {
       process.env.PATH = path;
     }
-    const password = decodeURIComponent(new URL(url!).password) || (process.env.PGPASSWORD ?? "");
-    const handed = (await readFile(seen, "utf8"))
-      .split("\n")
-      .map((line) => line.split("|"))
-      .filter(([, , args]) => args?.includes("://"));
+    const calls = async () =>
+      Promise.all(
+        (await readdir(seen)).map(async (file) => {
+          const [name, env, ...args] = (await readFile(join(seen, file), "utf8")).split("\0").slice(0, -1);
+          return { name, env, args };
+        }),
+      );
+    // The literal cases below pin the helper; this pins that both calls use it.
+    const password = passwordOutOfUrl(url!).env.PGPASSWORD ?? "";
+    const handed = (await calls()).filter(({ args }) => args.some((arg) => arg.includes("://")));
     check(
       "pg_dump and pg_restore were both handed the database address",
-      ["pg_dump", "pg_restore"].every((tool) => handed.some(([name]) => name === tool)),
+      ["pg_dump", "pg_restore"].every((tool) => handed.some(({ name }) => name === tool)),
     );
     check(
       "no argument to either carries a password",
-      handed.every(([, , args]) => !/:\/\/[^/\s]*:[^/\s]*@|[?&]password=/.test(args)),
+      handed.every(({ args }) => args.every((arg) => !/:\/\/[^/\s]*:[^/\s]*@|[?&]password=/.test(arg))),
     );
-    check("each is given the password in its environment instead", handed.every(([, env]) => env === password));
+    check("each is given the password in its environment instead", handed.every(({ env }) => env === password));
 
-    const split = passwordOutOfUrl("postgres://sg:a%40b%3Ac@db:5432/x?sslmode=require");
+    await rm(seen, { recursive: true });
+    await mkdir(seen);
+    execFileSync(join(bin, "pg_dump"), ["--version"], { env: { ...process.env, PGPASSWORD: "a|b\nc" } });
+    const [odd] = await calls();
+    check("the stand-in records a password holding a pipe and a newline exactly", odd?.env === "a|b\nc");
+
+    const split = passwordOutOfUrl("postgres://sg:a%40%7C@db:5432/x?sslmode=require");
     check(
       "an encoded password is decoded, and the rest of the address is untouched",
-      split.url === "postgres://sg@db:5432/x?sslmode=require" && split.env.PGPASSWORD === "a@b:c",
+      split.url === "postgres://sg@db:5432/x?sslmode=require" && split.env.PGPASSWORD === "a@|",
     );
     const param = passwordOutOfUrl("postgresql://sg@/x?host=%2Frun%2Fpg&password=p%2Bq");
     check(
       "a password given as a parameter is taken out too",
       param.url === "postgresql://sg@/x?host=%2Frun%2Fpg" && param.env.PGPASSWORD === "p+q",
     );
+    check(
+      "the parameter wins over a password in the userinfo",
+      passwordOutOfUrl("postgres://sg:one@db/x?password=two").env.PGPASSWORD === "two",
+    );
+
+    const serviceBefore = process.env.PGSERVICE;
+    const refusesService = (address: string) => {
+      try {
+        passwordOutOfUrl(address);
+        return false;
+      } catch (e) {
+        return e instanceof BackupError && !String(e).includes("made-up");
+      }
+    };
+    try {
+      delete process.env.PGSERVICE;
+      check("a password with service= is refused", refusesService("postgres://sg:made-up@db/x?service=s"));
+      check(
+        "a service without a password passes through",
+        passwordOutOfUrl("postgres://sg@db/x?service=s").url === "postgres://sg@db/x?service=s",
+      );
+      process.env.PGSERVICE = "s";
+      check("a password with PGSERVICE set is refused", refusesService("postgres://sg@db/x?password=made-up"));
+    } finally {
+      if (serviceBefore === undefined) delete process.env.PGSERVICE;
+      else process.env.PGSERVICE = serviceBefore;
+    }
+
     let unreadable: unknown;
     try {
       passwordOutOfUrl("host=db password=made-up");

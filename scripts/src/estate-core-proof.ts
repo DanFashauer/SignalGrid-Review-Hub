@@ -40,6 +40,7 @@
 import { CoreError, SignalGridCore, fixedClock, type EstateSpec, type EstateSubject } from "@workspace/signalgrid-core";
 import type { MemoryStore, OwnerType } from "@workspace/signalgrid-core";
 import { evaluatePolicy, type DecisionEvidence, type PolicyRuleSpec } from "@workspace/signalgrid-core";
+import type { NormalizedSignal } from "@workspace/signalgrid-core";
 import { FIXTURE_GRAPH_DEVICES, FIXTURE_GRAPH_TOKEN, FIXTURE_GRAPH_USERS, GraphPostureConnector, createMockGraphTransport } from "@workspace/integrations/graph";
 import {
   createFixtureGraphPostureConnector,
@@ -630,6 +631,34 @@ async function main(): Promise<void> {
   const evidence = { ownerType: "unknown", deviceCompliance: "compliant", preStrictReadings: { worlds: [{ deviceCompliance: "non_compliant" }] } } as unknown as DecisionEvidence;
   ok("a pre-strict reading is judged with the last known owner too", evaluatePolicy(version, { ...evidence, retainedAccusations: { ownerType: ["shared", "unknown"] } }).outcome === "deny");
   ok("a pre-strict reading without a last known owner invents none", evaluatePolicy(version, evidence).outcome !== "deny");
+  // The same for every fact a row states, and where there are too many combinations to go through.
+  for (const [field, said, now] of [["identityEnabled", true, "unknown"], ["deviceManaged", true, false], ["deviceCompliance", "compliant", "unknown"], ["deviceEncrypted", true, false], ["osSupported", true, "unknown"], ["postureFreshness", "fresh", "expired"]] as const) {
+    for (const readings of [1, 5000]) {
+      const judged = { [field]: now, dockChargeState: "unknown", retainedAccusations: { [field]: [said, now] }, preStrictReadings: { worlds: Array.from({ length: readings }, () => ({ dockChargeState: "charging" })) } } as unknown as DecisionEvidence;
+      const match = [{ field, equals: said, in: [said] }, { field: "chargeState", in: ["charging"] }] as unknown as PolicyRuleSpec["match"];
+      ok(`${readings} pre-strict reading(s) are judged with every ${field} the rows named`, evaluatePolicy({ ...version, rules: [ownerRule(match)] }, judged).outcome === "deny");
+    }
+  }
+  // From the estate on: an enabled person the source can no longer read, beside a dock reading whose time names no zone.
+  {
+    const subject = { ...sharedDevice, identity: { ...sharedDevice.identity, state: "enabled" as const }, posture: { ...sharedDevice.posture, managed: true, compliance: "compliant" as const, lastSyncAt: CLOCK_ISO } };
+    const estate = SignalGridCore.fromEstate(fixedClock(CLOCK_ISO), { ...spec([subject], "fixture"), shiftContextSource: "none" });
+    const { store, estateConnector: source } = estate as unknown as { store: { listDevices(t: string): { id: string }[]; putSignal(s: NormalizedSignal): void }; estateConnector: { tenantId: string; id: string } };
+    const device = store.listDevices(source.tenantId)[0]!;
+    const put = (category: NormalizedSignal["category"], value: string | boolean, observedAt: string) =>
+      store.putSignal({ id: `sig_${category}`, tenantId: source.tenantId, connectorId: source.id, subjectType: "device", subjectId: device.id, category, value, observedAt, freshness: "fresh", sourceReference: "proof" });
+    put("device_encryption", true, CLOCK_ISO);
+    put("os_support", true, CLOCK_ISO);
+    put("charge_state", "charging", "2026-06-16T12:00:00");
+    const policy = estate.listPolicies(OWNER)[0]!;
+    const active = estate.listPolicyVersions(OWNER, policy.id).find((v) => v.id === policy.activeVersionId)!;
+    estate.activatePolicyVersion(OWNER, policy.id, estate.createPolicyDraft(OWNER, policy.id, [...active.rules, ownerRule([{ field: "criticalSignalsPresent", equals: true }])]).id);
+    const request = { identityRef: subject.identity.externalRef, deviceRef: subject.device.externalRef, workflowKey: "shared-device-session" };
+    const before = estate.evaluate(OPERATOR, request).reasonCodes.includes("OWNER_DENIED");
+    estate.refreshEstatePosture([{ ...subject.posture, identityRef: request.identityRef, deviceRef: request.deviceRef, ownerType: subject.device.ownerType, identityState: "unknown" }]);
+    const after = estate.evaluate(OPERATOR, request).reasonCodes.includes("OWNER_DENIED");
+    ok("a customer's rule keeps firing when an enabled person can no longer be read, beside a dock reading without a zone", before && after, `${before} -> ${after}`);
+  }
 
   console.log(`\nestate-core proof: ${checks - failed}/${checks} checks passed (${mapped.subjects.length} subjects from ${signals.length} Graph signals, ${mapped.skippedOwnerless} ownerless skipped)`);
   // The line check-proof-counts.mjs reads to hold "(N checks)" in the docs against the proof.

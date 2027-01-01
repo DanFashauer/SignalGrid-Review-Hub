@@ -31,6 +31,8 @@
 //      losing either, or no longer reading it, ends allow; reading it again restores it.
 //   8. Manual sync never claims a fresh read on a live posture connector: it
 //      refuses without writes, while fixture sync and estate refresh still work.
+//   9. A read that failed leaves the connector degraded with its last real read
+//      time, adds no sync run, and is told once per outage in the audit chain.
 //
 // --self-test plants the loosening claim 3 exists to catch: a refresh that reads an
 // unknown compliance state as compliant.
@@ -211,6 +213,59 @@ function main(): void {
     laterError?.code === "connector_unavailable" && laterError.status === 503 &&
       liveCore.listSyncRuns(OWNER, liveId).length === 2 &&
       liveCore.listConnectors(OWNER)[0]!.lastSyncAt === liveRefresh.completedAt);
+
+  // 9. a read that failed shows on the connector, and changes nothing else
+  liveClock.advanceMinutes(5);
+  liveCore.refreshEstatePosture([record(healthy, { lastSyncAt: liveClock.now().toISOString() })]);
+  const shown = () => liveCore.listConnectors(OWNER)[0]!;
+  const decides = () =>
+    liveCore.evaluate(OPERATOR, {
+      identityRef: healthy.identity.externalRef,
+      deviceRef: healthy.device.externalRef,
+      workflowKey: "shared-device-session",
+    }).outcome;
+  const lastRead = shown().lastSyncAt;
+  const allowed = decides();
+  ok("before a failed read the connector is healthy and the device allowed", shown().status === "healthy" && allowed === "allow", `${shown().status}/${allowed}`);
+  liveClock.advanceMinutes(5);
+  const runsBefore = JSON.stringify(liveCore.listSyncRuns(OWNER, liveId));
+  const signalsBefore = JSON.stringify(liveCore.signalFreshnessInventory());
+  const auditBefore = liveCore.listAudit(OWNER);
+  liveCore.noteEstateReadMissed();
+  ok("a failed read leaves the connector degraded, its last real read time as it was",
+    shown().status === "degraded" && shown().lastSyncAt === lastRead, JSON.stringify(shown()));
+  ok("a failed read records no sync run and touches no posture",
+    JSON.stringify(liveCore.listSyncRuns(OWNER, liveId)) === runsBefore && JSON.stringify(liveCore.signalFreshnessInventory()) === signalsBefore);
+  const known = new Set(auditBefore.map((e) => e.id));
+  const added = liveCore.listAudit(OWNER).filter((e) => !known.has(e.id));
+  ok("a failed read adds exactly one audit entry, in fixed words",
+    added.length === 1 && added[0]!.type === "connector.synced" && added[0]!.subject === liveId &&
+      added[0]!.summary === "Estate posture NOT refreshed: the source could not be read. The last good posture still decides.",
+    JSON.stringify(added));
+  liveClock.advanceMinutes(5);
+  liveCore.noteEstateReadMissed();
+  ok("the next failed read of the same outage adds none, and the connector stays degraded",
+    liveCore.listAudit(OWNER).length === auditBefore.length + 1 && shown().status === "degraded");
+  ok("the last good posture still decides", decides() === allowed);
+  liveClock.advanceMinutes(5);
+  liveCore.refreshEstatePosture([record(healthy, { lastSyncAt: liveClock.now().toISOString() })]);
+  ok("the next good read makes it healthy again and moves its time",
+    shown().status === "healthy" && shown().lastSyncAt === liveClock.now().toISOString(), JSON.stringify(shown()));
+  const auditHealthy = liveCore.listAudit(OWNER).length;
+  liveCore.noteEstateReadMissed();
+  ok("a second outage is told again", liveCore.listAudit(OWNER).length === auditHealthy + 1 && shown().status === "degraded");
+  const demoCore = SignalGridCore.demo();
+  const demoOwner = demoCore.demoApiKeys().find((k) => k.role === "owner")!.token;
+  const demoState = () => JSON.stringify([demoCore.listConnectors(demoOwner), demoCore.listAudit(demoOwner)]);
+  const demoBefore = demoState();
+  let demoError: unknown;
+  try {
+    demoCore.noteEstateReadMissed();
+  } catch (err) {
+    demoError = err;
+  }
+  ok("a demo core refuses to note a failed read (403) and writes nothing",
+    demoError instanceof CoreError && demoError.code === "forbidden" && demoError.status === 403 && demoState() === demoBefore);
   const fixtureClock = steppingClock();
   const fixtureCore = SignalGridCore.fromEstate(fixtureClock, spec([healthy]));
   const fixtureId = fixtureCore.listConnectors(OWNER)[0]!.id;

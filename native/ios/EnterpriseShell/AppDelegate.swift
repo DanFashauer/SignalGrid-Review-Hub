@@ -1,5 +1,25 @@
 import UIKit
 
+#if SCREEN_LAYOUT_TESTS && targetEnvironment(simulator)
+/// Present only in the dedicated screen-test simulator configuration.
+enum ScreenLayoutTestHost {
+    static let isEnabled = true
+}
+
+/// No session window, providers, observers, audit store, or network startup.
+final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
+    var window: UIWindow?
+    func scene(_ scene: UIScene, willConnectTo session: UISceneSession,
+               options connectionOptions: UIScene.ConnectionOptions) {
+        guard let scene = scene as? UIWindowScene else { return }
+        let window = UIWindow(windowScene: scene)
+        window.rootViewController = UIViewController()
+        window.makeKeyAndVisible()
+        self.window = window
+    }
+}
+#endif
+
 @main
 class AppDelegate: UIResponder, UIApplicationDelegate {
     
@@ -7,6 +27,9 @@ class AppDelegate: UIResponder, UIApplicationDelegate {
         _ application: UIApplication,
         didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?
     ) -> Bool {
+        #if SCREEN_LAYOUT_TESTS && targetEnvironment(simulator)
+        if ScreenLayoutTestHost.isEnabled { return true }
+        #endif
         // Before anything can ask for a decision.
         DecisionTrace.write = AuditLogger.writeTrace
         // Initialize core services
@@ -60,6 +83,9 @@ class AppDelegate: UIResponder, UIApplicationDelegate {
     // MARK: - Background Tasks
     
     func applicationDidEnterBackground(_ application: UIApplication) {
+        #if SCREEN_LAYOUT_TESTS && targetEnvironment(simulator)
+        if ScreenLayoutTestHost.isEnabled { return }
+        #endif
         // Log background entry
         AuditLogger.shared.log(event: .appEnteredBackground, metadata: nil)
         
@@ -70,6 +96,9 @@ class AppDelegate: UIResponder, UIApplicationDelegate {
     }
     
     func applicationWillEnterForeground(_ application: UIApplication) {
+        #if SCREEN_LAYOUT_TESTS && targetEnvironment(simulator)
+        if ScreenLayoutTestHost.isEnabled { return }
+        #endif
         // Log foreground entry
         AuditLogger.shared.log(event: .appEnteredForeground, metadata: nil)
         

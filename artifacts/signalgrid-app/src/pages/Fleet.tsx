@@ -108,6 +108,7 @@ export function Fleet() {
                 </div>
               ))}
               {ops.data && ops.data.hotspots.length === 0 && <div className="text-xs text-muted-foreground">No telemetry yet</div>}
+              {ops.data && ops.data.hotspots.length > 4 && <div className="text-xs text-muted-foreground pt-1">Showing 4 of {ops.data.hotspots.length}</div>}
             </div>
             {/* Posture / config drift */}
             <div className="border border-border rounded-lg p-4">
@@ -119,6 +120,7 @@ export function Fleet() {
                 </div>
               ))}
               {ops.data && ops.data.postureDrift.length === 0 && <div className="text-xs text-muted-foreground">All nodes on target bundle</div>}
+              {ops.data && ops.data.postureDrift.length > 4 && <div className="text-xs text-muted-foreground pt-1">Showing 4 of {ops.data.postureDrift.length}</div>}
             </div>
             {/* Custody gaps — DEFERRED capability, fixture rollup (not evaluated by the core) */}
             <div className="border border-border rounded-lg p-4">
@@ -130,6 +132,7 @@ export function Fleet() {
                 </div>
               ))}
               {ops.data && ops.data.custodyGaps.length === 0 && <div className="text-xs text-muted-foreground">No custody gaps</div>}
+              {ops.data && ops.data.custodyGaps.length > 4 && <div className="text-xs text-muted-foreground pt-1">Showing 4 of {ops.data.custodyGaps.length}</div>}
             </div>
           </div>
           {ops.isError ? (

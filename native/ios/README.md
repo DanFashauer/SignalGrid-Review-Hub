@@ -104,6 +104,7 @@ native/ios/
     │   ├── SecurityManager.swift
     │   ├── SessionStateManager.swift
     │   ├── SignalContext.swift
+    │   ├── SignInAttempt.swift
     │   └── USBCBadgeReaderProvider.swift
     ├── Utilities/
     │   ├── DeviceInfo.swift
@@ -467,7 +468,8 @@ LockedIdle → BadgeCaptured → Authenticating → Provisioning → ActiveSessi
 
 ### Session End Triggers
 - User taps "End Session" button
-- Idle timeout (configurable per persona)
+- Idle timeout (configurable per persona), time asleep included. A sign-in has the same
+  limit, counted from the badge tap; until the persona is known it is five minutes
 - Security violation detected
 - App goes to background (if not allowed)
 - MDM-initiated lock

@@ -6,20 +6,21 @@
   "bin": { "signalgrid-mcp": "./dist/index.mjs" },
   "scripts": {
     "dev": "tsx src/index.ts",
-    "build": "esbuild src/index.ts --bundle --platform=node --format=esm --external:@modelcontextprotocol/sdk --outfile=dist/index.mjs",
+    "build": "esbuild src/index.ts --bundle --platform=node --format=esm --external:@modelcontextprotocol/server --outfile=dist/index.mjs",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "test": "tsx --test test/server.test.ts",
     "start": "node dist/index.mjs"
   },
   "dependencies": {
     "@workspace/facility-trust-graph": "workspace:*",
-    "@modelcontextprotocol/sdk": "^1.32.2",
+    "@modelcontextprotocol/server": "^2.6.0",
     "zod": "catalog:",
     "@workspace/signalgrid-core": "workspace:*",
     "@workspace/room-sim": "workspace:*",
     "@workspace/signal-radar": "workspace:*"
   },
   "devDependencies": {
+    "@modelcontextprotocol/sdk": "^1.32.2",
     "@types/node": "catalog:",
     "esbuild": "0.28.2",
     "tsx": "catalog:"

@@ -85,7 +85,8 @@ incident trigger and the approval are scripted, and the page says so.
 "This is SignalGrid's pre-production review surface. Everything shown is
 synthetic and fixture-backed. There are no credentials, tenant IDs, customer
 data, PHI, PII, or live vendor API calls in this demo — and the deployment
-itself tells you that: every screen carries the assurance label, and the
+itself tells you that: the decision, policy, connector setup and audit screens
+carry the assurance label, the Overview screen carries a preview banner, and the
 `/status` page states fixture-backed, advisory, and tier in the server's own
 words, not copy."
 
@@ -125,7 +126,8 @@ Follow the flow the wireframes ratified: connector setup → policy (read) →
 3. **`/policies`** — versioned rule sets with content digests; the pinned
    policy tests run server-side. Read-only at launch: policy changes ride the
    repository.
-4. **Dashboard live panel** — evaluate a decision against the real `/v1` core:
+4. **Overview live panel** (in the menu under "Fixture previews") — evaluate a
+   decision against the real `/v1` core:
    pick the non-compliant preset, watch RESTRICT come back with its reason
    code, decision id, evidence id, and the versioned policy that decided.
 5. **Decision detail** — the trust moment: outcome, matched rules, reason

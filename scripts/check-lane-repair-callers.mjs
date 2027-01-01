@@ -690,9 +690,9 @@ for(const [name,output,status] of [
 // worktree admission run here on a disposable tick worktree. Only the gate is a double.
 const GATE_COUNTS=['docs/agent/launch-claims-docs-ceiling.json','docs/agent/launch-claims-retired-labels-ceiling.json'];
 const DROPPED='{"count":395}\n';
-function countsFixture(f,{gateExit=0}={}) {
+function countsFixture(f,{gateExit=0,gateWrites=DROPPED}={}) {
  for(const p of GATE_COUNTS)put(join(f.root,p),'{"count":404}\n');
- put(join(f.root,'scripts/check-launch-claims.mjs'),`import{writeFileSync}from'node:fs';for(const p of ${JSON.stringify(GATE_COUNTS)})writeFileSync(p,${JSON.stringify(DROPPED)});process.exit(${gateExit});\n`);
+ put(join(f.root,'scripts/check-launch-claims.mjs'),`import{writeFileSync}from'node:fs';for(const p of ${JSON.stringify(GATE_COUNTS)})writeFileSync(p,${JSON.stringify(gateWrites)});process.exit(${gateExit});\n`);
  f.git(['add','docs','scripts/check-launch-claims.mjs']);f.git(['commit','-qm','count files and their gate']);
  const wt=join(f.parent,'tick-wt');f.git(['worktree','add','-q','--detach',wt,'HEAD']);
  const admission=sourceFunction('scripts/mac/lane-tick.sh','sg_put_back_gate_counts() {','\nuse_tick_worktree "separate mutable');
@@ -794,6 +794,15 @@ for(const [arm,before,kept] of [['committed','',DROPPED],['moved',`mv() { ${writ
    c.stopped(c.tick('',before+laterLink(`[ -e "$2" ] || ${make(other)}; real_link "$@"`)));
    assert.deepEqual(entries(join(c.wt,DOCS_COUNT)),[]);assert.deepEqual(entries(other),[]);assert.deepEqual(keptCounts(c),[kept]);
   });
+for(const [when,gateWrites,body,double] of [
+ ['alone, where the gate changes nothing','{"count":404}\n',`chmod +x ${DOCS_COUNT}`,''],
+ ['next to the rewrite',DROPPED,`${REWRITE}\nchmod +x ${DOCS_COUNT}`,''],
+ ['just before the move',DROPPED,`${REWRITE}\ngit checkout -q -- ${GATE_COUNTS[1]}`,'mv() { chmod +x "$1"; command mv "$@"; }'],
+]) frozen('GC16','a count file made executable '+when+' stays so and stops the tick',f=>{
+ const c=countsFixture(f,{gateWrites});c.tick(body);const text=c.read(DOCS_COUNT);
+ c.stopped(c.tick('',double));assert.ok(lstatSync(join(c.wt,DOCS_COUNT)).mode&0o100,'still executable');
+ assert.equal(c.read(DOCS_COUNT),text);assert.deepEqual(keptCounts(c),[]);
+});
 frozen('GC15','a link that takes the place of the count file just before the move is kept as a link',f=>{
  const c=countsFixture(f),target=join(f.parent,'a-persons-file');writeFileSync(target,DROPPED);c.tick(`${REWRITE}\ngit checkout -q -- ${GATE_COUNTS[1]}`);
  c.stopped(c.tick('',`mv() { rm -f "$1"; command ln -s ${quote(target)} "$1"; command mv "$@"; }`));
@@ -823,7 +832,7 @@ function signFixture(f,{url='git@github.com:DanFashauer/SignalGrid-Review-Hub.gi
 }
 frozen('SL01','the first sign makes the branch with this one file; the second goes on top although nothing confirmed the first',f=>{
  const s=signFixture(f),first=s.sh('quiet');assert.equal(first.status,0,first.out);assert.equal(s.count(),1,first.out);assert.equal(s.files(),'artifacts/agent-heartbeats/mac-lane-tick.json');
- assert.deepEqual(Object.keys(s.last()),['firedAt','result']);assert.ok(Math.abs(Date.now()-Date.parse(s.last().firedAt))<60_000);
+ assert.deepEqual(Object.keys(s.last()),['firedAt','result']);const at=Date.parse(s.last().firedAt);assert.ok(Number.isFinite(at));assert.ok(Math.abs(Date.now()-at)<60_000);
  const one=s.show('rev-parse',s.ref);s.sh('acted: sim run');assert.equal(s.count(),2);assert.equal(s.last().result,'acted: sim run');assert.equal(s.show('rev-parse',s.ref+'^'),one,'on top, never forced');
 });
 frozen('SL02','the same result waits 30 minutes, then goes again',f=>{
@@ -846,6 +855,10 @@ frozen('SL04','a server that cannot be read, or refuses the push, is said and tr
 frozen('SL05','no local path reaches the public branch, and quotes stay text',f=>{
  const s=signFixture(f);s.sh(`failed: "x" in /Users/someone/Public/a.log; host=ok $(id) 'y'`);
  assert.equal(s.last().result,`failed: "x" in (local path); host=ok $(id) 'y'`);
+});
+frozen('SL07','a path with spaces leaves no part of itself, and the next field stays',f=>{
+ const s=signFixture(f);s.sh('failed: /Users/fixture/a;b c/plan.txt; /Users/fixture/Private Notes/plan (2).txt; at ~/My Files/a.log; /Volumes/Disk One/x; host=ok; scripts/a.mjs 8/10 https://example.com/a');
+ assert.equal(s.last().result,'failed: (local path); (local path); at (local path); (local path); host=ok; scripts/a.mjs 8/10 https://example.com/a');
 });
 frozen('SL06','with an origin that is not GitHub the older route runs and the branch stays away',f=>{
  const s=signFixture(f,{url:'git@gitlab.com:DanFashauer/signalgrid-review-hub.git'}),r=s.sh('quiet');assert.equal(r.old,true,r.out);assert.equal(s.count(),0);

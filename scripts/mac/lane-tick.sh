@@ -350,10 +350,11 @@ sign_of_life() {
   elif [ "$rc" != 2 ]; then
     say "WARN sign of life not sent: the branch could not be read; next tick tries again"; return 0
   fi
-  # The branch is public: no local path in the text.
+  # The branch is public: no local path in the text. A path may hold spaces, so everything from its
+  # first character to the end of that "; " field goes.
   if ! text="$(node -e '
     const [result, last] = process.argv.slice(1), now = Date.now();
-    const clean = result.replace(/(?:\/Users|\/home|\/private|\/var|\/tmp)\/[^\s;,)\]]*/g, "(local path)");
+    const clean = result.replace(/(?:\/(?:Users|home|private|var|tmp|Volumes)\/|(?<![\w.:\/-])~?\/(?=[^\/\s;]))(?:(?!; )[\s\S])*/g, "(local path)");
     let was = {}; try { was = JSON.parse(last) ?? {}; } catch {}
     const age = now - Date.parse(was.firedAt);
     if (was.result === clean && age >= 0 && age < 30 * 60_000) process.exit(0);
@@ -783,7 +784,8 @@ JS
 # The launch-claims gate rewrites its two count files when a count drops, and exits 0. Left
 # here by an earlier tick, they made every later tick skip as "dirty too" (#1502). They are
 # put back only on proof: nothing else is changed, nothing is staged, and the gate of the
-# bound source, run in a throwaway clone of this HEAD, writes the same bytes. Anything else
+# bound source, run in a throwaway clone of this HEAD, writes the same bytes. The gate never
+# makes a file executable, so a file that is one was changed by somebody. Anything else
 # still stops the tick. Another process may write at any moment, so no step overwrites: the
 # file is moved aside in one rename, what was moved is what gets compared, and
 # `sg_link_exact` puts a file in place only where nothing is. The index is never touched.
@@ -801,7 +803,7 @@ sg_put_back_gate_counts() {
   if git clone -q --shared "$TICK_WT" "$_gc_tmp/copy" >/dev/null 2>&1 8<&- \
     && sg_run_bounded 120 bash -c 'cd "$1" && exec node "$2"' _ "$_gc_tmp/copy" "$EXECUTION_ROOT/scripts/check-launch-claims.mjs" >/dev/null 2>&1 8<&-; then
     for _gc_file in $(printf '%s\n' "$_gc_dirty" | cut -c4-); do
-      if ! cmp -s "$TICK_WT/$_gc_file" "$_gc_tmp/copy/$_gc_file"; then rm -rf "$_gc_tmp"; return 0; fi
+      if [ -x "$TICK_WT/$_gc_file" ] || ! cmp -s "$TICK_WT/$_gc_file" "$_gc_tmp/copy/$_gc_file"; then rm -rf "$_gc_tmp"; return 0; fi
     done
     for _gc_file in $(printf '%s\n' "$_gc_dirty" | cut -c4-); do
       # Inside the git directory, so it is never dirt.
@@ -822,7 +824,7 @@ sg_put_back_gate_counts() {
       # it open and write into it. It is a few KB, and only a restore leaves one.
       if [ -L "$_gc_kept/found" ]; then
         say "could not put $_gc_file in place: what was moved is a link, kept at $_gc_kept/found"
-      elif cmp -s "$_gc_kept/found" "$_gc_tmp/copy/$_gc_file" && sg_link_exact "$_gc_kept/committed" "$TICK_WT/$_gc_file" 2>/dev/null; then
+      elif [ ! -x "$_gc_kept/found" ] && cmp -s "$_gc_kept/found" "$_gc_tmp/copy/$_gc_file" && sg_link_exact "$_gc_kept/committed" "$TICK_WT/$_gc_file" 2>/dev/null; then
         say "put back $_gc_file (exactly what the launch-claims gate writes at this commit); the moved version is kept at $_gc_kept/found"
       elif sg_link_exact "$_gc_kept/found" "$TICK_WT/$_gc_file" 2>/dev/null; then
         rm -rf "$_gc_kept"

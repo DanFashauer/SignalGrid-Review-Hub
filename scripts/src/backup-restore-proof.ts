@@ -25,6 +25,7 @@
 //      that a restore would have erased.
 
 import { execFileSync } from "node:child_process";
+import { existsSync } from "node:fs";
 import { mkdtemp, mkdir, readdir, readFile, writeFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
@@ -189,7 +190,9 @@ async function main() {
     await mkdir(bin);
     await mkdir(seen);
     for (const tool of ["pg_dump", "pg_restore"]) {
-      const real = execFileSync("sh", ["-c", `command -v ${tool}`], { encoding: "utf8" }).trim();
+      // No shell to find it: the first PATH entry that holds the tool.
+      const real = process.env.PATH!.split(delimiter).map((dir) => join(dir, tool)).find((file) => existsSync(file));
+      if (!real) throw new Error(`${tool} is not on PATH`);
       await writeFile(
         join(bin, tool),
         // One file per call, NUL-separated: a password may hold any other character.

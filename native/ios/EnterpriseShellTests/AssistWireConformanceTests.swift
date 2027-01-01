@@ -112,6 +112,9 @@ final class AssistWireConformanceTests: XCTestCase {
                     failures.append("  \(id): decisionId parsed as \(decision.decisionId ?? "nil"), expected \(wantId ?? "nil")")
                 }
             }
+            if let want = c["expectLiveRead"] as? Bool, decision.restsOnLiveRead != want {
+                failures.append("  \(id): restsOnLiveRead is \(decision.restsOnLiveRead), expected \(want)")
+            }
             for fragment in (c["expectExplanationContains"] as? [String] ?? []) where !decision.explanation().contains(fragment) {
                 failures.append("  \(id): explanation \"\(decision.explanation())\" does not mention \"\(fragment)\"")
             }

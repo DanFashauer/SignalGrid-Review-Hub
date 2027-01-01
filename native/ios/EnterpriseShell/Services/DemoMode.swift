@@ -24,6 +24,11 @@ enum DemoMode {
 
     static var isEnabled: Bool { flag("DemoMode") }
 
+    /// `-DemoPhoneValues YES`: the work screen gets exactly what a real phone knows: no zone, no
+    /// posture, no injected condition. The zone rule and the device's name come from the managed
+    /// settings or the environment, so a simulator can rehearse a phone.
+    static var phoneValues: Bool { flag("DemoPhoneValues") }
+
     /// A canned successful session-start response with a complete demo persona.
     static func startSessionResponse(badgeId: String) -> StartSessionResponse {
         StartSessionResponse(

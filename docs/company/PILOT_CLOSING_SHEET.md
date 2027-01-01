@@ -159,9 +159,11 @@ mislead you:
   the refresh loop keeps sending requests. They may still succeed for a time: we have not tested how soon a token
   that was already issued stops working (section 2, point 5). Each read that fails is in the server log. Until it
   is stopped, the server also keeps answering from the last records it read.
-- **A moving `lastSyncAt` does not mean that the source was read.** A manual sync (`POST /v1/connectors/{id}/sync`)
-  moves it by applying the records already held. A server started again without the credential reads the sample data
-  in this repository instead. `assurance.signalSource` in `GET /v1/context` then says `fixtures`, not `live`.
+- **Check the connector's mode.** On a live posture connector, a manual sync (`POST /v1/connectors/{id}/sync`) returns
+  `connector_unavailable` (HTTP 503), changes no records, `status` or `lastSyncAt`, and adds no sync run. After the read
+  at start, only the timed refresh reads the source again. On a fixture connector, a manual sync still reapplies held
+  sample records and moves `lastSyncAt`. A server started again without the credential reads this repository's sample
+  data instead. `assurance.signalSource` in `GET /v1/context` then says `fixtures`, not `live`.
 
 ### 2. Open points
 
@@ -214,7 +216,7 @@ mislead you:
 | B1 | `GRAPH_ACCESS_TOKEN_NEXT` can hold a second credential | [`DEPLOYMENT.md`](../DEPLOYMENT.md), row `GRAPH_ACCESS_TOKEN_NEXT` |
 | B1 | A successful read is logged; a failed one is logged as an error, records no sync run, and the last good records still decide | [`core.ts`](../../artifacts/api-server/src/lib/core.ts), the refresh loop |
 | B1 | `status` keeps its last value when a source stops answering | [`METRIC_STANDARDS.md`](../METRIC_STANDARDS.md), "What the series hold, and not an outage detector" |
-| B1 | A manual sync applies the records already held and moves `lastSyncAt` | [`engine.ts`](../../lib/signalgrid-core/src/engine.ts), `syncConnector`; [`connector.ts`](../../lib/signalgrid-core/src/connector.ts), `runPostureSync` |
+| B1 | A live posture manual sync returns 503 and changes nothing; a fixture manual sync reapplies held records and moves `lastSyncAt` | [`engine.ts`](../../lib/signalgrid-core/src/engine.ts), `syncConnector`; [`connector.ts`](../../lib/signalgrid-core/src/connector.ts), `runFixtureSync` and `runPostureSync` |
 | B1 | Without the credential, the connector uses the sample data | [`index.ts`](../../lib/integrations/src/integrations/graph/index.ts), `resolveGraphPostureConnector` |
 | B1 | The server says whether its signals are `live` or `fixtures` | [`assurance.ts`](../../artifacts/api-server/src/lib/assurance.ts), `signalSource` |
 | B2 | Each decision's evidence has its own route; the list takes no page or limit | [`v1.ts`](../../artifacts/api-server/src/routes/v1.ts), `/v1/decisions/:id/evidence` and `/v1/decisions` |

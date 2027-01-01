@@ -2,7 +2,7 @@ import { assertSameTenant, authenticate, authorize, isKnownRole } from "./auth";
 import { runFixtureSync, runPostureSync, type FixturePostureRecord } from "./connector";
 import { buildEstateStore, type EstateSpec } from "./estate";
 import { runDockSync, type DockCustodyRecord } from "./dock";
-import { runShiftSync, type ShiftContextRecord } from "./shift";
+import { noLaborSourceId, runShiftSync, type ShiftContextRecord } from "./shift";
 import { evaluateDecision } from "./decision";
 import { agedSignalFreshness, verifySnapshot } from "./evidence";
 import { verifyAuditChain, type ChainVerification } from "./audit";
@@ -20,7 +20,7 @@ import {
 import { simulateDecision as simulate } from "./simulate";
 import { seedDemoStore } from "./seed";
 import { MemoryStore } from "./store";
-import { fixedClock, type Clock } from "./util";
+import { classifyFreshness, FRESH_WINDOW_HOURS, STALE_WINDOW_HOURS, fixedClock, type Clock } from "./util";
 import {
   CoreError,
   type ApiKeyRecord,
@@ -28,6 +28,7 @@ import {
   type Connector,
   type ConnectorSyncRun,
   type Decision,
+  type DecisionBasis,
   type EvaluateRequest,
   type EvaluateResult,
   type Permission,
@@ -80,6 +81,11 @@ export class SignalGridCore {
   /** Set only by `fromEstate` when the spec declared a custody connector; null otherwise,
    *  which is what makes `refreshEstateCustody` refuse on an estate that declared none. */
   private estateCustody: { tenantId: string; id: string } | null = null;
+  /** When the caller last handed over posture it had READ (boot or refresh), on this core's
+   *  clock. A connector-sync replay does not move it: replaying old records reads nothing. */
+  private estateReadAt: string | null = null;
+  /** True from the moment a caller reports that a read failed or is overdue, until one lands. */
+  private estateReadMissed = false;
 
   private constructor(
     store: MemoryStore,
@@ -109,6 +115,7 @@ export class SignalGridCore {
     const dock: Record<string, DockCustodyRecord[]> = built.custodyConnectorId ? { [built.custodyConnectorId]: [] } : {};
     const core = new SignalGridCore(built.store, clock, { [built.connectorId]: built.postureRecords }, dock, {}, false);
     core.estateConnector = { tenantId: spec.tenant.id, id: built.connectorId };
+    core.estateReadAt = clock.now().toISOString();
     if (built.custodyConnectorId) core.estateCustody = { tenantId: spec.tenant.id, id: built.custodyConnectorId };
     return core;
   }
@@ -141,11 +148,12 @@ export class SignalGridCore {
     if (!connector) {
       throw new CoreError("not_found", `Estate connector "${id}" not found.`, 404);
     }
-    // The replayable record set moves with the live one, so a later
-    // POST /v1/connectors/:id/sync replays what the estate last reported, not what it
-    // reported at boot.
+    // Fixture-mode manual sync replays the latest report, not the boot report.
+    // Live-mode manual sync refuses; only a caller's source read refreshes it.
     this.fixtureRecords[id] = records;
     const run = runPostureSync(this.store, this.clock, connector, records);
+    this.estateReadAt = run.completedAt;
+    this.estateReadMissed = false;
     appendAudit(this.store, {
       tenantId,
       type: "connector.synced",
@@ -158,6 +166,15 @@ export class SignalGridCore {
       recordedAt: run.completedAt,
     });
     return run;
+  }
+
+  /**
+   * The caller tried to read the estate's posture and could not, or the read is overdue. The
+   * last good posture keeps deciding (it ages on its own), but `decisionBasis` stops saying
+   * "live" until a read lands. Nothing to do on a demo core, which never says "live".
+   */
+  noteEstateReadMissed(): void {
+    this.estateReadMissed = true;
   }
 
   /**
@@ -440,6 +457,46 @@ export class SignalGridCore {
     return { identityRef: identity.externalRef, deviceRef: device.externalRef };
   }
 
+  /**
+   * What the device facts under a decision rest on, for a client that must not loosen its own
+   * check on an answer nobody measured. Derived from what this core holds, never from a setting:
+   *
+   *   - "sample": a demo core, or any signal the decision used came from a fixture connector (or
+   *     from one this tenant does not hold);
+   *   - "live": every signal came from a connector in `live` mode, at least one of them states
+   *     a fact about THIS device, and the last read of the estate landed within the posture
+   *     freshness window;
+   *   - "unknown": anything else. A read that failed, is overdue or is too old ends here.
+   *
+   * It says what KIND of source was read, not that the source is honest and not that the caller
+   * is the device it names. The outcome does not depend on it.
+   */
+  decisionBasis(token: string, decisionId: string): DecisionBasis {
+    const principal = authenticate(this.store, token);
+    authorize(principal, "decision:read");
+    const decision = this.store.getDecision(principal.tenantId, decisionId);
+    const snapshot = decision && this.store.getSnapshot(principal.tenantId, decision.evidenceSnapshotId);
+    if (!decision || !snapshot) {
+      throw new CoreError("not_found", `Decision "${decisionId}" not found.`, 404);
+    }
+    if (this.demoMode) return "sample";
+    // The declaration "this customer has no shift source" is configuration, not a reading.
+    const used = snapshot.signalsUsed.filter((s) => s.connectorId !== noLaborSourceId(principal.tenantId));
+    if (used.some((s) => this.store.getConnector(principal.tenantId, s.connectorId)?.mode !== "live")) return "sample";
+    const estate = this.estateConnector;
+    const read = used.some(
+      (s) =>
+        s.subjectType === "device" &&
+        s.subjectId === decision.deviceId &&
+        s.value !== null &&
+        estate !== null &&
+        s.connectorId === estate.id &&
+        decision.tenantId === estate.tenantId,
+    );
+    const age = classifyFreshness(this.estateReadAt, this.clock.now().toISOString(), FRESH_WINDOW_HOURS, STALE_WINDOW_HOURS);
+    return read && !this.estateReadMissed && age === "fresh" ? "live" : "unknown";
+  }
+
   /** The step-up answer recorded for a decision, or undefined if it is unanswered. */
   getStepUpAnswer(token: string, decisionId: string): StepUpAnswer | undefined {
     const principal = authenticate(this.store, token);
@@ -538,12 +595,16 @@ export class SignalGridCore {
       return runShiftSync(this.store, this.clock, connector, shift);
     }
     const records = this.fixtureRecords[connector.id] ?? [];
-    // A live-mode connector replays the posture it was BUILT with; nothing here
-    // reaches a network. `runFixtureSync` keeps refusing non-fixture modes for
-    // the public-safe demo core, where every connector is a fixture anyway.
-    return connector.mode === "live"
-      ? runPostureSync(this.store, this.clock, connector, records)
-      : runFixtureSync(this.store, this.clock, connector, records);
+    // Replaying cached records is not a source read and must not stamp a live
+    // connector as freshly synced. Only fixture posture is replayable here.
+    if (connector.mode === "live") {
+      throw new CoreError(
+        "connector_unavailable",
+        "A manual sync does not read the source. A live connector is read by the timed refresh.",
+        503,
+      );
+    }
+    return runFixtureSync(this.store, this.clock, connector, records);
   }
 
   /**

@@ -41,7 +41,7 @@ const FLOOR_SLACK = 4;
  * that carries it left every gate green, because both harnesses treat the field as
  * opt-in by key presence. Add a key here only when a harness starts reading it.
  */
-const KNOWN_CASE_KEYS = ["id", "why", "status", "body", "expect", "expectExplanationContains", "expectObligations", "expectDecisionId"];
+const KNOWN_CASE_KEYS = ["id", "why", "status", "body", "expect", "expectExplanationContains", "expectObligations", "expectDecisionId", "expectLiveRead"];
 /**
  * Two rules pinned on the same fact — the id check runs on every outcome, not only on
  * a non-deny one:

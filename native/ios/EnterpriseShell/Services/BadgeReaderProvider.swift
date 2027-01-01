@@ -166,7 +166,7 @@ final class BadgeReaderProviderFactory {
     
     static let shared = BadgeReaderProviderFactory()
     
-    private var registeredProviders: [String: () -> BadgeReaderProvider] = [:]
+    private var registeredProviders: [String: (BadgeReaderConfig) -> BadgeReaderProvider?] = [:]
     
     private init() {
         // Register built-in providers
@@ -175,48 +175,59 @@ final class BadgeReaderProviderFactory {
     
     private func registerBuiltInProviders() {
         // USB Accessory provider (existing implementation)
-        registeredProviders[BadgeReaderType.usbAccessory.rawValue] = {
+        registeredProviders[BadgeReaderType.usbAccessory.rawValue] = { _ in
             ExternalAccessoryBadgeReaderProvider()
         }
         
-        // Bluetooth LE provider
-        registeredProviders[BadgeReaderType.bluetoothLE.rawValue] = {
-            BLEBadgeReaderProvider()
+        // Bluetooth LE provider. Built only from a complete pair of configured IDs.
+        registeredProviders[BadgeReaderType.bluetoothLE.rawValue] = { config in
+            BLEBadgeReaderSettings(
+                serviceUUID: config.serviceUUID,
+                characteristicUUID: config.characteristicUUID
+            ).map { BLEBadgeReaderProvider(settings: $0) }
         }
         
         // Keyboard wedge provider
-        registeredProviders[BadgeReaderType.keyboardWedge.rawValue] = {
+        registeredProviders[BadgeReaderType.keyboardWedge.rawValue] = { _ in
             KeyboardWedgeBadgeReaderProvider()
         }
         
         // HTTP webhook provider
-        registeredProviders[BadgeReaderType.httpWebhook.rawValue] = {
+        registeredProviders[BadgeReaderType.httpWebhook.rawValue] = { _ in
             HTTPWebhookBadgeReaderProvider()
         }
         
         // MDM enrollment provider
-        registeredProviders[BadgeReaderType.mdmEnrollment.rawValue] = {
+        registeredProviders[BadgeReaderType.mdmEnrollment.rawValue] = { _ in
             MDMBadgeReaderProvider()
         }
         
         // USB-C provider (parity with BLE). Registered under the ENUM case, not a
         // bare string: `"usbc"` used to be registered while `BadgeReaderType` had no
         // such case, so no configuration could ever select it — dead wiring.
-        registeredProviders[BadgeReaderType.usbC.rawValue] = {
+        registeredProviders[BadgeReaderType.usbC.rawValue] = { _ in
             USBCBadgeReaderProvider()
         }
     }
 
-    /// Why a declared reader type cannot be built here, or nil when it can.
-    /// `nfc` and `serial` are declared in `BadgeReaderType` and have no provider.
-    func unavailableReason(for type: BadgeReaderType) -> String? {
-        if registeredProviders[type.rawValue] != nil { return nil }
+    /// Why the configured reader cannot be built here, or nil when it can.
+    /// `nfc` and `serial` are declared in `BadgeReaderType` and have no provider;
+    /// `bluetooth_le` has one and needs its two IDs.
+    func unavailableReason(for config: BadgeReaderConfig) -> String? {
+        let type = config.readerType
+        if registeredProviders[type.rawValue] != nil {
+            guard type == .bluetoothLE else { return nil }
+            return BLEBadgeReaderSettings.unavailableReason(
+                serviceUUID: config.serviceUUID,
+                characteristicUUID: config.characteristicUUID
+            )
+        }
         return "Badge reader \"\(type.displayName)\" (\(type.rawValue)) is declared in configuration but not implemented in this build"
     }
     
     /// Register a custom badge reader provider
     func registerProvider(type: BadgeReaderType, factory: @escaping () -> BadgeReaderProvider) {
-        registeredProviders[type.rawValue] = factory
+        registeredProviders[type.rawValue] = { _ in factory() }
     }
     
     /// Create a badge reader provider for the given configuration. A type with no
@@ -240,7 +251,16 @@ final class BadgeReaderProviderFactory {
             ])
             return nil
         }
-        return factory()
+        guard let provider = factory(config) else {
+            AuditLogger.shared.log(event: .badgeReaderProviderUnavailable, metadata: [
+                "provider": "none",
+                "readerType": config.readerType.rawValue,
+                "reason": "not configured",
+                "error": unavailableReason(for: config) ?? "provider could not be built"
+            ])
+            return nil
+        }
+        return provider
     }
     
     /// Get all available reader types

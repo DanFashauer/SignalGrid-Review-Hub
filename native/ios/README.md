@@ -470,8 +470,9 @@ LockedIdle → BadgeCaptured → Authenticating → Provisioning → ActiveSessi
 
 ### Session End Triggers
 - User taps "End Session" button
-- Idle timeout (configurable per persona). Touches and typing count as activity, time
-  asleep does not stop it. A sign-in has the same limit, counted from the badge tap
+- Idle timeout (configurable per persona), time asleep included. Touches and typing count
+  as activity. A sign-in has the same limit, counted from the badge tap; until the persona
+  is known it is five minutes
 - Security violation detected
 - App goes to background (if not allowed)
 - MDM-initiated lock

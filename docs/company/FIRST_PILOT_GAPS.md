@@ -17,6 +17,6 @@ What the pilot in [`PILOT_PACKAGE.md`](../PILOT_PACKAGE.md) needs, read from thi
 | A source connection that lasts the whole pilot | Missing | [Access request](PILOT_ACCESS_REQUEST.md) § 7, point 1 |
 | A full copy of the records for the customer | Missing | [Scope sheet](PILOT_SCOPE_SHEET.md) § 5 |
 | A way to delete stored records | Missing | [Data retention](../DATA_RETENTION_AND_PERSONAL_DATA.md), section of 2026-09-18: code exists, but no job an operator can run |
-| A support promise and an incident process | Missing | [Security questionnaire](../SECURITY_QUESTIONNAIRE_PACK.md) "Operations — honest gaps" |
+| A support promise and an incident process | Partly ready | A draft page says [who is called and what they do first](PILOT_WHO_TO_CALL.md). Still open: nobody has agreed to it, and no response time is promised ([Security questionnaire](../SECURITY_QUESTIONNAIRE_PACK.md) "Operations — honest gaps") |
 | A pilot agreement to sign | Not known | No text of one is here; [launch plan](../REALISTIC_LAUNCH_PLAN.md) lists it as a draft to write |
 | A customer who wants the pilot | Not known | The [discovery log](../agent/DISCOVERY_LOG.md) has no conversation yet; talks outside it can't be seen here |

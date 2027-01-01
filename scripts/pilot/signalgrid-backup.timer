@@ -1,0 +1,12 @@
+# Starts signalgrid-backup.service once a day, at 02:30 in the server's time zone.
+# `systemctl enable --now signalgrid-backup.timer` switches it on.
+[Unit]
+Description=SignalGrid: run the database backup once a day
+
+[Timer]
+OnCalendar=*-*-* 02:30:00
+# When the server was off at that time, the backup runs after the next start.
+Persistent=true
+
+[Install]
+WantedBy=timers.target

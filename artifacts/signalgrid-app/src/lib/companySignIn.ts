@@ -70,9 +70,8 @@ export function createCompanySignIn(
       } catch (error) {
         throw new NoGrantError(error instanceof OidcSignInError ? TEXT[error.code] : NO_USABLE_ANSWER);
       }
-      const grant = oidc.grant();
       // From here on the connection alone holds the token.
-      oidc.forget();
+      const grant = oidc.take();
       if (!grant) throw new NoGrantError(NO_USABLE_ANSWER);
       return grant;
     });

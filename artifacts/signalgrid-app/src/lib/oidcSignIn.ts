@@ -146,10 +146,12 @@ export function createOidcSignIn(config: OidcConfig, deps: OidcDeps) {
     held = { token: access_token, expiresAt: issuedAt + expires_in * 1000 };
   }
 
-  /** The access token and its end (milliseconds since the epoch), or null. */
-  function grant(): { token: string; endsAt: number } | null {
+  /** Hands over the access token and its end (milliseconds since the epoch), once: no copy stays here. */
+  function take(): { token: string; endsAt: number } | null {
     const token = tokenSource();
-    return token === null || held === null ? null : { token, endsAt: held.expiresAt };
+    const endsAt = held?.expiresAt;
+    held = null;
+    return token === null || endsAt === undefined ? null : { token, endsAt };
   }
 
   /** Fits `setV1TokenSource`: the access token until it expires, then null. */
@@ -159,5 +161,5 @@ export function createOidcSignIn(config: OidcConfig, deps: OidcDeps) {
     return held?.token ?? null;
   }
 
-  return { start, finish, tokenSource, grant, forget: () => void (held = null) };
+  return { start, finish, tokenSource, take };
 }

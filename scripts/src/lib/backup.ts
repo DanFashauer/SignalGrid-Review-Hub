@@ -56,6 +56,54 @@ async function sha256File(path: string): Promise<string> {
   return createHash("sha256").update(buf).digest("hex");
 }
 
+/**
+ * Take the password out of a database address before it goes to `pg_dump` or
+ * `pg_restore`: every account on the server can read a running program's arguments.
+ * The client gets it as PGPASSWORD instead. An address this cannot take apart is
+ * refused (without echoing it), never passed through.
+ *
+ * A password in the address together with a service is refused too: libpq ranks a
+ * service file above PGPASSWORD, so the client could log in with a different one.
+ */
+export function passwordOutOfUrl(url: string): { url: string; env: NodeJS.ProcessEnv } {
+  const parts = /^(postgres(?:ql)?:\/\/)([^/?#]*)([^?#]*)(\?[^#]*)?$/i.exec(url);
+  if (!parts) {
+    throw new BackupError(
+      "the database address must be a postgres:// URL (percent-encode special characters in the password)",
+    );
+  }
+  const [, scheme, authority, path, query = ""] = parts;
+  let password: string | undefined;
+  let host = authority;
+  const at = authority.lastIndexOf("@");
+  const colon = authority.slice(0, Math.max(at, 0)).indexOf(":");
+  if (colon >= 0) {
+    password = authority.slice(colon + 1, at);
+    host = authority.slice(0, colon) + authority.slice(at);
+  }
+  let service = Boolean(process.env.PGSERVICE);
+  // Filter the raw text: re-serialising would change how other parameters are encoded.
+  const kept = query
+    .slice(1)
+    .split("&")
+    .filter((param) => {
+      const [name, ...value] = param.split("=");
+      if (decodeURIComponent(name) === "service") service = true;
+      if (decodeURIComponent(name) !== "password") return param !== "";
+      password = value.join("="); // libpq lets the parameter override the userinfo
+      return false;
+    });
+  if (password && service) {
+    throw new BackupError(
+      "a password in the database address cannot be combined with a service (service= or PGSERVICE): put the password in the service file, or drop the service",
+    );
+  }
+  return {
+    url: `${scheme}${host}${path}${kept.length ? `?${kept.join("&")}` : ""}`,
+    env: password ? { ...process.env, PGPASSWORD: decodeURIComponent(password) } : process.env,
+  };
+}
+
 export function manifestPathFor(archivePath: string): string {
   return `${archivePath}.manifest.json`;
 }
@@ -128,7 +176,9 @@ export async function createBackup(
 
   const version = (await run("pg_dump", ["--version"])).stdout.trim();
   // Custom format: compressed, and restorable selectively by pg_restore.
-  await run("pg_dump", ["--format=custom", "--no-owner", "--no-privileges", "--file", archivePath, url], {
+  const child = passwordOutOfUrl(url);
+  await run("pg_dump", ["--format=custom", "--no-owner", "--no-privileges", "--file", archivePath, child.url], {
+    env: child.env,
     maxBuffer: 1024 * 1024 * 64,
   });
 
@@ -277,11 +327,12 @@ export async function restoreBackup(url: string, archivePath: string): Promise<B
     }
   }
 
+  const child = passwordOutOfUrl(url);
   try {
     await run(
       "pg_restore",
-      ["--clean", "--if-exists", "--no-owner", "--no-privileges", "--exit-on-error", "--dbname", url, archivePath],
-      { maxBuffer: 1024 * 1024 * 64 },
+      ["--clean", "--if-exists", "--no-owner", "--no-privileges", "--exit-on-error", "--dbname", child.url, archivePath],
+      { env: child.env, maxBuffer: 1024 * 1024 * 64 },
     );
   } catch (e) {
     const err = e as { stderr?: string; message: string };

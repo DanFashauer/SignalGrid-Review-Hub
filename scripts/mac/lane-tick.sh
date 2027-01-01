@@ -350,11 +350,11 @@ sign_of_life() {
   elif [ "$rc" != 2 ]; then
     say "WARN sign of life not sent: the branch could not be read; next tick tries again"; return 0
   fi
-  # The branch is public: no local path in the text. A path may hold spaces, so everything from its
-  # first character to the end of that "; " field goes.
+  # The branch is public: no local path in the text. A path may hold any character, "; " too, so
+  # its end cannot be told: everything from its first character on goes.
   if ! text="$(node -e '
     const [result, last] = process.argv.slice(1), now = Date.now();
-    const clean = result.replace(/(?:\/(?:Users|home|private|var|tmp|Volumes)\/|(?<![\w.:\/-])~?\/(?=[^\/\s;]))(?:(?!; )[\s\S])*/g, "(local path)");
+    const clean = result.replace(/(?:\/(?:Users|home|private|var|tmp|Volumes)\/|(?<![\w.:\/-])~?\/(?=[^\/\s;]))[\s\S]*/g, "(local path; rest withheld)");
     let was = {}; try { was = JSON.parse(last) ?? {}; } catch {}
     const age = now - Date.parse(was.firedAt);
     if (was.result === clean && age >= 0 && age < 30 * 60_000) process.exit(0);

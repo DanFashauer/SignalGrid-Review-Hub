@@ -854,11 +854,14 @@ frozen('SL04','a server that cannot be read, or refuses the push, is said and tr
 });
 frozen('SL05','no local path reaches the public branch, and quotes stay text',f=>{
  const s=signFixture(f);s.sh(`failed: "x" in /Users/someone/Public/a.log; host=ok $(id) 'y'`);
- assert.equal(s.last().result,`failed: "x" in (local path); host=ok $(id) 'y'`);
+ assert.equal(s.last().result,`failed: "x" in (local path; rest withheld)`);
 });
-frozen('SL07','a path with spaces leaves no part of itself, and the next field stays',f=>{
- const s=signFixture(f);s.sh('failed: /Users/fixture/a;b c/plan.txt; /Users/fixture/Private Notes/plan (2).txt; at ~/My Files/a.log; /Volumes/Disk One/x; host=ok; scripts/a.mjs 8/10 https://example.com/a');
- assert.equal(s.last().result,'failed: (local path); (local path); at (local path); (local path); host=ok; scripts/a.mjs 8/10 https://example.com/a');
+frozen('SL07','nothing from a local path or after it is sent; text without one passes whole',f=>{
+  const s=signFixture(f);
+  for(const path of ['/Users/fixture/Private; Notes/plan.txt','/Users/fixture/My; plan.txt','/Users/fixture/a; b: c/plan.txt','~/My Files/a.log','/Volumes/Disk One/x']){
+    s.sh(`failed: ${path}; host=ok`);assert.equal(s.last().result,'failed: (local path; rest withheld)',path);s.sh('quiet');
+  }
+  const plain='scripts/a.mjs 8/10 https://example.com/a; host=ok';s.sh(plain);assert.equal(s.last().result,plain);
 });
 frozen('SL06','with an origin that is not GitHub the older route runs and the branch stays away',f=>{
  const s=signFixture(f,{url:'git@gitlab.com:DanFashauer/signalgrid-review-hub.git'}),r=s.sh('quiet');assert.equal(r.old,true,r.out);assert.equal(s.count(),0);

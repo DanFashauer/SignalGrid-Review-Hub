@@ -540,11 +540,7 @@ final class BackendService {
             throw BackendError.pinningRefused("pinning is on but the backend URL is not https")
         default: break
         }
-        var signed = request
-        // SECURITY: request signing for API integrity (headers only; the server
-        // ignores unknown headers, so this is additive).
-        SecurityManager.shared.signRequest(&signed, body: signed.httpBody)
-        let (data, response) = try await session.data(for: signed)
+        let (data, response) = try await session.data(for: request)
         guard let http = response as? HTTPURLResponse else {
             throw BackendError.invalidResponse
         }

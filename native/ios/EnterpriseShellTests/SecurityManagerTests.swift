@@ -7,11 +7,8 @@ import XCTest
 @testable import EnterpriseShellPort
 #endif
 
-/// Pins the REASONS behind the 2026-09-02 SecurityManager changes, on the pure core
-/// SecurityManager delegates to (`DeviceBindingCrypto`). SecurityManager itself is not
-/// compiled here: this bundle is hermetic — no host app, no Keychain, no audit log —
-/// and SecurityManager's only additions over this core are the device key, the audit
-/// records and `Date()`. What is proven:
+/// Pins the format of `DeviceBindingCrypto`, a pure helper that the app does not call
+/// today: it sends no request signature. What is proven:
 ///
 ///   · a token binding minted by this key verifies, and only with this key;
 ///   · the same binding with ONE hex nibble flipped fails (a recomputation, not a
@@ -24,7 +21,7 @@ import XCTest
 ///   · the window and the HMAC each fail on their own, with an injected clock.
 final class SecurityManagerTests: XCTestCase {
 
-    // A key in the shape SecurityManager stores: sha256 hex of device facts.
+    // A key for the tests only: any fixed text does.
     private let key = DeviceBindingCrypto.sha256Hex("device-id:unattested:com.enterprise.shell")
     private let otherKey = DeviceBindingCrypto.sha256Hex("other-device:unattested:com.enterprise.shell")
     private let timestamp = "1756800000"
@@ -64,7 +61,7 @@ final class SecurityManagerTests: XCTestCase {
         // Even a binding MINTED with a non-numeric timestamp is refused on verify.
         let minted = DeviceBindingCrypto.mintTokenBinding(key: key, timestamp: "soon")
         XCTAssertFalse(DeviceBindingCrypto.verifyTokenBinding(minted, key: key))
-        // The no-key marker SecurityManager emits without a binding key.
+        // A marker that says no key was there.
         XCTAssertFalse(DeviceBindingCrypto.verifyTokenBinding("unbound.\(UUID().uuidString)", key: key))
         // No separator at all, empty halves.
         XCTAssertFalse(DeviceBindingCrypto.verifyTokenBinding(timestamp, key: key))

@@ -392,7 +392,8 @@ When configuring MDM, apply these restrictions for kiosk mode:
 ### Managed App Config keys
 
 `KioskConfig` (`EnterpriseShell/Services/KioskController.swift`) reads six keys, and
-`ProviderConfigurationService` reads two more (`badge_reader_type`,
+`ProviderConfigurationService` reads four more (`badge_reader_type`,
+`badge_reader_service_uuid`, `badge_reader_characteristic_uuid`,
 `identity_provider_type`) from the same dictionary through its
 `configured(env:managed:)` accessor, with the SAME precedence as `KioskConfig`.
 For each one it looks **first** in the Managed App Configuration dictionary the MDM
@@ -428,6 +429,8 @@ and a row here that nothing reads fails too.
 | `BackendBearerToken` | String, no default. Tenant bearer for the served `/v1` surface; last in `BackendService.tenantBearerToken`'s order (after `-DemoBackendToken` and `BACKEND_BEARER_TOKEN`). |
 | `BackendWorkflowKey` | String, default `clinical-session` (the key the fixture tenant seeds). The `workflowKey` sent at `POST /api/v1/sessions/start`. |
 | `badge_reader_type` | String, default `keyboard_wedge`. Which badge-reader provider `ProviderConfigurationService` builds — a `BadgeReaderType` raw value: `keyboard_wedge`, `usbc`, `usb_accessory`, `bluetooth_le`, `http_webhook`, `mdm_enrollment` (`nfc` / `serial` are declared, not implemented — the lock screen says so; see `PROVIDER_CONFIGURATION.md`). Read by `ProviderConfigurationService.configured(env:managed:)`: a present managed dictionary answers only from itself; the `BADGE_READER_TYPE` environment variable is consulted on the simulator, or on a device with no managed dictionary at all. |
+| `badge_reader_service_uuid` | String, no default. The Bluetooth service the `bluetooth_le` reader searches for: a UUID, full or in the 4- or 8-digit short form. Required for that reader, with `badge_reader_characteristic_uuid`; without both, no reader is built and the lock screen says which one is missing. Same precedence as `badge_reader_type` (`BADGE_READER_SERVICE_UUID` in the environment). |
+| `badge_reader_characteristic_uuid` | String, no default. The one characteristic in that service that carries the badge number. Same form, precedence and effect when missing as `badge_reader_service_uuid` (`BADGE_READER_CHAR_UUID` in the environment). |
 | `identity_provider_type` | String, no default. An `IdentityProviderType` raw value (`oidc`, `saml`, `mdm`, `mfa`, `hybrid`, `custom`). Same precedence as `badge_reader_type` (managed dictionary first; `IDENTITY_PROVIDER_TYPE` only on the simulator or with no dictionary). Unset — and the environment not consulted or unset — the shell uses `ControlPlaneSessionIdentityProvider` (the served `/v1` surface needs no token exchange); set it only to choose a different provider explicitly, which also requires that provider's own configuration to hold no template placeholders. |
 
 ### Settings bundle keys
@@ -526,7 +529,7 @@ What the shell uses, and what the server does and does not serve (checked
 | Audit upload | none — `/v1/audit` is a GET. `AuditLogger` keeps a bounded on-device queue (500 in memory, drop-oldest and counted; 1000 on disk) and never re-queues for the network | **no** |
 | Badge enrollment | none — no `/badges` route. `EnrollingViewController` says so and returns to the lock screen | **no** |
 | OIDC token exchange / logout / MDM session (`/api/auth/*`) | none | **no** |
-| Request-signing headers `SecurityManager.signRequest` adds to every call (`X-Request-Signature`, `X-Request-Timestamp`, `X-Request-Nonce`, `X-Device-Binding`) | none READS them — no source under `artifacts/api-server` names any of the four (checked 2026-09-02). Additive until a server-side verifier exists; that verifier is the cloud lane's wire contract. `X-Device-Binding` carries SHA-256 of the device-binding key, never the key (it carried the key itself until 2026-09-02) | **not read** |
+| Request signature | none, and the app sends none | **no** |
 
 The served contract carries no persona or app catalog; a control-plane session
 opens an honest, app-less workspace naming the decision, not invented apps.

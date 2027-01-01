@@ -34,7 +34,7 @@ import {
  */
 export interface EstateSubject {
   identity: Pick<Identity, "externalRef" | "displayName" | "state" | "assignedRole">;
-  device: Pick<Device, "externalRef" | "name" | "osPlatform" | "osVersion" | "ownerType" | "managementAgent">;
+  device: Pick<Device, "externalRef" | "name" | "osPlatform" | "osVersion" | "ownerType" | "otherOwnerTypes" | "managementAgent">;
   posture: Omit<FixturePostureRecord, "deviceRef" | "identityRef">;
 }
 

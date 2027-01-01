@@ -1,6 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {fenceRanges, fencedLineFlags, maskNonProse} from '../../../lib/markdown-scope.mjs';
+import {HEADING, SENTINEL, isCompliant} from '../../../check-agent-raise-hand.mjs';
+import {oracleCompliant} from '../../../lib/raise-hand-oracle.mjs';
 
 // maskNonProse feeds the doc-orphan and index-banner link parses. CommonMark 0.31.2 §4.6, HTML block type 2: a
 // comment block opened at the start of a line (after zero to three spaces) ends at its closer OR at the end of the
@@ -522,14 +524,38 @@ test('control: a comment wholly inside one closed-block tail is still masked', (
   assert.ok(!out.includes('hidden') && out.includes(' x '), JSON.stringify(out));
 });
 
-// 9. Differential property against the pinned CommonMark renderer (markdown-it 14.3.0, scripts/package.json): for
+// markdown-it 14.3.3 stops reading inline comments, processing instructions, declarations and CDATA sections in a
+// paragraph once one of them has no end: every later one becomes text, even a complete one. The spec has no such rule
+// (§6.6 reads each construct by itself), and the mask follows the spec. So the differentials below hold that one
+// shortcut off, and everything else in the renderer stays as it ships.
+function specRenderer(MarkdownIt) {
+  const md = new MarkdownIt('commonmark');
+  const State = md.inline.State;
+  assert.equal(Object.hasOwn(new State('', md, {}, []), 'skipHtmlSpecial'), true, 'the shortcut is gone: drop specRenderer');
+  md.inline.State = class extends State {
+    constructor(...args) {
+      super(...args);
+      Object.defineProperty(this, 'skipHtmlSpecial', { get: () => false, set: () => {} });
+    }
+  };
+  return md;
+}
+
+test('the differential renderer reads a complete declaration after an unclosed instruction', async () => {
+  const { default: MarkdownIt } = await import('markdown-it');
+  const input = 'q <?p\nx <!FOO\n[hidden](docs/H.md)\nb> y\n';
+  assert.ok(!specRenderer(MarkdownIt).render(input).includes('<a href'), 'the declaration holds the link');
+  assert.ok(!maskNonProse(input).includes('docs/H.md'), 'the mask reads it the same way');
+});
+
+// 9. Differential property against the pinned CommonMark renderer (markdown-it 14.3.3, scripts/package.json): for
 //    seeded random documents built from the constructs above, every link the renderer turns into a clickable anchor
 //    must survive the mask. A failure prints the smallest input it found. Left out on purpose: `</pre>` (markdown-it
 //    opens a type 7 block on it, which §4.6 forbids), a lowercase `<!foo` (a declaration for markdown-it's 0.31.2,
 //    not for cmark-gfm's 0.29), and link titles holding `<!--` (the documented conservative mask, section 14).
 test('differential: no link markdown-it renders as clickable is masked', async () => {
   const { default: MarkdownIt } = await import('markdown-it');
-  const md = new MarkdownIt('commonmark');
+  const md = specRenderer(MarkdownIt);
   const parts = ['para', '    code', '\tcode', '===', '---', '***', '', '<span>', '<div>', '</div>', '<!-- c', '-->',
     '<!-->', '<!--->', '--!>', '<!FOO x', '<!DOCTYPE x>', '<?p', '?>', '```', '~~~', '# h', '  <x-box>', '<pre>',
     '<script>', '</div >', '<x-y a="1">', 'a <!-- b', 'c --> d', '   para', '<![CDATA[', ']]>', '`a <!--`', '` x',
@@ -575,11 +601,11 @@ test('control: a comment inside a real angle destination is masked and the link 
 
 // 11. The other direction: a link markdown-it puts inside an inline comment GitHub also hides (the 0.29 rule), or
 //     inside a code span, must be masked, or the gates would credit a route no reader can click. A comment token that
-//     swallows a backtick is not judged: markdown-it 14.3.0 lets a later `<!--` take the closing backtick of a code
+//     swallows a backtick is not judged: markdown-it 14.3.3 lets a later `<!--` take the closing backtick of a code
 //     span that opened first, which the spec's leftmost rule (example 344) and cmark-gfm do not.
 test('differential: no link hidden inside an inline comment or a code span survives the mask', async () => {
   const { default: MarkdownIt } = await import('markdown-it');
-  const md = new MarkdownIt('commonmark');
+  const md = specRenderer(MarkdownIt);
   const parts = ['para', '    code', '===', '', '<div>', '<!-- c', '-->', '<!-->', 'a <!-- b', 'c --> d', '\\<!-- e',
     '<a title="<!--">', '[a](b "<!--")', '](', ')', '[', ']', 'x <!foo', 'b> y', '# h', '***', 'prefix ](<', 'x >)',
     'prefix ](', '[a](<', 'q <?p', 'r ?> s', '`a <!--`', '` x', '``', '[outer [in](x)](<', '[in]', '[in]: x'];
@@ -2130,3 +2156,17 @@ test('a long lazy title after a reference definition is judged in near-linear ti
     assert.equal(out.split('docs/V.md').length - 1, want);
   }
 });
+
+// The raise-hand check follows markdown-it itself, which since 14.3.3 also opens a declaration block on a small letter
+// (CommonMark 0.31.2 §4.6, type 4). maskNonProse follows GitHub's renderer, where `<!x` is prose (section 4 above).
+for (const [name, body, want] of [
+  ['a small-letter declaration with no end hides the sentinel', `${HEADING}\n\n<!x\n\n${SENTINEL}\n`, false],
+  ['a sentinel inside a small-letter declaration is hidden', `${HEADING}\n\n<!doctype\n${SENTINEL}\n>\n`, false],
+  ['a closing tag after a small-letter declaration opens its own HTML block', `${HEADING}\n<!x>\n</b>\n${SENTINEL}\n`, false],
+  ['control: a sentinel after a closed small-letter declaration is prose', `${HEADING}\n\n<!x>\n\n${SENTINEL}\n`, true],
+]) {
+  test(`raise-hand check: ${name}`, () => {
+    assert.equal(oracleCompliant(body, { HEADING, SENTINEL }), want, 'markdown-it itself reads it differently');
+    assert.equal(isCompliant(body), want);
+  });
+}

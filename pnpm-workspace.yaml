@@ -177,6 +177,15 @@ overrides:
   proxy-addr: "2.0.8"
   # The image vulnerability gate found fixable advisories in cross-spawn 7.0.6.
   "cross-spawn@7": "7.1.1"
+  # Library updates for test and build tools only; nothing here reaches a production dependency. Each parent still
+  # asks for an older version. Drop a line when its parent brings the newer one itself.
+  #   browserslist: @babel/helper-compilation-targets; @faker-js/faker: orval; js-yaml 4: orval and @usebruno/cli
+  #   ws 8: @usebruno/requests; parse5 7: cheerio, through @usebruno/js (a major step; cheerio works with it)
+  browserslist: "4.30.0"
+  "@faker-js/faker": "10.6.0"
+  "js-yaml@4": "4.3.3"
+  "ws@8": "8.23.4"
+  "parse5@7": "8.1.1"
 
 # @hookform/resolvers 3.x imports `zod` without declaring it, so pnpm resolved it through
 # the hidden hoist (node_modules/.pnpm/node_modules/zod), whose pick between zod 3 and 4 is

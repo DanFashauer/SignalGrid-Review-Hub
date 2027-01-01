@@ -23,7 +23,7 @@
 // rules: a type 4 declaration needs an uppercase letter; an inline comment holds no `--`, does not start with `>` or
 // `->`, and does not end in `-`). Not modelled: link syntax (a `<!--` inside a link title opens a comment, which can
 // only mask more) and container blocks (block quotes, list items). The markdown-unclosed-html-comment test holds seeded
-// differential checks against markdown-it 14.3.0 in both directions, and names where that oracle departs from the
+// differential checks against markdown-it 14.3.3 in both directions, and names where that oracle departs from the
 // spec.
 
 /** Replace every character with a space, keeping newlines so offsets and lines survive. */

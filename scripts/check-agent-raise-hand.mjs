@@ -58,7 +58,7 @@ will not tolerate.`;
 
 // Text a rendered page does not show as ordinary prose cannot satisfy the instruction contract.
 // This is NOT CommonMark; it is the set of containers an author can hide a marker in, measured
-// against markdown-it@14.3.0 (html:true) and checked against a token oracle (lib/raise-hand-oracle.mjs,
+// against markdown-it@14.3.3 (html:true) and checked against a token oracle (lib/raise-hand-oracle.mjs,
 // run by --self-test and by the test file): fenced blocks (4+ space or tab closers do not close; a
 // backtick opener whose info string has a backtick is inline code), indented code, HTML blocks
 // (<script>/<pre>/<style>/<textarea>, block-level tags, lone tags, and a line-start comment, whose
@@ -88,7 +88,7 @@ const T7 = /^(?:<[A-Za-z][A-Za-z0-9-]*(?:[ \t]+[A-Za-z_:][\w:.-]*(?:[ \t]*=[ \t]
 // HTML block types 2-5 (comment, processing instruction, declaration, CDATA): each ends only on the line
 // holding its terminator ("-->", "?>", ">", "]]>"), never at a blank line, and an unterminated one swallows
 // the rest of the document. Plain substring tests, not regexps: this models markdown-it, it is not a sanitizer.
-const OTHER_BLOCKS = [[/^<!--/, "-->"], [/^<\?/, "?>"], [/^<!\[CDATA\[/, "]]>"], [/^<![A-Z]/, ">"]];
+const OTHER_BLOCKS = [[/^<!--/, "-->"], [/^<\?/, "?>"], [/^<!\[CDATA\[/, "]]>"], [/^<![A-Za-z]/, ">"]];
 const otherBlock = (rest) => OTHER_BLOCKS.find(([re]) => re.test(rest));
 const THEMATIC = /^([-*_])(?:[ \t]*\1){2,}[ \t]*$/;
 const SETEXT = /^(?:=+|-+)[ \t]*$/;
@@ -177,7 +177,7 @@ function closerAhead(lines, n, from, find) {
   return false;
 }
 
-// Inline raw HTML, as markdown-it@14.3.0 lib/common/html_re.mjs matches it at the start of the text:
+// Inline raw HTML, as markdown-it@14.3.3 lib/common/html_re.mjs matches it at the start of the text:
 // open tag (with attributes), close tag, comment (including the empty <!--> and <!--->), processing
 // instruction, declaration, CDATA. \s spans lines inside a paragraph.
 const ATTR = "(?:\\s+[a-zA-Z_:][a-zA-Z0-9:._-]*(?:\\s*=\\s*(?:[^\"'=<>`\\x00-\\x20]+|'[^']*'|\"[^\"]*\"))?)";

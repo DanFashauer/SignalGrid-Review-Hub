@@ -8151,6 +8151,48 @@
     },
     {
       "type": "library",
+      "name": "@1password/sdk-core",
+      "version": "0.5.0",
+      "bom-ref": "pkg:npm/%401password/sdk-core@0.5.0",
+      "purl": "pkg:npm/%401password/sdk-core@0.5.0",
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "@1password/sdk",
+      "version": "0.5.0",
+      "bom-ref": "pkg:npm/%401password/sdk@0.5.0",
+      "purl": "pkg:npm/%401password/sdk@0.5.0",
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "@apidevtools/json-schema-ref-parser",
+      "version": "14.2.1",
+      "bom-ref": "pkg:npm/%40apidevtools/json-schema-ref-parser@14.2.1",
+      "purl": "pkg:npm/%40apidevtools/json-schema-ref-parser@14.2.1",
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ]
+    },
+    {
+      "type": "library",
       "name": "@aws-crypto/sha256-browser",
       "version": "5.2.0",
       "bom-ref": "pkg:npm/%40aws-crypto/sha256-browser@5.2.0",
@@ -9798,9 +9840,9 @@
     {
       "type": "library",
       "name": "@faker-js/faker",
-      "version": "9.9.0",
-      "bom-ref": "pkg:npm/%40faker-js/faker@9.9.0",
-      "purl": "pkg:npm/%40faker-js/faker@9.9.0",
+      "version": "10.6.0",
+      "bom-ref": "pkg:npm/%40faker-js/faker@10.6.0",
+      "purl": "pkg:npm/%40faker-js/faker@10.6.0",
       "licenses": [
         {
           "license": {
@@ -9899,6 +9941,20 @@
       "version": "6.3.0",
       "bom-ref": "pkg:npm/%40google-cloud/secret-manager@6.3.0",
       "purl": "pkg:npm/%40google-cloud/secret-manager@6.3.0",
+      "licenses": [
+        {
+          "license": {
+            "id": "Apache-2.0"
+          }
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "@grpc/grpc-js",
+      "version": "1.14.6",
+      "bom-ref": "pkg:npm/%40grpc/grpc-js@1.14.6",
+      "purl": "pkg:npm/%40grpc/grpc-js@1.14.6",
       "licenses": [
         {
           "license": {
@@ -12069,6 +12125,20 @@
     },
     {
       "type": "library",
+      "name": "@types/chai",
+      "version": "4.3.20",
+      "bom-ref": "pkg:npm/%40types/chai@4.3.20",
+      "purl": "pkg:npm/%40types/chai@4.3.20",
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ]
+    },
+    {
+      "type": "library",
       "name": "@types/connect",
       "version": "3.4.38",
       "bom-ref": "pkg:npm/%40types/connect@3.4.38",
@@ -12434,9 +12504,9 @@
     {
       "type": "library",
       "name": "@usebruno/cli",
-      "version": "4.3.0",
-      "bom-ref": "pkg:npm/%40usebruno/cli@4.3.0",
-      "purl": "pkg:npm/%40usebruno/cli@4.3.0",
+      "version": "4.4.0",
+      "bom-ref": "pkg:npm/%40usebruno/cli@4.4.0",
+      "purl": "pkg:npm/%40usebruno/cli@4.4.0",
       "licenses": [
         {
           "license": {
@@ -12448,9 +12518,9 @@
     {
       "type": "library",
       "name": "@usebruno/common",
-      "version": "0.27.0",
-      "bom-ref": "pkg:npm/%40usebruno/common@0.27.0",
-      "purl": "pkg:npm/%40usebruno/common@0.27.0",
+      "version": "0.28.0",
+      "bom-ref": "pkg:npm/%40usebruno/common@0.28.0",
+      "purl": "pkg:npm/%40usebruno/common@0.28.0",
       "licenses": [
         {
           "license": {
@@ -12462,9 +12532,9 @@
     {
       "type": "library",
       "name": "@usebruno/converters",
-      "version": "0.25.0",
-      "bom-ref": "pkg:npm/%40usebruno/converters@0.25.0",
-      "purl": "pkg:npm/%40usebruno/converters@0.25.0",
+      "version": "0.26.0",
+      "bom-ref": "pkg:npm/%40usebruno/converters@0.26.0",
+      "purl": "pkg:npm/%40usebruno/converters@0.26.0",
       "licenses": [
         {
           "license": {
@@ -12476,9 +12546,23 @@
     {
       "type": "library",
       "name": "@usebruno/filestore",
-      "version": "0.14.0",
-      "bom-ref": "pkg:npm/%40usebruno/filestore@0.14.0",
-      "purl": "pkg:npm/%40usebruno/filestore@0.14.0",
+      "version": "0.15.0",
+      "bom-ref": "pkg:npm/%40usebruno/filestore@0.15.0",
+      "purl": "pkg:npm/%40usebruno/filestore@0.15.0",
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "@usebruno/io",
+      "version": "0.1.0",
+      "bom-ref": "pkg:npm/%40usebruno/io@0.1.0",
+      "purl": "pkg:npm/%40usebruno/io@0.1.0",
       "licenses": [
         {
           "license": {
@@ -12490,9 +12574,9 @@
     {
       "type": "library",
       "name": "@usebruno/js",
-      "version": "0.55.0",
-      "bom-ref": "pkg:npm/%40usebruno/js@0.55.0",
-      "purl": "pkg:npm/%40usebruno/js@0.55.0",
+      "version": "0.56.0",
+      "bom-ref": "pkg:npm/%40usebruno/js@0.56.0",
+      "purl": "pkg:npm/%40usebruno/js@0.56.0",
       "licenses": [
         {
           "license": {
@@ -12504,9 +12588,9 @@
     {
       "type": "library",
       "name": "@usebruno/lang",
-      "version": "0.41.0",
-      "bom-ref": "pkg:npm/%40usebruno/lang@0.41.0",
-      "purl": "pkg:npm/%40usebruno/lang@0.41.0",
+      "version": "0.42.0",
+      "bom-ref": "pkg:npm/%40usebruno/lang@0.42.0",
+      "purl": "pkg:npm/%40usebruno/lang@0.42.0",
       "licenses": [
         {
           "license": {
@@ -12532,9 +12616,9 @@
     {
       "type": "library",
       "name": "@usebruno/requests",
-      "version": "0.22.0",
-      "bom-ref": "pkg:npm/%40usebruno/requests@0.22.0",
-      "purl": "pkg:npm/%40usebruno/requests@0.22.0",
+      "version": "0.23.0",
+      "bom-ref": "pkg:npm/%40usebruno/requests@0.23.0",
+      "purl": "pkg:npm/%40usebruno/requests@0.23.0",
       "licenses": [
         {
           "license": {
@@ -12546,9 +12630,9 @@
     {
       "type": "library",
       "name": "@usebruno/schema",
-      "version": "0.31.0",
-      "bom-ref": "pkg:npm/%40usebruno/schema@0.31.0",
-      "purl": "pkg:npm/%40usebruno/schema@0.31.0",
+      "version": "0.32.0",
+      "bom-ref": "pkg:npm/%40usebruno/schema@0.32.0",
+      "purl": "pkg:npm/%40usebruno/schema@0.32.0",
       "licenses": [
         {
           "license": {
@@ -12922,9 +13006,9 @@
     {
       "type": "library",
       "name": "axios",
-      "version": "1.18.0",
-      "bom-ref": "pkg:npm/axios@1.18.0",
-      "purl": "pkg:npm/axios@1.18.0",
+      "version": "1.21.0",
+      "bom-ref": "pkg:npm/axios@1.21.0",
+      "purl": "pkg:npm/axios@1.21.0",
       "licenses": [
         {
           "license": {
@@ -12964,23 +13048,9 @@
     {
       "type": "library",
       "name": "baseline-browser-mapping",
-      "version": "2.10.28",
-      "bom-ref": "pkg:npm/baseline-browser-mapping@2.10.28",
-      "purl": "pkg:npm/baseline-browser-mapping@2.10.28",
-      "licenses": [
-        {
-          "license": {
-            "id": "Apache-2.0"
-          }
-        }
-      ]
-    },
-    {
-      "type": "library",
-      "name": "baseline-browser-mapping",
-      "version": "2.11.35",
-      "bom-ref": "pkg:npm/baseline-browser-mapping@2.11.35",
-      "purl": "pkg:npm/baseline-browser-mapping@2.11.35",
+      "version": "2.11.46",
+      "bom-ref": "pkg:npm/baseline-browser-mapping@2.11.46",
+      "purl": "pkg:npm/baseline-browser-mapping@2.11.46",
       "licenses": [
         {
           "license": {
@@ -13062,23 +13132,9 @@
     {
       "type": "library",
       "name": "browserslist",
-      "version": "4.28.2",
-      "bom-ref": "pkg:npm/browserslist@4.28.2",
-      "purl": "pkg:npm/browserslist@4.28.2",
-      "licenses": [
-        {
-          "license": {
-            "id": "MIT"
-          }
-        }
-      ]
-    },
-    {
-      "type": "library",
-      "name": "browserslist",
-      "version": "4.29.5",
-      "bom-ref": "pkg:npm/browserslist@4.29.5",
-      "purl": "pkg:npm/browserslist@4.29.5",
+      "version": "4.30.0",
+      "bom-ref": "pkg:npm/browserslist@4.30.0",
+      "purl": "pkg:npm/browserslist@4.30.0",
       "licenses": [
         {
           "license": {
@@ -13186,23 +13242,9 @@
     {
       "type": "library",
       "name": "caniuse-lite",
-      "version": "1.0.30001792",
-      "bom-ref": "pkg:npm/caniuse-lite@1.0.30001792",
-      "purl": "pkg:npm/caniuse-lite@1.0.30001792",
-      "licenses": [
-        {
-          "license": {
-            "id": "CC-BY-4.0"
-          }
-        }
-      ]
-    },
-    {
-      "type": "library",
-      "name": "caniuse-lite",
-      "version": "1.0.30001820",
-      "bom-ref": "pkg:npm/caniuse-lite@1.0.30001820",
-      "purl": "pkg:npm/caniuse-lite@1.0.30001820",
+      "version": "1.0.30001835",
+      "bom-ref": "pkg:npm/caniuse-lite@1.0.30001835",
+      "purl": "pkg:npm/caniuse-lite@1.0.30001835",
       "licenses": [
         {
           "license": {
@@ -14362,23 +14404,9 @@
     {
       "type": "library",
       "name": "electron-to-chromium",
-      "version": "1.5.353",
-      "bom-ref": "pkg:npm/electron-to-chromium@1.5.353",
-      "purl": "pkg:npm/electron-to-chromium@1.5.353",
-      "licenses": [
-        {
-          "license": {
-            "id": "ISC"
-          }
-        }
-      ]
-    },
-    {
-      "type": "library",
-      "name": "electron-to-chromium",
-      "version": "1.5.475",
-      "bom-ref": "pkg:npm/electron-to-chromium@1.5.475",
-      "purl": "pkg:npm/electron-to-chromium@1.5.475",
+      "version": "1.5.517",
+      "bom-ref": "pkg:npm/electron-to-chromium@1.5.517",
+      "purl": "pkg:npm/electron-to-chromium@1.5.517",
       "licenses": [
         {
           "license": {
@@ -14488,9 +14516,9 @@
     {
       "type": "library",
       "name": "entities",
-      "version": "6.0.1",
-      "bom-ref": "pkg:npm/entities@6.0.1",
-      "purl": "pkg:npm/entities@6.0.1",
+      "version": "7.0.1",
+      "bom-ref": "pkg:npm/entities@7.0.1",
+      "purl": "pkg:npm/entities@7.0.1",
       "licenses": [
         {
           "license": {
@@ -14502,9 +14530,9 @@
     {
       "type": "library",
       "name": "entities",
-      "version": "7.0.1",
-      "bom-ref": "pkg:npm/entities@7.0.1",
-      "purl": "pkg:npm/entities@7.0.1",
+      "version": "9.0.0",
+      "bom-ref": "pkg:npm/entities@9.0.0",
+      "purl": "pkg:npm/entities@9.0.0",
       "licenses": [
         {
           "license": {
@@ -15027,20 +15055,6 @@
         {
           "license": {
             "id": "ISC"
-          }
-        }
-      ]
-    },
-    {
-      "type": "library",
-      "name": "form-data",
-      "version": "4.0.4",
-      "bom-ref": "pkg:npm/form-data@4.0.4",
-      "purl": "pkg:npm/form-data@4.0.4",
-      "licenses": [
-        {
-          "license": {
-            "id": "MIT"
           }
         }
       ]
@@ -16186,23 +16200,9 @@
     {
       "type": "library",
       "name": "js-yaml",
-      "version": "4.3.1",
-      "bom-ref": "pkg:npm/js-yaml@4.3.1",
-      "purl": "pkg:npm/js-yaml@4.3.1",
-      "licenses": [
-        {
-          "license": {
-            "id": "MIT"
-          }
-        }
-      ]
-    },
-    {
-      "type": "library",
-      "name": "js-yaml",
-      "version": "4.3.2",
-      "bom-ref": "pkg:npm/js-yaml@4.3.2",
-      "purl": "pkg:npm/js-yaml@4.3.2",
+      "version": "4.3.3",
+      "bom-ref": "pkg:npm/js-yaml@4.3.3",
+      "purl": "pkg:npm/js-yaml@4.3.3",
       "licenses": [
         {
           "license": {
@@ -16811,9 +16811,9 @@
     {
       "type": "library",
       "name": "markdown-it",
-      "version": "14.3.0",
-      "bom-ref": "pkg:npm/markdown-it@14.3.0",
-      "purl": "pkg:npm/markdown-it@14.3.0",
+      "version": "14.3.3",
+      "bom-ref": "pkg:npm/markdown-it@14.3.3",
+      "purl": "pkg:npm/markdown-it@14.3.3",
       "licenses": [
         {
           "license": {
@@ -17251,23 +17251,9 @@
     {
       "type": "library",
       "name": "node-releases",
-      "version": "2.0.38",
-      "bom-ref": "pkg:npm/node-releases@2.0.38",
-      "purl": "pkg:npm/node-releases@2.0.38",
-      "licenses": [
-        {
-          "license": {
-            "id": "MIT"
-          }
-        }
-      ]
-    },
-    {
-      "type": "library",
-      "name": "node-releases",
-      "version": "2.0.63",
-      "bom-ref": "pkg:npm/node-releases@2.0.63",
-      "purl": "pkg:npm/node-releases@2.0.63",
+      "version": "2.0.72",
+      "bom-ref": "pkg:npm/node-releases@2.0.72",
+      "purl": "pkg:npm/node-releases@2.0.72",
       "licenses": [
         {
           "license": {
@@ -17587,9 +17573,9 @@
     {
       "type": "library",
       "name": "parse5",
-      "version": "7.3.0",
-      "bom-ref": "pkg:npm/parse5@7.3.0",
-      "purl": "pkg:npm/parse5@7.3.0",
+      "version": "8.1.1",
+      "bom-ref": "pkg:npm/parse5@8.1.1",
+      "purl": "pkg:npm/parse5@8.1.1",
       "licenses": [
         {
           "license": {
@@ -20013,23 +19999,9 @@
     {
       "type": "library",
       "name": "update-browserslist-db",
-      "version": "1.2.3",
-      "bom-ref": "pkg:npm/update-browserslist-db@1.2.3",
-      "purl": "pkg:npm/update-browserslist-db@1.2.3",
-      "licenses": [
-        {
-          "license": {
-            "id": "MIT"
-          }
-        }
-      ]
-    },
-    {
-      "type": "library",
-      "name": "update-browserslist-db",
-      "version": "1.3.4",
-      "bom-ref": "pkg:npm/update-browserslist-db@1.3.4",
-      "purl": "pkg:npm/update-browserslist-db@1.3.4",
+      "version": "1.4.1",
+      "bom-ref": "pkg:npm/update-browserslist-db@1.4.1",
+      "purl": "pkg:npm/update-browserslist-db@1.4.1",
       "licenses": [
         {
           "license": {
@@ -20375,9 +20347,9 @@
     {
       "type": "library",
       "name": "ws",
-      "version": "8.21.3",
-      "bom-ref": "pkg:npm/ws@8.21.3",
-      "purl": "pkg:npm/ws@8.21.3",
+      "version": "8.23.4",
+      "bom-ref": "pkg:npm/ws@8.23.4",
+      "purl": "pkg:npm/ws@8.23.4",
       "licenses": [
         {
           "license": {
@@ -20504,20 +20476,6 @@
       "version": "3.1.1",
       "bom-ref": "pkg:npm/yallist@3.1.1",
       "purl": "pkg:npm/yallist@3.1.1",
-      "licenses": [
-        {
-          "license": {
-            "id": "ISC"
-          }
-        }
-      ]
-    },
-    {
-      "type": "library",
-      "name": "yaml",
-      "version": "2.3.4",
-      "bom-ref": "pkg:npm/yaml@2.3.4",
-      "purl": "pkg:npm/yaml@2.3.4",
       "licenses": [
         {
           "license": {

@@ -149,6 +149,9 @@ final class HostAppViewController: UIViewController {
         buildGlassPanel()
         renderStep()
         primaryButton.isEnabled = false   // held until the session verdict resolves
+        #if SCREEN_LAYOUT_TESTS && targetEnvironment(simulator)
+        if ScreenLayoutTestHost.isEnabled { return }
+        #endif
         AuditLogger.shared.log(event: .appLaunched, metadata: [
             "appId": config.integration.id, "mode": "embedded_assist"])
         // Posture is live for the WHOLE session: screen recording (event), session
@@ -489,6 +492,8 @@ final class HostAppViewController: UIViewController {
             title.bottomAnchor.constraint(lessThanOrEqualTo: bar.bottomAnchor, constant: -6),
             title.leadingAnchor.constraint(greaterThanOrEqualTo: bar.leadingAnchor, constant: 16),
             title.trailingAnchor.constraint(lessThanOrEqualTo: done.leadingAnchor, constant: -8),
+            done.widthAnchor.constraint(greaterThanOrEqualToConstant: 44),
+            done.heightAnchor.constraint(greaterThanOrEqualToConstant: 44),
             done.trailingAnchor.constraint(equalTo: bar.trailingAnchor, constant: -16),
             done.centerYAnchor.constraint(equalTo: bar.centerYAnchor),
             done.topAnchor.constraint(greaterThanOrEqualTo: bar.topAnchor, constant: 4),

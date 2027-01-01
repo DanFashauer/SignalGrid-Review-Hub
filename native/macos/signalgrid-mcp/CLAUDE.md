@@ -42,15 +42,13 @@ arrives as an explicitly selected pull request with its reason in the body.
    2), by design. An unknown on a real Mac is a discrepancy to chase, neither a
    fact nor automatically a bug: if the raw command shows a value, the parser is
    wrong. Never "fix" an unknown by running elevated or by inferring a value.
-3. **The contract is owned elsewhere.** The canonical posture contract is
+3. **The contract is owned outside this package.** The canonical posture contract is
    `lib/integrations/src/integrations/macos-posture/contract/posture-report.contract.json`
-   in the Review-Hub. `tests/test_posture_contract.py` reads it through
-   `SIGNALGRID_CONTRACT_PATH` only when that variable is set, which the
-   Review-Hub's `pnpm run verify:all` does. Without it (this repository's CI)
-   the test checks a copy of the core shape built into the test file. Keep that
-   copy equal to the contract, never ahead of it: a shape change is a
-   Review-Hub change first, proven with `verify:all`, then this repository
-   follows.
+   in this repository. `tests/test_posture_contract.py` reads that file by
+   relative path. Full Mac verification may point
+   `SIGNALGRID_CONTRACT_PATH` at the contract of the checkout it is verifying.
+   A missing or incomplete contract fails the test. There is no second copy.
+   A shape change goes into the contract first.
 4. **Truthful on CI.** Ubuntu CI proves the code, not the signals. `verify.sh`
    installs, runs `pytest -q` (on a Mac that includes the live collector tests),
    then `tools/inspect_stdio.py`, which rejects crashes, missing tools, MCP tool

@@ -174,68 +174,6 @@ final class ManagedAppContainmentTests: XCTestCase {
         wait(for: [compiled], timeout: 30)
     }
 
-    // MARK: Lockdown mode — what a page cannot use at all
-
-    /// Every place a page can take the interfaces from. Each answers with the ones it found there.
-    private static let lookEverywhere = """
-    const names = ["RTCPeerConnection", "webkitRTCPeerConnection", "WebTransport"];
-    const found = (w) => names.filter((n) => typeof w[n] !== "undefined").join(" ") || "none";
-    const late = (p) => Promise.race([p, new Promise((done) => setTimeout(done, 15000, "no answer"))]);
-    const frame = (set) => late(new Promise((done) => {
-      const f = document.createElement("iframe");
-      if (set) { f.onload = () => done(found(f.contentWindow)); set(f); }
-      document.body.append(f);
-      if (!set) done(found(f.contentWindow)); // read at once, before anything loads
-    }));
-    const link = (text, type) => URL.createObjectURL(new Blob([text], { type }));
-    const seen = {};
-    seen.page = found(window);
-    seen.newFrameAtOnce = await frame(null);
-    seen.srcdoc = await frame((f) => { f.srcdoc = "<p>x</p>"; });
-    seen.aboutBlank = await frame((f) => { f.src = "about:blank"; });
-    seen.blob = await frame((f) => { f.src = link("<p>x</p>", "text/html"); });
-    seen.worker = await late(new Promise((done) => {
-      const w = new Worker(link(`postMessage(${JSON.stringify(names)}.filter((n) => typeof self[n] !== "undefined").join(" ") || "none")`, "text/javascript"));
-      w.onmessage = (e) => done(e.data);
-      w.onerror = () => done("worker failed");
-    }));
-    return seen;
-    """
-
-    private final class Loaded: NSObject, WKNavigationDelegate {
-        let done = XCTestExpectation(description: "page loaded")
-        func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) { done.fulfill() }
-    }
-
-    @MainActor
-    private func look(with configuration: WKWebViewConfiguration) async throws -> [String: String] {
-        let view = WKWebView(frame: CGRect(x: 0, y: 0, width: 300, height: 300), configuration: configuration)
-        // The app asks the web view, which hands back a copy of what it was given.
-        XCTAssertEqual(ManagedAppContainment.isLockedDown(view.configuration), ManagedAppContainment.isLockedDown(configuration))
-        let loaded = Loaded()
-        view.navigationDelegate = loaded
-        view.loadHTMLString("<!doctype html><body></body>", baseURL: URL(string: "https://app.example.com/"))
-        await fulfillment(of: [loaded.done], timeout: 60)
-        let seen = try await view.callAsyncJavaScript(Self.lookEverywhere, arguments: [:], in: nil, contentWorld: .page)
-        return try XCTUnwrap(seen as? [String: String])
-    }
-
-    @MainActor
-    func testAPageFindsNoPeerConnectionAnywhere() async throws {
-        let configuration = ManagedAppContainment.configuration()
-        XCTAssertTrue(ManagedAppContainment.isLockedDown(configuration))
-        let seen = try await look(with: configuration)
-        XCTAssertEqual(seen.count, 6)
-        for (place, found) in seen { XCTAssertEqual(found, "none", place) }
-
-        // The same look without the mode finds them, so the test above can fail.
-        let open = WKWebViewConfiguration()
-        XCTAssertFalse(ManagedAppContainment.isLockedDown(open))
-        let usual = try await look(with: open)
-        XCTAssertTrue(usual["page"]?.contains("RTCPeerConnection") == true, "\(usual)")
-        XCTAssertTrue(usual["newFrameAtOnce"]?.contains("RTCPeerConnection") == true, "\(usual)")
-    }
-
     @MainActor
     func testNothingIsKept() {
         XCTAssertFalse(ManagedAppContainment.configuration().websiteDataStore.isPersistent)

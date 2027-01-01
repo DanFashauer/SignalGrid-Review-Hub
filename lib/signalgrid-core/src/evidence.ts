@@ -637,7 +637,7 @@ export const MAX_EVIDENCE_WORLDS = 4096;
  * keeps the most restrictive outcome, so it can never loosen the base answer.
  *
  * Past `MAX_EVIDENCE_WORLDS` combinations the product is NOT enumerated (`truncated`), and neither is a reading
- * set marked `bounded` or the readings times what the rows say, when those are too many. The worlds returned are then the base, one world per (family, value) with only that family
+ * set marked `bounded`. The worlds returned are then the base, one world per (family, value) with only that family
  * changed, every pre-strict reading, and the base with its backstop flipped. `evaluatePolicy` bounds the strictest
  * combination instead of taking the strictest of those worlds: a rule counts when each of its conditions holds in
  * SOME world, and the floor is step_up. Every condition reads one field, so a rule that matches in any combination
@@ -678,19 +678,15 @@ export function evidenceWorlds(evidence: DecisionEvidence): { worlds: DecisionEv
     judged.push({ ...world, criticalSignalsPresent: own } as unknown as DecisionEvidence);
     if (own && !base.criticalSignalsPresent) judged.push({ ...world, criticalSignalsPresent: false } as unknown as DecisionEvidence);
   }
-  // What the rows of a device or a person say is no signal: a pre-strict reading is judged with every such value too.
-  const readings = preStrict?.worlds ?? [];
-  const beside = axes.filter(([key]) => (ROW_FIELDS as readonly string[]).includes(key));
-  const crowded = beside.reduce((n, [, alts]) => n * (alts.length + 1), readings.length) > MAX_EVIDENCE_WORLDS;
-  let rows: Record<string, unknown>[] = [{}];
-  if (!crowded) for (const [key, alts] of beside) rows = rows.flatMap((w) => [w, ...alts.map((v) => ({ ...w, [key]: v }))]);
-  for (const fields of readings) {
-    for (const row of rows) {
-      const world = { ...base, ...fields, ...row } as DecisionEvidence;
-      judged.push({ ...world, criticalSignalsPresent: deriveCriticalSignalsPresent(world) });
-    }
+  // What the rows of a device or a person say is no signal: a pre-strict reading is judged with every such value
+  // too, not only the evidence as built (`withRowValues`). When those are too many, each reading stays as it is
+  // and the strict bound applies.
+  const readings = withRowValues(preStrict?.worlds ?? [], axes);
+  for (const fields of readings ?? preStrict?.worlds ?? []) {
+    const world = { ...base, ...fields } as DecisionEvidence;
+    judged.push({ ...world, criticalSignalsPresent: deriveCriticalSignalsPresent(world) });
   }
-  const bounded = truncated || crowded || preStrict?.bounded === true;
+  const bounded = truncated || readings === undefined || preStrict?.bounded === true;
   // In a combination the backstop can differ from every single-family world's; the bound must see both values.
   if (bounded) judged.push({ ...(base as DecisionEvidence), criticalSignalsPresent: !base.criticalSignalsPresent });
   return { worlds: judged, truncated: bounded };
@@ -1680,4 +1676,11 @@ function withRowReadings(
     if (values.size >= 2) out[field] = sortValues([...values]);
   }
   return Object.keys(out).length === 0 ? undefined : (out as RetainedAccusations);
+}
+
+/** Each pre-strict reading with every combination of the values the rows named; undefined when those are more than `MAX_EVIDENCE_WORLDS`. */
+function withRowValues(readings: Record<string, unknown>[], axes: readonly [string, unknown[]][]): Record<string, unknown>[] | undefined {
+  const named = axes.filter(([key]) => (ROW_FIELDS as readonly string[]).includes(key));
+  if (named.reduce((n, [, values]) => n * (values.length + 1), readings.length) > MAX_EVIDENCE_WORLDS) return undefined;
+  return named.reduce((out, [key, values]) => out.flatMap((w) => [w, ...values.map((v) => ({ ...w, [key]: v }))]), readings);
 }

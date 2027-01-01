@@ -3595,7 +3595,7 @@ async function run() {
         await new Promise((r) => setTimeout(r, 500));
         healed = await askDoor();
       }
-      return { up, first, last, healed, before, shut, after: await doorShows(), openedAt, good };
+      return { up, first, last, healed, before, shut, after: { ...(await doorShows()), reads: doorReads }, openedAt, good };
     })();
     // The same again for one PERSON: allowed on a colleague's device until a refresh reads them as high risk.
     let flagged = false;
@@ -3700,11 +3700,11 @@ async function run() {
       readOnce.status === "healthy" && refused.status === "degraded" && Boolean(readOnce.at) && refused.at >= readOnce.at && refused.at < refusedAt && readOnce.runs > 0 && refused.runs >= readOnce.runs && refused.runs <= good);
     check("estate outage: the audit log tells it once, without the source's own words",
       readOnce.missed === 0 && refused.missed === 1 && readAgain.missed === 1 && !refused.leaks && !readAgain.leaks);
-    const healedBy = (seen) => seen.status === "healthy" && seen.at >= openedAt && seen.runs > refused.runs;
+    const healedBy = (seen) => seen.status === "healthy" && seen.at >= openedAt && seen.runs > refused.runs && seen.runs <= seen.reads;
     check(`estate outage: the next good read makes the connector healthy again and the answer live (${JSON.stringify(readAgain)}, got ${doorSaw.healed?.assist}/${doorSaw.healed?.basis})`,
       healedBy(readAgain) && doorSaw.healed?.assist === "allow" && doorSaw.healed?.basis === "live");
-    check("estate outage: a look that comes one refresh late counts as healed too, one without a new read does not",
-      healedBy({ ...readAgain, runs: readAgain.runs + 1 }) && !healedBy({ ...readAgain, runs: refused.runs }) && !healedBy({ ...readAgain, at: refused.at }));
+    check("estate outage: a look that comes one refresh late counts as healed too; one without a new read, or with more runs than reads, does not",
+      healedBy({ ...readAgain, runs: readAgain.runs + 1, reads: readAgain.reads + 1 }) && !healedBy({ ...readAgain, runs: readAgain.reads + 1 }) && !healedBy({ ...readAgain, runs: refused.runs }) && !healedBy({ ...readAgain, at: refused.at }));
     graphStubSaw.length = 0;
     graphStubAuth.length = 0;
 

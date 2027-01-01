@@ -104,6 +104,8 @@ native/ios/
     │   ├── SecurityManager.swift
     │   ├── SessionStateManager.swift
     │   ├── SignalContext.swift
+    │   ├── SignInAttempt.swift
+    │   ├── TypingWatch.swift
     │   └── USBCBadgeReaderProvider.swift
     ├── Utilities/
     │   ├── DeviceInfo.swift
@@ -116,6 +118,7 @@ native/ios/
     │   ├── HostAppViewController.swift
     │   ├── LockedIdleView.swift
     │   ├── ManagedAppViewController.swift
+    │   ├── PrivacyCover.swift
     │   ├── ProvisioningView.swift
     │   └── TerminatingView.swift
     └── Resources/
@@ -467,7 +470,8 @@ LockedIdle → BadgeCaptured → Authenticating → Provisioning → ActiveSessi
 
 ### Session End Triggers
 - User taps "End Session" button
-- Idle timeout (configurable per persona)
+- Idle timeout (configurable per persona). Touches and typing count as activity, time
+  asleep does not stop it. A sign-in has the same limit, counted from the badge tap
 - Security violation detected
 - App goes to background (if not allowed)
 - MDM-initiated lock

@@ -132,6 +132,9 @@ final class ManagedAppViewController: UIViewController {
                 WKUserScript(source: js, injectionTime: .atDocumentStart, forMainFrameOnly: false))
         }
 
+        TypingWatch { SessionStateManager.shared.userDidInteract() }
+            .watchPages(of: webView.configuration.userContentController)
+
         progress.startAnimating()
         loadWithDomainContainment()
     }

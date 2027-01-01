@@ -140,7 +140,10 @@ Follow the flow the wireframes ratified: connector setup → policy (read) →
 
 Use the seeded subjects: the compliant nurse iPad allows; the non-compliant
 ward iPad restricts with DEVICE_NONCOMPLIANT; the disabled account denies; the
-just-rebooted device is awaiting first unlock and local authority is withheld.
+compliant iPad with an out-of-date report asks for an extra step (POSTURE_STALE).
+The just-rebooted device is not on the console; the command
+`pnpm run proof:launch-seam` shows that it restricts while it waits for its first
+unlock.
 For rugged/Android contexts, the Headwind-shaped lab devices tell the same
 story on scanners and kiosks — same engine, different source.
 

@@ -61,6 +61,7 @@ pub fn parse(status: u16, body: Option<&str>) -> AssistDecision {
         reasons: vec![reason.to_string()],
         obligations: Vec::new(),
         decision_id: decision_id.clone(),
+        rests_on_live_read: false,
     };
 
     // A present-but-non-string `assist` is treated as present-and-unreadable, which
@@ -109,6 +110,9 @@ pub fn parse(status: u16, body: Option<&str>) -> AssistDecision {
         reasons,
         obligations,
         decision_id,
+        // Not a reason to refuse whatever it holds: `basis` carries no permission, and a
+        // server from before it existed sends none.
+        rests_on_live_read: root.get("basis").and_then(Value::as_str) == Some("live"),
     }
 }
 

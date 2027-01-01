@@ -133,7 +133,8 @@ base URL in this order and **no further**:
 
 1. Managed App Config key `BackendBaseURL` (MDM-delivered; the device path)
 2. `-DemoBackendURL <url>` launch argument (simulator only; loopback only)
-3. `BACKEND_BASE_URL` in the process environment (Xcode scheme / CI)
+3. `BACKEND_BASE_URL` in the process environment (Xcode scheme / CI); on a real phone
+   only when it has no managed dictionary
 4. **nil — there is no placeholder host.** With nil the app runs in
    **local/offline mode**: no network call is made anywhere, the lock screen's
    footer says `No backend configured — running locally; audit stays on this
@@ -223,12 +224,13 @@ supervised; Manual login is unavailable". Under managed configuration the
 `AllowManualOverride` / `RecoveryCode` keys govern exactly as before, admin code
 required.
 
-In a local session the host app's Assist gate still runs the on-device engine, but
-with no control plane at all a local `allow` is **clamped to `step_up`** with reason
-`NO_CONTROL_PLANE` (`HostAppViewController.ClampedLocalDecisionService`) — the same
-posture as a refused or unreachable authority; restrict/deny stand. The simulator
-demo (`-DemoMode YES`) is the one exception, because `DemoMode` is the stand-in
-control plane everywhere else in the shell.
+The host app's Assist gate carries nothing out that no control plane allowed. With none
+configured, or with one that gives no usable answer (refused address, no token, server
+gone, an unreadable reply), the gate answers `deny` with reason
+`REMOTE_UNAVAILABLE_DENY`, the host app says there is no connection, and no Face ID
+releases anything. The next tap asks again. The simulator demo (`-DemoMode YES`) is the
+one exception, because `DemoMode` is the stand-in control plane everywhere else in the
+shell.
 
 Each lock-screen appearance writes one deterministic row — audit event
 `lockScreenPresented` and an `os_log` line under subsystem `com.enterprise.shell`:
@@ -331,7 +333,7 @@ nothing reads fails too.
 | `-DemoAssist` | Auto-open the embedded Assist host-app demo: the invisible-gate flow allow → step-up → confirm → applied. |
 | `-DemoAssistAuto` | The Assist demo self-walks the full gate flow, so each state can be captured without taps. |
 | `-DemoAssistDecline` | The auto-walk declines the confirmation, capturing the fail-closed "nothing fires" state. |
-| `-DemoBackendURL <url>` | Control-plane base URL. **Loopback only** — `localhost`, `127.0.0.1`, `::1`; any other host resolves nil and the app stays on-device (fail closed). |
+| `-DemoBackendURL <url>` | Control-plane base URL. **Loopback only** — `localhost`, `127.0.0.1`, `::1`; any other host resolves nil, and the gate then refuses (outside `-DemoMode YES`). |
 | `-DemoBackendToken <tok>` | Bearer token for that control plane. |
 | `-DemoBackendIdentity <ref>` | Tenant-seeded identity ref to send, e.g. `nurse.compliant`, so a real verdict comes back rather than a fail-closed fallback. |
 | `-DemoBackendDevice <ref>` | Tenant-seeded device ref, e.g. `ipad-ward-01`. |
@@ -341,6 +343,8 @@ nothing reads fails too.
 | `-DemoScreenCaptureAfter <s>` | Seconds after the host app opens before simulating screen recording starting (`UIScreen.isCaptured` cannot be toggled from simctl). Unset/0 means off. |
 | `-DemoStaleAfter <s>` | Seconds before simulating the session going stale, driving the live re-evaluation path deterministically. Unset/0 means off. |
 | `-DemoLockoutAfter <s>` | Seconds before simulating a security lockout engaging. Unset/0 means off. |
+| `-DemoTapAfter <s>` | Seconds after the host app opens before its primary button is tapped once, so an action on an old answer can be tried without a hand on the screen. Unset/0 means off. |
+| `-DemoPhoneValues YES` | Gives the work screen what a real phone knows: no zone, no posture, no injected condition. The zone rule and the device name then come from Managed App Config or the environment (`EXPECTED_ZONE`, `DEVICE_REF`), so a simulator can rehearse a phone. |
 | `-SimulateBadge <id>` | Inject a badge scan once, since the simulator has no reader hardware. Documented in `DemoMode.swift`, **implemented in `native/ios/EnterpriseShell/Views/LockedIdleViewController.swift:142`**. |
 | `-SimulateManualLogin YES` | Exercise the manual-override login path (no code entry); honored only when `KioskConfig.manualLoginAvailable` holds — `-AllowManualOverride YES`, or the local sign-in switch (`xcrun simctl spawn booted defaults write com.enterprise.shell local_session_allowed -bool true`). |
 
@@ -349,6 +353,11 @@ nothing reads fails too.
 prints what it launched with. `LAUNCH_ARGS="" ./run-ios.sh` launches with no flags:
 the non-demo path, where the expected lock screen shows the unmanaged footer with
 local sign-in OFF and **no** Manual login until the Settings switch is on.
+
+`scripts/mac/ios-decision-walk.sh` runs the shell against our own server, both started
+for the run and removed after it, and says PASS or FAIL: four outcomes, the server gone,
+the server silent, an answer older than 60 seconds, one decision number in the app, the
+session, the decision record and the audit log, and nothing left after the session.
 
 ## MDM Configuration
 
@@ -385,7 +394,8 @@ When configuring MDM, apply these restrictions for kiosk mode:
 ### Managed App Config keys
 
 `KioskConfig` (`EnterpriseShell/Services/KioskController.swift`) reads six keys, and
-`ProviderConfigurationService` reads two more (`badge_reader_type`,
+`ProviderConfigurationService` reads four more (`badge_reader_type`,
+`badge_reader_service_uuid`, `badge_reader_characteristic_uuid`,
 `identity_provider_type`) from the same dictionary through its
 `configured(env:managed:)` accessor, with the SAME precedence as `KioskConfig`.
 For each one it looks **first** in the Managed App Configuration dictionary the MDM
@@ -395,7 +405,8 @@ delivers, which UserDefaults publishes under `com.apple.configuration.managed`, 
 (`managedBool` / `managedString` in `KioskController.swift`). A present managed
 dictionary answers only from itself: a key it lacks is an absent value, never a
 launch argument — so on a managed device a `-BackendBaseURL` launch argument can
-set nothing. The fallback is what makes these keys settable at launch —
+set nothing. A launch argument that carries the whole dictionary counts as a managed
+device with nothing set, so it opens nothing either. The fallback is what makes these keys settable at launch —
 `xcrun simctl launch booted com.enterprise.shell -AllowManualOverride YES` — on a
 build with **no** managed configuration, which is the simulator, a dev build, or an
 unenrolled device. Unlike the demo flags above, this file is compiled into device
@@ -420,7 +431,11 @@ and a row here that nothing reads fails too.
 | `BackendBaseURL` | String, no default. Control-plane base URL; first in `BackendService.resolveBaseURL()`'s order. `https://` only (http only for loopback). Unset on a managed device ⇒ no session can start; unset on an unmanaged device ⇒ local/offline mode. |
 | `BackendBearerToken` | String, no default. Tenant bearer for the served `/v1` surface; last in `BackendService.tenantBearerToken`'s order (after `-DemoBackendToken` and `BACKEND_BEARER_TOKEN`). |
 | `BackendWorkflowKey` | String, default `clinical-session` (the key the fixture tenant seeds). The `workflowKey` sent at `POST /api/v1/sessions/start`. |
+| `ExpectedZone` | String, no default. The zone the device belongs in. Elsewhere, or somewhere unknown, the work screen is refused; no trusted source of the current zone is built yet, so a named zone refuses every real phone today. Exactly `none` declares that no zone rule applies. Unset, empty or not a string ⇒ refused (`ZONE_RULE_NOT_DECLARED`). Without a managed dictionary, `EXPECTED_ZONE` in the environment; never a launch argument. |
+| `DeviceRef` | String, no default. The name the server knows this phone by. **One value per device**, e.g. the management system's device id variable; the same value on all phones makes the server answer about one device for all of them. Unset or an unfilled placeholder ⇒ the app's own id, and every `allow` keeps one extra step. Without a managed dictionary, `DEVICE_REF` in the environment; never a launch argument. |
 | `badge_reader_type` | String, default `keyboard_wedge`. Which badge-reader provider `ProviderConfigurationService` builds — a `BadgeReaderType` raw value: `keyboard_wedge`, `usbc`, `usb_accessory`, `bluetooth_le`, `http_webhook`, `mdm_enrollment` (`nfc` / `serial` are declared, not implemented — the lock screen says so; see `PROVIDER_CONFIGURATION.md`). Read by `ProviderConfigurationService.configured(env:managed:)`: a present managed dictionary answers only from itself; the `BADGE_READER_TYPE` environment variable is consulted on the simulator, or on a device with no managed dictionary at all. |
+| `badge_reader_service_uuid` | String, no default. The Bluetooth service the `bluetooth_le` reader searches for: a UUID, full or in the 4- or 8-digit short form. Required for that reader, with `badge_reader_characteristic_uuid`; without both, no reader is built and the lock screen says which one is missing. Same precedence as `badge_reader_type` (`BADGE_READER_SERVICE_UUID` in the environment). |
+| `badge_reader_characteristic_uuid` | String, no default. The one characteristic in that service that carries the badge number. Same form, precedence and effect when missing as `badge_reader_service_uuid` (`BADGE_READER_CHAR_UUID` in the environment). |
 | `identity_provider_type` | String, no default. An `IdentityProviderType` raw value (`oidc`, `saml`, `mdm`, `mfa`, `hybrid`, `custom`). Same precedence as `badge_reader_type` (managed dictionary first; `IDENTITY_PROVIDER_TYPE` only on the simulator or with no dictionary). Unset — and the environment not consulted or unset — the shell uses `ControlPlaneSessionIdentityProvider` (the served `/v1` surface needs no token exchange); set it only to choose a different provider explicitly, which also requires that provider's own configuration to hold no template placeholders. |
 
 ### Settings bundle keys
@@ -507,7 +522,7 @@ session-start route is **`POST /api/v1/sessions/start`** — see
 of it here.
 
 What the shell uses, and what the server does and does not serve (checked
-2026-09-02):
+2026-09-02; the Assist gate row 2026-12-30):
 
 | Shell call | Route | Served? |
 |---|---|---|
@@ -515,11 +530,11 @@ What the shell uses, and what the server does and does not serve (checked
 | `BackendService.refreshSession` | `POST /api/v1/sessions/{id}/refresh` | yes |
 | `BackendService.endSession` | `POST /api/v1/sessions/{id}/end` | yes |
 | `BackendService.healthCheck` | `GET /api/v1/context` (there is no unauthenticated `/health`) | yes |
-| Assist gate (`RemoteDecisionService`) | `POST /api/v1/app-workflows/evaluate` | yes |
+| Assist gate (`RemoteDecisionService`) | `POST /api/v1/authorize` — body `{identityRef, deviceRef, workflowKey}`, returns `{assist, decisionId, reasons}`; the decision id goes into the app's own log. An answer older than 60 seconds is asked for again before an action | yes |
 | Audit upload | none — `/v1/audit` is a GET. `AuditLogger` keeps a bounded on-device queue (500 in memory, drop-oldest and counted; 1000 on disk) and never re-queues for the network | **no** |
 | Badge enrollment | none — no `/badges` route. `EnrollingViewController` says so and returns to the lock screen | **no** |
 | OIDC token exchange / logout / MDM session (`/api/auth/*`) | none | **no** |
-| Request-signing headers `SecurityManager.signRequest` adds to every call (`X-Request-Signature`, `X-Request-Timestamp`, `X-Request-Nonce`, `X-Device-Binding`) | none READS them — no source under `artifacts/api-server` names any of the four (checked 2026-09-02). Additive until a server-side verifier exists; that verifier is the cloud lane's wire contract. `X-Device-Binding` carries SHA-256 of the device-binding key, never the key (it carried the key itself until 2026-09-02) | **not read** |
+| Request signature | none, and the app sends none | **no** |
 
 The served contract carries no persona or app catalog; a control-plane session
 opens an honest, app-less workspace naming the decision, not invented apps.

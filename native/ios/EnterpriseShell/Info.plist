@@ -76,6 +76,10 @@
     <true/>
     <key>NSFaceIDUsageDescription</key>
     <string>Verify it's you before performing a sensitive action on this shared device.</string>
+    <!-- iOS asks once before an app may reach a server in the same building. Without this
+         text the question shows no reason. -->
+    <key>NSLocalNetworkUsageDescription</key>
+    <string>Enterprise Shell asks the SignalGrid server in this building whether an action is allowed on this device.</string>
     <!-- App Transport Security: ATS stays fully enforced for internet endpoints — a
          production SignalGrid control plane MUST be HTTPS. NSAllowsLocalNetworking
          permits cleartext ONLY to local/dev hosts (localhost, *.local, link-local),

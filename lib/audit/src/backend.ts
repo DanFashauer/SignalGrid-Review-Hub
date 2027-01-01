@@ -16,6 +16,7 @@
 import { durableDatabaseUrl } from "./database-url";
 import { assertStructuralPosture, catalogQuery, PINNED_PG_OPTIONS, pinnedConnectionString } from "./structural-posture";
 import type { AuditRecord } from "./types";
+import type { PoolClient } from "pg";
 
 export interface AuditBackend {
   /** Atomically: read the head hash, build the record against it, persist it. */
@@ -294,71 +295,7 @@ export class PostgresAuditBackend implements AuditBackend {
       // Explicit: no default_transaction_isolation (role, database, URL options) may move the
       // snapshot ahead of the lock wait, which would make the head read below stale.
       await client.query("BEGIN ISOLATION LEVEL READ COMMITTED");
-      // Belt over the pool's startup option: pg_catalog first for this transaction, and the
-      // lock called by its qualified name — a shadowing public.pg_advisory_xact_lock would
-      // otherwise turn the serialization into a no-op and fork the chain.
-      await client.query("SET LOCAL search_path = pg_catalog, pg_temp");
-      // Serialize the critical section across all writers.
-      await client.query("SELECT pg_catalog.pg_advisory_xact_lock($1::bigint)", [ADVISORY_LOCK_KEY]);
-      // With row_security off a table that has RLS makes a statement ERROR instead of
-      // silently filtering — a policy hiding the true head (enabled after the last
-      // ping) must not let the append chain to an older row. ONLY: a table inheriting
-      // from the ledger must not supply the head (or be read back).
-      await client.query("SET LOCAL row_security = off");
-      const head = await client.query(
-        "SELECT seq::text AS seq_text, hash FROM ONLY public.audit_ledger ORDER BY seq DESC LIMIT 1",
-      );
-      const prevHash: string = head.rows[0]?.hash ?? "";
-      const headSeq = BigInt(head.rows[0]?.seq_text ?? "0");
-      const record = build(prevHash);
-      const ins = await client.query(
-        `INSERT INTO public.audit_ledger
-           (id, ts, request_id, actor, event_type, target, meta, tenant_id, prev_hash, hash)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
-         RETURNING seq::text AS seq_text`,
-        [
-          record.id,
-          record.ts,
-          record.requestId ?? null,
-          JSON.stringify(record.actor),
-          record.eventType,
-          record.target ? JSON.stringify(record.target) : null,
-          record.meta ? JSON.stringify(record.meta) : null,
-          record.tenantId ?? null,
-          record.prevHash,
-          record.hash,
-        ],
-      );
-      // An INSERT can succeed and write nothing (a BEFORE trigger returning
-      // NULL). Returning the record then would report an append that never
-      // reached the ledger.
-      if (ins.rowCount !== 1) {
-        throw new Error("audit append wrote " + ins.rowCount + " rows — refusing to report an unwritten record as appended");
-      }
-      // The ledger's order IS its seq: a row that did not land AFTER the head it chained
-      // to (a forged default, a rewound or negative sequence) forks the chain silently.
-      if (record.prevHash !== prevHash || BigInt(ins.rows[0].seq_text) <= headSeq) {
-        throw new Error("audit append received seq " + ins.rows[0].seq_text + " not greater than the head seq " + headSeq + " it chained to — refusing to fork the ledger");
-      }
-      // rowCount is not proof of a write: a DO INSTEAD rule reports the rewritten
-      // statement's count, and a BEFORE trigger can rewrite NEW. Read the row back
-      // by id and compare it to what is about to be returned.
-      const back = await client.query(
-        `SELECT (hash = $2 AND prev_hash = $3 AND event_type = $4
-                 AND tenant_id IS NOT DISTINCT FROM $5::text AND request_id IS NOT DISTINCT FROM $6::text
-                 AND actor = $7::jsonb AND target IS NOT DISTINCT FROM $8::jsonb
-                 AND meta IS NOT DISTINCT FROM $9::jsonb AND ts = $10::timestamptz) AS same
-           FROM ONLY public.audit_ledger WHERE id = $1`,
-        [
-          record.id, record.hash, record.prevHash, record.eventType, record.tenantId ?? null,
-          record.requestId ?? null, JSON.stringify(record.actor),
-          record.target ? JSON.stringify(record.target) : null,
-          record.meta ? JSON.stringify(record.meta) : null, record.ts,
-        ],
-      );
-      if (back.rows.length !== 1 || back.rows[0].same !== true) {
-        throw new Error("audit append read-back found " + back.rows.length + " row(s) and/or content differing from what was appended — refusing to report it as appended");
-      }
+      const record = await this.appendOnClient(client, build);
       await client.query("COMMIT");
       return record;
     } catch (err) {
@@ -367,6 +304,101 @@ export class PostgresAuditBackend implements AuditBackend {
     } finally {
       client.release();
     }
+  }
+
+  /**
+   * Append on the caller's open READ COMMITTED transaction. The caller must roll
+   * back on failure. This method never begins, commits, rolls back or releases it.
+   * Make this the last statement before COMMIT: it holds the ledger's lock until
+   * the transaction ends and changes search_path for the rest of the transaction.
+   */
+  async appendInTransaction(client: PoolClient, build: (prevHash: string) => AuditRecord): Promise<AuditRecord> {
+    await this.ensureReady();
+    // Probe both values across statements: a session already using row_security=off
+    // must not be mistaken for an open transaction when SET LOCAL is ignored.
+    await client.query("SET LOCAL row_security = on");
+    const localOn = await client.query("SELECT pg_catalog.current_setting('row_security') AS row_security");
+    await client.query("SET LOCAL row_security = off");
+    // SET LOCAL has no lasting effect without an open transaction. READ COMMITTED
+    // takes the head snapshot after the lock wait; a repeatable-read snapshot may
+    // already be stale when another writer releases the lock.
+    const settings = await client.query(
+      "SELECT pg_catalog.current_setting('row_security') AS row_security, " +
+        "pg_catalog.current_setting('transaction_isolation') AS isolation",
+    );
+    if (localOn.rows[0]?.row_security !== "on" || settings.rows[0]?.row_security !== "off" || settings.rows[0]?.isolation !== "read committed") {
+      throw new Error("audit append requires an open READ COMMITTED transaction (row_security must be off)");
+    }
+    return this.appendOnClient(client, build);
+  }
+
+  private async appendOnClient(client: PoolClient, build: (prevHash: string) => AuditRecord): Promise<AuditRecord> {
+    // Belt over the pool's startup option: pg_catalog first for this transaction, and the
+    // lock called by its qualified name — a shadowing public.pg_advisory_xact_lock would
+    // otherwise turn the serialization into a no-op and fork the chain.
+    await client.query("SET LOCAL search_path = pg_catalog, pg_temp");
+    // Serialize the critical section across all writers.
+    await client.query("SELECT pg_catalog.pg_advisory_xact_lock($1::bigint)", [ADVISORY_LOCK_KEY]);
+    // With row_security off a table that has RLS makes a statement ERROR instead of
+    // silently filtering — a policy hiding the true head (enabled after the last
+    // ping) must not let the append chain to an older row. ONLY: a table inheriting
+    // from the ledger must not supply the head (or be read back).
+    await client.query("SET LOCAL row_security = off");
+    const head = await client.query(
+      "SELECT seq::text AS seq_text, hash FROM ONLY public.audit_ledger ORDER BY seq DESC LIMIT 1",
+    );
+    const prevHash: string = head.rows[0]?.hash ?? "";
+    const headSeq = BigInt(head.rows[0]?.seq_text ?? "0");
+    const record = build(prevHash);
+    const ins = await client.query(
+      `INSERT INTO public.audit_ledger
+         (id, ts, request_id, actor, event_type, target, meta, tenant_id, prev_hash, hash)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+       RETURNING seq::text AS seq_text`,
+      [
+        record.id,
+        record.ts,
+        record.requestId ?? null,
+        JSON.stringify(record.actor),
+        record.eventType,
+        record.target ? JSON.stringify(record.target) : null,
+        record.meta ? JSON.stringify(record.meta) : null,
+        record.tenantId ?? null,
+        record.prevHash,
+        record.hash,
+      ],
+    );
+    // An INSERT can succeed and write nothing (a BEFORE trigger returning
+    // NULL). Returning the record then would report an append that never
+    // reached the ledger.
+    if (ins.rowCount !== 1) {
+      throw new Error("audit append wrote " + ins.rowCount + " rows — refusing to report an unwritten record as appended");
+    }
+    // The ledger's order IS its seq: a row that did not land AFTER the head it chained
+    // to (a forged default, a rewound or negative sequence) forks the chain silently.
+    if (record.prevHash !== prevHash || BigInt(ins.rows[0].seq_text) <= headSeq) {
+      throw new Error("audit append received seq " + ins.rows[0].seq_text + " not greater than the head seq " + headSeq + " it chained to — refusing to fork the ledger");
+    }
+    // rowCount is not proof of a write: a DO INSTEAD rule reports the rewritten
+    // statement's count, and a BEFORE trigger can rewrite NEW. Read the row back
+    // by id and compare it to what is about to be returned.
+    const back = await client.query(
+      `SELECT (hash = $2 AND prev_hash = $3 AND event_type = $4
+               AND tenant_id IS NOT DISTINCT FROM $5::text AND request_id IS NOT DISTINCT FROM $6::text
+               AND actor = $7::jsonb AND target IS NOT DISTINCT FROM $8::jsonb
+               AND meta IS NOT DISTINCT FROM $9::jsonb AND ts = $10::timestamptz) AS same
+         FROM ONLY public.audit_ledger WHERE id = $1`,
+      [
+        record.id, record.hash, record.prevHash, record.eventType, record.tenantId ?? null,
+        record.requestId ?? null, JSON.stringify(record.actor),
+        record.target ? JSON.stringify(record.target) : null,
+        record.meta ? JSON.stringify(record.meta) : null, record.ts,
+      ],
+    );
+    if (back.rows.length !== 1 || back.rows[0].same !== true) {
+      throw new Error("audit append read-back found " + back.rows.length + " row(s) and/or content differing from what was appended — refusing to report it as appended");
+    }
+    return record;
   }
 
   async getRecords(limit: number, offset: number): Promise<AuditRecord[]> {

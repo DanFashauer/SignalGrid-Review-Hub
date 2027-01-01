@@ -82,6 +82,8 @@ export interface Identity {
   externalRef: string;
   displayName: string;
   state: IdentityState;
+  /** Per connector: what each row of its last listing says about this person, when more than one names them. A rule against any of it fires too. */
+  rowReadings?: Readonly<Record<string, Pick<RetainedAccusations, "identityEnabled">>>;
   assignedRole: string;
 }
 
@@ -104,8 +106,15 @@ export interface Device {
   osPlatform: string;
   osVersion: string;
   ownerType: OwnerType;
+  /** Owners a rule must see beside `ownerType`: what other rows of the same listing say and, while it is unknown, what its source said last. */
+  otherOwnerTypes?: readonly OwnerType[];
+  /** Per connector: what each row of its last listing says about the posture, when it lists the device more than once. A rule against any of it fires too. */
+  rowReadings?: Readonly<Record<string, RowReadings>>;
   managementAgent: ManagementAgent;
 }
+
+/** Every posture value the rows of one listing name for one device; each sync of the connector that gave them replaces its own. */
+export type RowReadings = Pick<RetainedAccusations, "deviceManaged" | "deviceCompliance" | "deviceEncrypted" | "osSupported" | "postureFreshness">;
 
 /** Every workflow risk tier, array-first for the same reason as `OWNER_TYPES`. */
 export const RISK_TIERS = ["low", "standard", "elevated", "critical"] as const;
@@ -416,6 +425,8 @@ export interface NormalizedSignal {
 // ── Versioned policy engine ──────────────────────────────────────────────────
 
 export type DecisionOutcome = "allow" | "step_up" | "restrict" | "deny";
+/** What the device facts under a decision rest on; see `SignalGridCore.decisionBasis`. */
+export type DecisionBasis = "live" | "sample" | "unknown";
 export type Severity = "low" | "medium" | "high" | "critical";
 
 /** Fields of the normalized decision-evidence context a rule can test. */
@@ -620,6 +631,7 @@ export interface RetainedAccusations {
   identityEnabled?: readonly (boolean | "unknown")[];
   deviceManaged?: readonly (boolean | "unknown")[];
   deviceEncrypted?: readonly (boolean | "unknown")[];
+  ownerType?: readonly OwnerType[];
   osSupported?: readonly (boolean | "unknown")[];
   deviceCompliance?: readonly ComplianceState[];
   postureFreshness?: readonly Freshness[];

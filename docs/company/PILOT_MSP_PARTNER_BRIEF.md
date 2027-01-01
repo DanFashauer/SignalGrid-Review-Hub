@@ -21,9 +21,10 @@ limit:
 | The device itself | Whether a shared device may act on its own authority right now | The device reports it. The Microsoft connector does not read it |
 | Fleet | The same kind of device evidence | Lab only. SignalGrid cannot read your Fleet today |
 
-Two more limits apply with Microsoft as the source. A device with no user in Intune is left out. No device gets allow
-yet, because the connector does not read encryption or whether the system version is supported. The best answer is
-step_up, which asks for one more check.
+Two more limits apply with Microsoft as the source. A device with no user in Intune is left out. A device gets allow
+only when Microsoft reports it as encrypted and its version meets the lowest one set for its operating system.
+Intune must also report that the device is not jailbroken, and Microsoft must rate the user's risk as none or low.
+Otherwise the best answer is step_up, which asks for one more check.
 
 It reads nothing else you run for your clients.
 
@@ -95,7 +96,7 @@ For which one client would you most like to know how old each "compliant" answer
 | The separate currency check does not read from Microsoft by default | [`LAUNCH_PROFILE.md`](../LAUNCH_PROFILE.md), "The gaps"; [`device-management-health/index.ts`](../../lib/integrations/src/integrations/device-management-health/index.ts), `DEVICE_MANAGEMENT_HEALTH_TRANSPORT` |
 | Own authority is reported by the device; the Microsoft connector does not read it | [`LAUNCH_PROFILE.md`](../LAUNCH_PROFILE.md), `local-authority`; [`estate.ts`](../../lib/integrations/src/integrations/graph/estate.ts), `toEstateSubjects` sets no such field |
 | Fleet: lab only, and the server cannot read it | [`FLEET_LIVE_INTEGRATION.md`](../FLEET_LIVE_INTEGRATION.md); [`core.ts`](../../artifacts/api-server/src/lib/core.ts), `EstateRead`: its only connector is Microsoft |
-| A device with no user is left out; encryption and system support are not read, so allow becomes step_up | [`estate.ts`](../../lib/integrations/src/integrations/graph/estate.ts), `skippedOwnerless` and `toEstateSubjects`; [`policy.ts`](../../lib/signalgrid-core/src/policy.ts), the `criticalSignalsPresent` check on `allow` |
+| A device with no user is left out; without encryption and a version at the declared line, allow becomes step_up | [`estate.ts`](../../lib/integrations/src/integrations/graph/estate.ts), `skippedOwnerless` and `toEstateSubjects`; [`policy.ts`](../../lib/signalgrid-core/src/policy.ts), the `criticalSignalsPresent` check on `allow` |
 | Reads nothing else for a client | [`core.ts`](../../artifacts/api-server/src/lib/core.ts), `buildCore`: the Microsoft connector is the only source it reads |
 | The wrong key cannot read a decision | [`api.test.mjs`](../../artifacts/api-server/test/api.test.mjs), check "cross-tenant read is 404" |
 | The wrong key cannot get a decision about another organization's person and device | [`api.test.mjs`](../../artifacts/api-server/test/api.test.mjs), check "atlas key cannot resolve northwind subjects (404)" |

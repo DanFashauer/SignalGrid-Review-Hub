@@ -43,6 +43,12 @@ const freePort = () =>
     });
   });
 
+// Starting the app: xcrun is played here, and says what it was given.
+const bin = mkdtempSync(join(os.tmpdir(), "iphone-way-xcrun-"));
+writeFileSync(join(bin, "xcrun"), '#!/bin/sh\nprintf "%s\\n" "$@"; env | grep ^DEVICECTL_CHILD_ | sort\n', { mode: 0o700 });
+const launch = (dir, ...args) => spawnSync("bash", [join(dir, "start-app.sh"), ...args], { encoding: "utf8", env: { PATH: `${bin}:${process.env.PATH}` } });
+const given = (dir, name) => new RegExp(`^DEVICECTL_CHILD_${name}=(.+)$`, "m").exec(launch(dir, "My iPhone").stdout)?.[1];
+
 const env = (extra) => ({ ...process.env, TMPDIR: tmp, SG_PHONE_ADDRESS: ADDRESS, SG_PHONE_NAME: NAME, ...extra });
 const running = new Set();
 
@@ -64,11 +70,13 @@ async function start(extra = {}) {
     setTimeout(() => reject(new Error(`not ready: ${out}`)), 30_000).unref();
   });
   const profile = /profile for the iPhone: (.+)/.exec(out)[1];
-  return { child, exit: within(exit), port, device: readFileSync(join(dirname(profile), "device"), "utf8"), apiPort: () => Number(/server on 127\.0\.0\.1:(\d+)/.exec(out)?.[1]), dir: dirname(profile), profile, out: () => out };
+  const dir = dirname(profile);
+  // Every question below is asked with what the start file gives the app, nothing else.
+  return { child, exit: within(exit), port, device: given(dir, "DEVICE_REF"), token: given(dir, "BACKEND_BEARER_TOKEN"), apiPort: () => Number(/server on 127\.0\.0\.1:(\d+)/.exec(out)?.[1]), dir, profile, out: () => out };
 }
 
 /** What the app sends: a question as JSON, with this run's token and its own device number. */
-const ask = (run, path, body, { device, token = readFileSync(join(run.dir, "token"), "utf8").trim() } = {}) =>
+const ask = (run, path, body, { device, token = run.token } = {}) =>
   new Promise((done, reject) => {
     const req = https.request({
       host: ADDRESS, port: run.port, ca: readFileSync(join(run.dir, "ca.pem")), servername: NAME, agent: false, timeout: 30_000,
@@ -140,17 +148,12 @@ try {
   assert.equal((await ask(run, "sessions/start", question(run.device), { device: "a" })).status, 409);
   ok("only this run's token is accepted, and only from an app that names itself");
 
-  // Starting the app: xcrun is played here, and says what it was given.
-  const bin = mkdtempSync(join(os.tmpdir(), "iphone-way-xcrun-"));
-  writeFileSync(join(bin, "xcrun"), '#!/bin/sh\nprintf "%s\\n" "$@"; env | grep ^DEVICECTL_CHILD_ | sort\n', { mode: 0o700 });
-  const launch = (...args) => spawnSync("bash", [join(run.dir, "start-app.sh"), ...args], { encoding: "utf8", env: { PATH: `${bin}:${process.env.PATH}` } });
   const command = ["devicectl", "device", "process", "launch", "--terminate-existing", "--device", "My iPhone", "com.enterprise.shell"];
-  const given = [`DEVICECTL_CHILD_BACKEND_BASE_URL=https://${NAME}:${run.port}`, `DEVICECTL_CHILD_BACKEND_BEARER_TOKEN=${token}`, `DEVICECTL_CHILD_DEVICE_REF=${run.device}`, "DEVICECTL_CHILD_EXPECTED_ZONE=none"];
-  assert.deepEqual(launch("My iPhone").stdout.trim().split("\n"), [...command, ...given]);
-  assert.deepEqual(launch("My iPhone", "--no-token").stdout.trim().split("\n"), [...command, given[0], given[2], given[3]]);
-  assert.equal(launch().status, 1);
+  const settings = [`DEVICECTL_CHILD_BACKEND_BASE_URL=https://${NAME}:${run.port}`, `DEVICECTL_CHILD_BACKEND_BEARER_TOKEN=${token}`, `DEVICECTL_CHILD_DEVICE_REF=${readFileSync(join(run.dir, "device"), "utf8")}`, "DEVICECTL_CHILD_EXPECTED_ZONE=none"];
+  assert.deepEqual(launch(run.dir, "My iPhone").stdout.trim().split("\n"), [...command, ...settings]);
+  assert.deepEqual(launch(run.dir, "My iPhone", "--no-token").stdout.trim().split("\n"), [...command, settings[0], settings[2], settings[3]]);
+  assert.equal(launch(run.dir).status, 1);
   assert.ok(!readFileSync(join(run.dir, "start-app.sh"), "utf8").includes(token), "the token is written into the start file");
-  rmSync(bin, { recursive: true });
   ok("the app is started with the address, the device name and the zone rule; the token comes from its file");
 
   const [first, again] = await Promise.all([1, 2].map(() => ask(run, "sessions/start", question(run.device), { device: phone })));
@@ -274,5 +277,5 @@ try {
       // already gone
     }
   }
-  rmSync(tmp, { recursive: true, force: true });
+  for (const d of [tmp, bin]) rmSync(d, { recursive: true, force: true });
 }

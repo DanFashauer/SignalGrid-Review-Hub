@@ -51,7 +51,7 @@ catalog:
   tailwind-merge: ^3.7.0
   tailwindcss: ^4.3.5
   tsx: ^4.23.15
-  vite: ^8.3.5
+  vite: ^8.3.7
   wouter: ^3.13.0
   zod: ^4.6.5
 
@@ -115,6 +115,7 @@ overrides:
   "rolldown>@rolldown/binding-linux-s390x-gnu": "-"
   "rolldown>@rolldown/binding-linux-x64-musl": "-"
   "rolldown>@rolldown/binding-openharmony-arm64": "-"
+  "rolldown>@rolldown/binding-wasm32-wasi": "-"
   "rollup>@rollup/rollup-android-arm-eabi": "-"
   "rollup>@rollup/rollup-android-arm64": "-"
   "rollup>@rollup/rollup-darwin-x64": "-"

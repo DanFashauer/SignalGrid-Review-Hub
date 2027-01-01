@@ -27,12 +27,17 @@
 //      `refreshEstateCustody`: a removed badge restricts, a forced removal denies,
 //      a stale read never allows, an estate with no custody connector (and a demo
 //      core) refuses (403), and two runs on one clock mint the same decision ids.
+//   7. Encryption, OS support, jailbreak state and user risk mapped from a Graph signal move the verdict both ways:
+//      losing either, or no longer reading it, ends allow; reading it again restores it.
+//   8. Manual sync never claims a fresh read on a live posture connector: it
+//      refuses without writes, while fixture sync and estate refresh still work.
 //
 // --self-test plants the loosening claim 3 exists to catch: a refresh that reads an
 // unknown compliance state as compliant.
 import {
   CoreError,
   SHARED_DEVICE_RULES_V1,
+  SHARED_DEVICE_RULES_V5,
   SignalGridCore,
   type Clock,
   type DockCustodyRecord,
@@ -40,6 +45,7 @@ import {
   type EstateSubject,
   type FixturePostureRecord,
 } from "@workspace/signalgrid-core";
+import { parseMinimumOsVersions, toEstateSubjects, type GraphPostureSignal } from "@workspace/integrations/graph";
 
 const SELF_TEST = process.argv.includes("--self-test");
 let checks = 0;
@@ -98,10 +104,12 @@ function subject(ref: string, posture: Partial<EstateSubject["posture"]> = {}): 
   };
 }
 
-function record(s: EstateSubject, posture: Partial<EstateSubject["posture"]> = {}): FixturePostureRecord {
+function record(s: EstateSubject, posture: Partial<EstateSubject["posture"]> = {}) {
   return {
+    ownerType: s.device.ownerType,
     deviceRef: s.device.externalRef,
     identityRef: s.identity.externalRef,
+    identityState: s.identity.state,
     ...s.posture,
     ...posture,
   };
@@ -126,7 +134,7 @@ function spec(subjects: EstateSubject[]): EstateSpec {
 }
 
 /** Self-test mutation: the refresh reads an unknown compliance state as compliant. */
-function plant(records: FixturePostureRecord[]): FixturePostureRecord[] {
+function plant<T extends FixturePostureRecord>(records: T[]): T[] {
   if (!SELF_TEST) return records;
   return records.map((r) => (r.compliance === "unknown" ? { ...r, compliance: "compliant" as const } : r));
 }
@@ -136,6 +144,81 @@ function main(): void {
   const healthy = subject("healthy");
   const core = SignalGridCore.fromEstate(clock, spec([healthy]));
   const connectorId = core.listConnectors(OWNER)[0]!.id;
+
+  // A cached replay is not a source read. Advance the clock so a false success
+  // cannot hide behind the boot read's timestamp, and snapshot values, not refs.
+  const liveClock = steppingClock();
+  const liveSpec = spec([healthy]);
+  liveSpec.connector.mode = "live";
+  const liveCore = SignalGridCore.fromEstate(liveClock, liveSpec);
+  const liveId = liveCore.listConnectors(OWNER)[0]!.id;
+  liveClock.advanceMinutes(180);
+  const beforeConnector = JSON.stringify(liveCore.listConnectors(OWNER));
+  const beforeRuns = JSON.stringify(liveCore.listSyncRuns(OWNER, liveId));
+  const beforeSignals = JSON.stringify(liveCore.signalFreshnessInventory());
+  const beforeAudit = JSON.stringify(liveCore.listAudit(OWNER));
+  const syncError = (token: string, id: string): CoreError | undefined => {
+    try {
+      liveCore.syncConnector(token, id);
+    } catch (err) {
+      if (err instanceof CoreError) return err;
+      throw err;
+    }
+    return undefined;
+  };
+  const liveError = syncError(OWNER, liveId);
+  ok("manual sync on a live connector refuses with connector_unavailable (503)",
+    liveError?.code === "connector_unavailable" && liveError.status === 503);
+  ok("the refusal explains that manual sync does not read the source and names the timed refresh",
+    liveError?.message === "A manual sync does not read the source. A live connector is read by the timed refresh.");
+  ok("a refused manual sync leaves every sync run unchanged",
+    JSON.stringify(liveCore.listSyncRuns(OWNER, liveId)) === beforeRuns);
+  ok("a refused manual sync preserves connector status and lastSyncAt",
+    JSON.stringify(liveCore.listConnectors(OWNER)) === beforeConnector);
+  ok("a refused manual sync leaves signal freshness unchanged",
+    JSON.stringify(liveCore.signalFreshnessInventory()) === beforeSignals);
+  ok("a refused manual sync writes no audit event",
+    JSON.stringify(liveCore.listAudit(OWNER)) === beforeAudit);
+  const unsigned = syncError("", liveId);
+  ok("manual sync authenticates before revealing a live connector (401)",
+    unsigned?.code === "unauthorized" && unsigned.status === 401);
+  const forbidden = syncError(OPERATOR, liveId);
+  const forbiddenMissing = syncError(OPERATOR, "connector-not-held");
+  ok("manual sync checks permission before revealing mode or existence (403)",
+    forbidden?.code === "forbidden" && forbidden.status === 403 &&
+      forbiddenMissing?.code === "forbidden" && forbiddenMissing.status === 403);
+  const missing = syncError(OWNER, "connector-not-held");
+  ok("an authorized manual sync of an unknown connector still returns not_found (404)",
+    missing?.code === "not_found" && missing.status === 404);
+  liveClock.advanceMinutes(5);
+  const liveRefresh = liveCore.refreshEstatePosture([
+    record(healthy, { compliance: "non_compliant", lastSyncAt: liveClock.now().toISOString() }),
+  ]);
+  ok("a timed live refresh after refusal still succeeds, applies signals and records one new run",
+    liveRefresh.status === "success" && liveRefresh.recordsProcessed === 1 && liveRefresh.signalsNormalized > 0 &&
+      liveCore.listSyncRuns(OWNER, liveId).length === 2);
+  ok("only the real refresh moves the live connector's lastSyncAt to now",
+    liveCore.listConnectors(OWNER)[0]!.lastSyncAt === liveClock.now().toISOString());
+  ok("the live refresh applies the newly read non-compliant posture to decisions",
+    liveCore.evaluate(OPERATOR, {
+      identityRef: healthy.identity.externalRef,
+      deviceRef: healthy.device.externalRef,
+      workflowKey: "shared-device-session",
+    }).outcome !== "allow");
+  liveClock.advanceMinutes(5);
+  const laterError = syncError(OWNER, liveId);
+  ok("manual sync still refuses after a real refresh and cannot advance its time or add a run",
+    laterError?.code === "connector_unavailable" && laterError.status === 503 &&
+      liveCore.listSyncRuns(OWNER, liveId).length === 2 &&
+      liveCore.listConnectors(OWNER)[0]!.lastSyncAt === liveRefresh.completedAt);
+  const fixtureClock = steppingClock();
+  const fixtureCore = SignalGridCore.fromEstate(fixtureClock, spec([healthy]));
+  const fixtureId = fixtureCore.listConnectors(OWNER)[0]!.id;
+  fixtureClock.advanceMinutes(5);
+  const fixtureRun = fixtureCore.syncConnector(OWNER, fixtureId);
+  ok("control: manual sync on a fixture connector still succeeds and records one new run",
+    fixtureRun.status === "success" && fixtureRun.recordsProcessed === 1 &&
+      fixtureCore.listSyncRuns(OWNER, fixtureId).length === 2);
 
   // Row 17c: this estate DECLARES it has no labor source (`shiftContextSource: "none"`, see
   // `spec`), so shift context does not participate and the verdicts below grade the POSTURE
@@ -270,6 +353,11 @@ function main(): void {
 
   // 6. custody events after boot (#248). Reason codes are READ from the policy, never re-encoded.
   const codeOf = (ruleId: string): string => SHARED_DEVICE_RULES_V1.find((r) => r.id === ruleId)!.reasonCode;
+  const codeOfV5 = (ruleId: string): string => SHARED_DEVICE_RULES_V5.find((r) => r.id === ruleId)!.reasonCode;
+  const activeVersionOf = (k: SignalGridCore) => {
+    const policy = k.listPolicies(OWNER).find((p) => p.key === "shared-device-baseline")!;
+    return k.listPolicyVersions(OWNER, policy.id).find((v) => v.id === policy.activeVersionId)!;
+  };
   const custodySpec = (): EstateSpec => ({
     ...spec([healthy]),
     workflows: [{ key: "clinical-session", name: "Clinical session", riskTier: "elevated" }],
@@ -280,6 +368,18 @@ function main(): void {
       credentialRef: "fixture:no-credential",
     },
   });
+  ok("a posture-only estate keeps V4 active", activeVersionOf(core).id.endsWith("_v4"), activeVersionOf(core).id);
+  const beforeBadgeRead = SignalGridCore.fromEstate(steppingClock(), custodySpec());
+  ok("a custody estate activates V5 before its first badge read",
+    activeVersionOf(beforeBadgeRead).id.endsWith("_v5"), activeVersionOf(beforeBadgeRead).id);
+  const missingBadge = beforeBadgeRead.evaluate(OPERATOR, {
+    identityRef: healthy.identity.externalRef,
+    deviceRef: healthy.device.externalRef,
+    workflowKey: "clinical-session",
+  });
+  ok("a configured custody feed without a badge read requires step_up with the policy's badge-unestablished code",
+    missingBadge.outcome === "step_up" && missingBadge.reasonCodes.includes(codeOfV5("badge-unestablished")),
+    `${missingBadge.outcome} ${missingBadge.reasonCodes}`);
   const dockRecord = (badge: DockCustodyRecord["badgeBinding"], observedAt: string): DockCustodyRecord => ({
     deviceRef: healthy.device.externalRef,
     hardwareVendor: "fixture",
@@ -388,6 +488,71 @@ function main(): void {
   ok("an estate built without a custody connector refuses refreshEstateCustody (403)",
     refusal(() => SignalGridCore.fromEstate(steppingClock(), spec([healthy])).refreshEstateCustody([])));
   ok("a demo core refuses refreshEstateCustody (403)", refusal(() => SignalGridCore.demo().refreshEstateCustody([])));
+
+  // 7. encryption and OS support, from the Graph signal through the mapping, on every refresh
+  const graphClock = steppingClock();
+  const mapGraph = (fields: Partial<GraphPostureSignal>, declaredOs = "ios=18.0"): EstateSubject[] =>
+    toEstateSubjects([{
+      sourceSystem: "microsoft-graph", correlationId: "u:d", observedAt: graphClock.now().toISOString(), subjectId: "graph-user",
+      identityStatus: "enabled", userRisk: "none", deviceId: "graph-device", deviceComplianceState: "compliant", deviceManagementState: "managed",
+      deviceRegistrationState: "registered", deviceLastSeenAt: graphClock.now().toISOString(), ownership: "corporate",
+      encrypted: true, operatingSystem: "iOS", osVersion: "18.0", jailBroken: false, ...fields,
+    }], { minimumOsVersions: parseMinimumOsVersions(declaredOs) ?? undefined }).subjects;
+  const graphCore = SignalGridCore.fromEstate(graphClock, spec(mapGraph({ encrypted: null })));
+  const graphVerdict = (): string =>
+    graphCore.evaluate(OPERATOR, { identityRef: "graph-user", deviceRef: "graph-device", workflowKey: "shared-device-session" }).outcome;
+  const refreshGraph = (fields: Partial<GraphPostureSignal>, declaredOs?: string): string => {
+    graphClock.advanceMinutes(5);
+    graphCore.refreshEstatePosture(mapGraph(fields, declaredOs).map((s) => record(s)));
+    return graphVerdict();
+  };
+  ok("a device whose encryption is unread at boot steps up", graphVerdict() === "step_up", graphVerdict());
+  for (const [name, fields, declaredOs] of [
+    ["is reported unencrypted", { encrypted: false }],
+    ["no longer has an encryption fact", { encrypted: null }],
+    ["drops below the declared version", { osVersion: "17.7" }],
+    ["no longer has a version", { osVersion: null }],
+    ["has an unreadable version", { osVersion: "unknown" }],
+    ["reports a system nobody declared", { operatingSystem: "iPadOS" }],
+    ["has no declared version", {}, ""],
+    ["is reported jailbroken", { jailBroken: true }],
+    ["no longer has a jailbreak state", { jailBroken: null }],
+    ["has a high-risk user", { userRisk: "high" }],
+    ["has a user whose risk is no longer read", { userRisk: "unknown" }],
+  ] as const) {
+    const restored = refreshGraph({});
+    ok(`a refresh with both facts allows, before the device ${name}`, restored === "allow", restored);
+    const after = refreshGraph(fields, declaredOs);
+    ok(`a refresh in which the device ${name} ends allow with step_up`, after === "step_up", after);
+  }
+  ok("a last refresh with both facts restores allow", refreshGraph({}) === "allow");
+  // 8. the person's own state, on a colleague's device, follows every refresh
+  const pairOf = (risk: GraphPostureSignal["userRisk"]): EstateSubject[] => [
+    ...mapGraph({ subjectId: "colleague", deviceId: "colleague-device" }),
+    ...mapGraph({ userRisk: risk }),
+  ];
+  const pairCore = SignalGridCore.fromEstate(graphClock, spec(pairOf("none")));
+  const onColleagues = (who: string): string => {
+    const { outcome, reasonCodes } = pairCore.evaluate(OPERATOR, { identityRef: who, deviceRef: "colleague-device", workflowKey: "shared-device-session" });
+    return `${outcome} ${reasonCodes.join()}`;
+  };
+  const refreshPair = (subjects: EstateSubject[]): string => {
+    graphClock.advanceMinutes(5);
+    pairCore.refreshEstatePosture(subjects.map((s) => record(s)));
+    return onColleagues("graph-user");
+  };
+  const unvouched = "step_up IDENTITY_STATE_UNKNOWN";
+  const vouched = "allow TRUST_ESTABLISHED";
+  ok("a person without risk is allowed on a colleague's device", onColleagues("graph-user") === vouched, onColleagues("graph-user"));
+  for (const risk of ["medium", "high", "unknown"] as const) {
+    const got = refreshPair(pairOf(risk));
+    ok(`a refresh that reads the person's risk as ${risk} ends that allow`, got === unvouched, got);
+    ok(`and leaves the colleague's own allow (${risk})`, onColleagues("colleague") === vouched, onColleagues("colleague"));
+    ok(`a refresh that reads it as none restores it (${risk})`, refreshPair(pairOf("none")) === vouched);
+  }
+  const gone = refreshPair(pairOf("none").slice(0, 1));
+  ok("a person the refresh no longer names is not vouched for", gone === unvouched, gone);
+  ok("and is again once a refresh names them", refreshPair(pairOf("none")) === vouched);
 
   console.log(`\nestate-refresh proof: ${checks - failed}/${checks} checks passed`);
   console.log(`summary=${failed === 0 ? "pass" : "fail"} (${checks - failed}/${checks})`);

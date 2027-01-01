@@ -4,7 +4,7 @@ import { Card, CardHeader, CardTitle, CardContent } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { AssuranceBadge } from "@/components/AssuranceBadge";
 import { formatDate } from "@/lib/format";
-import { getContextV1, listConnectorsV1, listSyncRunsV1, triggerSyncV1 } from "@/lib/v1";
+import { getContextV1, listConnectorsV1, listSyncRunsV1, REVIEW_DEMO_BUILD, triggerSyncV1 } from "@/lib/v1";
 
 /**
  * Microsoft connector setup & health (launch wireframe screen 2): the screen
@@ -61,7 +61,7 @@ export function ConnectorSetup() {
           <Gate
             ok={liveTier}
             label="Deployment tier is beta or prod"
-            detail={a ? `SIGNALGRID_TIER=${a.tier}${liveTier ? "" : " — this tier never makes live vendor calls"}` : ctx.isError ? "not read: the server did not answer" : "…"}
+            detail={a ? `SIGNALGRID_TIER=${a.tier}${liveTier ? "" : " — this tier never makes live vendor calls"}` : ctx.isError ? "not read: the server did not answer" : ctx.isPaused ? "not read: this browser may be offline" : "…"}
           />
           <Gate
             ok={liveSignals}
@@ -71,7 +71,7 @@ export function ConnectorSetup() {
                 ? liveSignals
                   ? "SIGNALGRID_LIVE_INTEGRATIONS=true with a read-only token configured"
                   : "SIGNALGRID_LIVE_INTEGRATIONS + GRAPH_ACCESS_TOKEN (read-only scopes) — set both on the server"
-                : ctx.isError ? "not read: the server did not answer" : "…"
+                : ctx.isError ? "not read: the server did not answer" : ctx.isPaused ? "not read: this browser may be offline" : "…"
             }
           />
           <div className="pt-2 border-t border-border">
@@ -79,11 +79,11 @@ export function ConnectorSetup() {
               variant="outline"
               className={`font-mono uppercase border-transparent ${liveSignals ? "bg-signal-nominal" : "bg-signal-unknown"}`}
             >
-              resolved mode: {a ? (liveSignals ? "live" : "fixture") : ctx.isError ? "unknown" : "…"}
+              resolved mode: {a ? (liveSignals ? "live" : "fixture") : ctx.isError || ctx.isPaused ? "unknown" : "…"}
             </Badge>
             <p className="text-xs text-muted-foreground mt-2">
               {!a
-                ? ctx.isError ? "The server context could not be read, so the connector mode is unknown." : "Reading the server context…"
+                ? ctx.isError ? "The server context could not be read, so the connector mode is unknown." : ctx.isPaused ? "The server context was not read. This browser may be offline." : "Reading the server context…"
                 : liveSignals
                 ? "Reads are live and READ-ONLY: the connector refuses any non-GET request by construction."
                 : "Fixture mode is a WORKING connector: synthetic devices, real paging, the same code path as live — nothing leaves this process."}
@@ -155,7 +155,7 @@ export function ConnectorSetup() {
           )}
           {!connectors.isError && !connectors.data?.length && (
             <div className="text-xs text-muted-foreground">
-              {connectors.data ? "No connectors are set up for this tenant, so there is nothing to sync." : "Loading connectors…"}
+              {connectors.data ? "No connectors are set up for this tenant, so there is nothing to sync." : connectors.isPaused ? "Connectors not read. This browser may be offline." : "Loading connectors…"}
             </div>
           )}
         </CardContent>
@@ -178,7 +178,7 @@ export function ConnectorSetup() {
             </button>
             <span className="text-xs text-muted-foreground">
               {canSync
-                ? "runs with the demo owner key (connector:sync — the operator role deliberately lacks it); it reads synthetic fixture records, not a source system"
+                ? `${REVIEW_DEMO_BUILD ? "runs with the demo owner key (connector:sync — the operator role deliberately lacks it)" : "needs a token that may run a sync (connector:sync)"}; it reads synthetic fixture records, not a source system`
                 : primary
                 ? `Not available in ${primary.mode || "unknown"} mode: a manual sync does not read the source.`
                 : null}

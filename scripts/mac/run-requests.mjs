@@ -30,6 +30,7 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { SIM_OPERATIONS, OPERATION_KEYS, EXECUTED_STATUSES, isExecutedSimResult } from "../lib/sim-operations.mjs";
 import { measure as measureHost, judge as judgeHost, tickSummary } from "./host-health.mjs";
+import { isMainModule } from "../lib/is-main.mjs";
 
 const repo = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
 // SIGNALGRID_SIM_REQUEST_DIR: proof-harness override so the platform-refusal
@@ -711,4 +712,4 @@ function selfTest() {
   return failed ? 1 : 0;
 }
 
-process.exitCode = argv.includes("--self-test") ? selfTest() : main();
+if (isMainModule(process.argv[1], import.meta.url)) process.exitCode = argv.includes("--self-test") ? selfTest() : main();

@@ -153,7 +153,7 @@ paths:
         the Kotlin and Rust host-app SDKs bind: `assist` is one of allow / step_up /
         restrict / deny, `reasons` is the engine's reason codes verbatim. A host app
         must fail closed on any value outside that vocabulary and on any non-2xx.
-        Bound by the 75 shared conformance vectors in
+        Bound by the 82 shared conformance vectors in
         native/shared/assist-wire-conformance.json (DR-007 declared the gap; DR-023
         closed it).
       requestBody:
@@ -1425,6 +1425,14 @@ components:
         reasons:
           type: array
           items: { type: string }
+        # What the device facts under the decision rest on. `live`: read from the
+        # customer's own source, and the last read landed inside the freshness window.
+        # `sample`: sample data. `unknown`: neither can be said (a read failed, is overdue
+        # or too old). Never changes `assist`. A client treats an absent or unrecognised
+        # word as not live. It does not prove that the caller is the device it names.
+        basis:
+          type: string
+          enum: [live, sample, unknown]
       required: [assist, decisionId]
     EvaluateResult:
       type: object

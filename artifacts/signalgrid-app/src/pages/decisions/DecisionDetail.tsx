@@ -4,6 +4,7 @@ import { useQuery } from "@tanstack/react-query";
 import { Card, CardHeader, CardTitle, CardContent } from "@/components/ui/card";
 import { OutcomeBadge } from "@/components/StatusBadge";
 import { AssuranceBadge } from "@/components/AssuranceBadge";
+import { CopyDecisionNumber } from "@/components/CopyDecisionNumber";
 import { formatDate, formatLatency } from "@/lib/format";
 import { Badge } from "@/components/ui/badge";
 import { getDecisionV1, getEvidenceV1 } from "@/lib/v1";
@@ -25,7 +26,7 @@ export function DecisionDetail() {
   if (decisionQ.isLoading || !decisionQ.data) {
     return (
       <div className="p-8 text-center text-muted-foreground font-mono text-sm">
-        {decisionQ.error ? String(decisionQ.error instanceof Error ? decisionQ.error.message : decisionQ.error) : "Loading..."}
+        {decisionQ.error ? String(decisionQ.error instanceof Error ? decisionQ.error.message : decisionQ.error) : decisionQ.isPaused ? "Decision not read. This browser may be offline." : "Loading..."}
       </div>
     );
   }
@@ -41,7 +42,10 @@ export function DecisionDetail() {
       <div className="flex items-center gap-4 border-b border-border pb-6">
         <OutcomeBadge outcome={d.outcome} />
         <div className="min-w-0">
-          <h1 className="text-2xl font-bold tracking-tight font-mono truncate">{d.id}</h1>
+          <div className="flex items-center gap-2">
+            <h1 className="text-2xl font-bold tracking-tight font-mono break-all">{d.id}</h1>
+            <CopyDecisionNumber id={d.id} />
+          </div>
           <p className="text-muted-foreground mt-1 font-mono text-sm">
             {formatDate(d.createdAt)} • {formatLatency(d.latencyMs)} LATENCY • {d.tenantId}
             <AssuranceBadge />

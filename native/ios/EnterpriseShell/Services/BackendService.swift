@@ -41,7 +41,8 @@ final class BackendService {
     ///      launch argument / UserDefaults fallback applies ONLY on a device with no
     ///      managed dictionary (`KioskConfig.managedString`).
     ///   2. `-DemoBackendURL` launch argument (simulator only; loopback only)
-    ///   3. `BACKEND_BASE_URL` process environment (Xcode scheme / CI)
+    ///   3. `BACKEND_BASE_URL` process environment (Xcode scheme / CI); on a real phone only
+    ///      when it has no managed dictionary
     ///   4. nil — there is NO placeholder host. With nil the app runs in
     ///      local/offline mode: no network call is made anywhere, the lock screen
     ///      says so in its footer, and audit stays on the device.
@@ -67,6 +68,10 @@ final class BackendService {
             }
             return ResolvedBackend(url: try validated(url.absoluteString, source: .launchArgument), source: .launchArgument)
         }
+        #endif
+        #if !targetEnvironment(simulator)
+        // On a managed phone the address is the company's to set; its absence is no opening.
+        guard !KioskConfig.isManaged else { return nil }
         #endif
         if let env = ProcessInfo.processInfo.environment["BACKEND_BASE_URL"], !env.isEmpty {
             return ResolvedBackend(url: try validated(env, source: .environment), source: .environment)
@@ -248,8 +253,11 @@ final class BackendService {
         )
         request.httpBody = try encoder.encode(body)
 
+        AuditLogger.writeTrace(DecisionTrace.asking(.signIn))
         let data = try await send(request)
         let wire = try decoder.decode(SessionStartWireResponse.self, from: data)
+        AuditLogger.trace(.sessionStart, outcome: wire.decision.outcome,
+                          decisionId: wire.decision.decisionId, reasons: wire.decision.reasonCodes ?? [])
         let response = Self.appResponse(from: wire, badgeId: badgeId)
 
         // The server persists a session row even for a non-allow outcome; close it
@@ -271,7 +279,9 @@ final class BackendService {
         #if targetEnvironment(simulator)
         if let seeded = DemoMode.backendDevice, !seeded.isEmpty { return seeded }
         #endif
-        return deviceId
+        // The same name the work screen asks with: the one given from outside, when there is one.
+        let name = KioskConfig.deviceName
+        return name.givenFromOutside ? name.ref : deviceId
     }
 
     private static func appResponse(from wire: SessionStartWireResponse, badgeId: String) -> StartSessionResponse {
@@ -537,11 +547,7 @@ final class BackendService {
             throw BackendError.pinningRefused("pinning is on but the backend URL is not https")
         default: break
         }
-        var signed = request
-        // SECURITY: request signing for API integrity (headers only; the server
-        // ignores unknown headers, so this is additive).
-        SecurityManager.shared.signRequest(&signed, body: signed.httpBody)
-        let (data, response) = try await session.data(for: signed)
+        let (data, response) = try await session.data(for: request)
         guard let http = response as? HTTPURLResponse else {
             throw BackendError.invalidResponse
         }

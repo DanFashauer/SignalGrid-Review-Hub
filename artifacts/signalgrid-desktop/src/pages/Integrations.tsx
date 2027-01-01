@@ -84,6 +84,8 @@ export default function IntegrationsPage() {
             <div className="px-3 py-6 text-xs font-mono text-status-restrict">
               INTEGRATION CATALOG UNREACHABLE — the state of every source below is unknown, not healthy.
             </div>
+          ) : !data ? (
+            <div className="px-3 py-6 text-xs font-mono text-muted-foreground">Integration catalog not read. This computer may be offline.</div>
           ) : filtered.length === 0 ? (
             data && <div className="px-3 py-6 text-xs font-mono text-muted-foreground">
               {search ? "No integrations match your search." : "No integrations listed."}

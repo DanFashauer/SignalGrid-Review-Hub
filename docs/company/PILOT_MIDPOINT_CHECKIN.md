@@ -30,9 +30,10 @@ If the time since the last real read is clearly longer than the reading interval
 is read once, when the server starts, and never again.
 
 **Do not rely on `lastSyncAt` alone.** A manual sync (`POST /v1/connectors/{id}/sync`, or the sync button on the
-console's connector page) does not read the source. It applies the records the server already holds again. It still
-moves `lastSyncAt`, can leave `status` at `healthy`, and adds a sync run. If `lastSyncAt` is more than a few seconds
-later than the last real read, a manual sync is the likely cause. Do not use the button during the pilot.
+console's connector page) is refused on a live posture connector with `connector_unavailable` (HTTP 503). It changes
+no records, `status` or `lastSyncAt`, and adds no sync run. After the read at start, only the timed refresh reads the
+source again. On a fixture connector, a manual sync still applies the held sample records again and moves
+`lastSyncAt` without reading the source. Confirm `assurance.signalSource` is `live` and check the log.
 
 **Do not rely on `status` either.** When a read fails, for example because the access token has expired, no new sync
 run is recorded and `status` keeps its last value, so it can still say `healthy`. A read that did finish can
@@ -74,7 +75,6 @@ If the log is missing, or does not show these lines and counts, the source does 
 | `metrics.window.capped` in `GET /v1/metrics` is `false` | `________` | The server's memory has dropped its oldest decisions. Without a database they are gone |
 | `total` in `GET /v1/decisions` equals the number of decisions returned | `________` | With a database, the list holds only the newest 100. The rest are stored but not listed |
 | The server has not restarted since the pilot began | `________` | Without a database, every earlier decision is gone, and neither check above shows it |
-| The host app asks for decisions through a route that saves them | `________` | With a database, decisions made through `POST /v1/app-workflows/evaluate` and `POST /v1/app-workflows/complete-step-up` are not saved, and `total` does not count them |
 
 ### 3. Which questions can be answered today?
 
@@ -89,7 +89,7 @@ by hand, and questions 2 and 6 are not available.
 | `________` | `________` | `________` |
 
 Take both times from the server log, which also names each failed read. Do not take them from
-`GET /v1/connectors/{id}/sync-runs`: that list also holds manual syncs, which read nothing, and a restart clears it.
+`GET /v1/connectors/{id}/sync-runs`: that list omits failed source requests and refused live manual syncs, and a restart clears it.
 Repair the source before the meeting if you can. **The final report must show this gap.**
 
 ### 5. Open point: success measure zero
@@ -162,7 +162,7 @@ Date: `________` Attendees: `________`
 | A1 | A refused request to Microsoft, such as one with an expired token, makes the read fail | [`posture-connector.ts`](../../lib/integrations/src/integrations/graph/posture-connector.ts), `getAllPages` throws when the answer is not a success |
 | A1 | `status` keeps its last value when a source stops answering | [`METRIC_STANDARDS.md`](../METRIC_STANDARDS.md), "What the series hold, and not an outage detector" |
 | A1 | A finished read is logged, at the start and on each later pass, and the later line gives its status | [`core.ts`](../../artifacts/api-server/src/lib/core.ts), "posture read at boot" and "posture refreshed" |
-| A1 | A manual sync applies the held records again without reading the source, and moves `lastSyncAt` | [`engine.ts`](../../lib/signalgrid-core/src/engine.ts), `syncConnector`; [`connector.ts`](../../lib/signalgrid-core/src/connector.ts), the `putConnector` call |
+| A1 | A live posture manual sync returns 503 and changes nothing; a fixture manual sync reapplies held records and moves `lastSyncAt` | [`engine.ts`](../../lib/signalgrid-core/src/engine.ts), `syncConnector`; [`connector.ts`](../../lib/signalgrid-core/src/connector.ts), `runFixtureSync` and the `putConnector` call |
 | A1 | The console has a button for a manual sync | [`ConnectorSetup.tsx`](../../artifacts/signalgrid-app/src/pages/ConnectorSetup.tsx), `runSync` |
 | A1 | A later read with no records, or any read with a skipped record, sets `degraded` | [`connector.ts`](../../lib/signalgrid-core/src/connector.ts), `const clean` |
 | A1 | A first read with no records still sets `healthy`; the start line gives the count | [`connector.ts`](../../lib/signalgrid-core/src/connector.ts), `confirmedNothing` needs an earlier run; [`core.ts`](../../artifacts/api-server/src/lib/core.ts), `subjects` |
@@ -174,9 +174,8 @@ Date: `________` Attendees: `________`
 | A2 | `capped` means the memory has dropped older decisions | [`v1-openapi.yaml`](../../lib/api-spec/v1-openapi.yaml), `/v1/metrics`; [`store.ts`](../../lib/signalgrid-core/src/store.ts), `maxDecisionsPerTenant` |
 | A2 | With a database, the list holds the newest 100 and `total` counts every stored decision | [`decision-store.ts`](../../lib/persistence/src/decision-store.ts), `listDecisions` and `countDecisions` |
 | A2 | Without a database, a restart loses the decisions | [`lifecycle.ts`](../../lib/persistence/src/lifecycle.ts), the note on the in-memory core's decisions |
-| A2 | The two app-workflow routes decide without saving to the database | [`v1.ts`](../../artifacts/api-server/src/routes/v1.ts): `saveDecision` is called in the evaluate, authorize and session-start routes only |
 | A3 | Which questions can be answered today | [`PILOT_RESULTS_REPORT_TEMPLATE.md`](PILOT_RESULTS_REPORT_TEMPLATE.md) § 3 |
-| A4 | Sync runs, manual ones included, are listed by a route and held in memory | [`v1.ts`](../../artifacts/api-server/src/routes/v1.ts), `/v1/connectors/:id/sync-runs`; [`store.ts`](../../lib/signalgrid-core/src/store.ts), `syncRuns` |
+| A4 | Sync runs are listed by a route and held in memory; failed source requests and refused live manual syncs add none | [`v1.ts`](../../artifacts/api-server/src/routes/v1.ts), `/v1/connectors/:id/sync-runs`; [`store.ts`](../../lib/signalgrid-core/src/store.ts), `syncRuns`; [`core.ts`](../../artifacts/api-server/src/lib/core.ts), refresh loop; [`engine.ts`](../../lib/signalgrid-core/src/engine.ts), `syncConnector` |
 | A5 | The pilot page sets the target for escapes at zero | [`PILOT_PACKAGE.md`](../PILOT_PACKAGE.md) "Success measure zero" |
 | A5 | The served metrics have no count of escapes | [`metrics.ts`](../../lib/signalgrid-core/src/metrics.ts) |
 | B1 | One workflow, one read-only source, shadow mode, nothing blocked | [`PILOT_PACKAGE.md`](../PILOT_PACKAGE.md) "What you get" and "How organizations run it" |

@@ -233,9 +233,6 @@ final class OIDCIdentityProvider: IdentityProvider {
 
         request.httpBody = try JSONSerialization.data(withJSONObject: body)
 
-        // Sign request for security
-        SecurityManager.shared.signRequest(&request, body: request.httpBody)
-
         let (data, response) = try await URLSession.shared.data(for: request)
 
         guard let httpResponse = response as? HTTPURLResponse,

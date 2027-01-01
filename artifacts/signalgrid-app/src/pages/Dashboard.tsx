@@ -112,7 +112,11 @@ export function Dashboard() {
                 />
                 <Area isAnimationActive={!reduceMotion} type="monotone" dataKey="allow" stroke="hsl(var(--decision-allow))" fillOpacity={1} fill="url(#colorAllow)" stackId="1" />
                 <Area isAnimationActive={!reduceMotion} type="monotone" dataKey="stepUp" stroke="hsl(var(--decision-review))" fillOpacity={0.5} fill="hsl(var(--decision-review))" stackId="1" />
-                <Area isAnimationActive={!reduceMotion} type="monotone" dataKey="restrict" stroke="hsl(var(--decision-deny))" strokeDasharray="4 2" fillOpacity={0.3} fill="hsl(var(--decision-deny))" stackId="1" />
+                <Area
+                  isAnimationActive={!reduceMotion} type="monotone" dataKey="restrict" stroke="hsl(var(--decision-deny))" strokeDasharray="4 2"
+                  legendType="plainline"
+                  fillOpacity={0.3} fill="hsl(var(--decision-deny))" stackId="1"
+                />
                 {/* Legend added 2026-08-25: this chart had none, so colour was the SOLE channel
                     distinguishing four verdicts — and restrict/deny share the ratified deny
                     tone, distinguished by a dash rather than an invented fourth colour. */}
@@ -330,7 +334,7 @@ function ShiftHandoffPanel() {
           <div className="mb-4 p-3 rounded border border-red-500/20 bg-red-500/5 flex items-center gap-3">
             <div className="w-2 h-2 rounded-full bg-red-400 shrink-0" />
             <div className="text-xs font-mono">
-              <span className="text-red-300 font-semibold">{overdue.length} device{overdue.length > 1 ? "s" : ""} overdue for checkout: </span>
+              <span className="text-red-300 font-semibold">{overdue.length} device{overdue.length > 1 ? "s" : ""} overdue for return: </span>
               <span className="text-muted-foreground">{overdue.map(d => d.id).join(", ")} — shift ended, device not docked</span>
             </div>
           </div>

@@ -1,3 +1,4 @@
+import { trimTrailingSlashes } from "../../utils/trimTrailingSlashes";
 import {
   DeviceAttestationConnector,
   type AttestationConnectorConfig,
@@ -54,7 +55,7 @@ export function resolveAttestationConnector(
 
 /** Build a live bridge transport bound to a specific base URL (honors config). */
 export function makeDefaultAttestationTransport(baseUrl: string): AttestationReportTransport {
-  const root = baseUrl.replace(/\/+$/, "");
+  const root = trimTrailingSlashes(baseUrl);
   return async ({ deviceId, token }) => {
     const res = await fetch(`${root}/${encodeURIComponent(deviceId)}`, {
       method: "GET",

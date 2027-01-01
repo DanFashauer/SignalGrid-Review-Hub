@@ -32,4 +32,30 @@ enum ManagedAppContainment {
         if h.isEmpty { return false }
         return permitted.contains { !isBlank($0) && (h == $0 || h.hasSuffix("." + $0)) }
     }
+
+    /// The content rules for everything a page requests, not only the pages it opens: block
+    /// every request, then lift that block with one rule per permitted host. Each lifting rule
+    /// looks at the address of the REQUEST (`url-filter`). It does not use `if-domain`,
+    /// which WebKit compares with the address of the page. An empty permitted set lifts nothing.
+    static func contentRules(permitted: [String]) -> String {
+        let block: [String: Any] = ["trigger": ["url-filter": ".*"], "action": ["type": "block"]]
+        let lifts: [[String: Any]] = permitted.filter { !isBlank($0) }.map {
+            ["trigger": ["url-filter": urlFilter(host: $0)], "action": ["type": "ignore-previous-rules"]]
+        }
+        guard let data = try? JSONSerialization.data(withJSONObject: [block] + lifts),
+              let rules = String(data: data, encoding: .utf8) else {
+            // Fail closed: rules that cannot be written down block everything.
+            return #"[{"trigger":{"url-filter":".*"},"action":{"type":"block"}}]"#
+        }
+        return rules
+    }
+
+    /// Matches an address whose host is `host` or a dot-boundary subdomain of it, as `isPermitted`
+    /// does. The match starts at the scheme and ends at the slash after the host and an optional
+    /// port, so the host in a user name, path or query of another address does not count. `blob:`
+    /// is data the page made itself and carries the page's own host. WebKit accepts only part of
+    /// the usual syntax: no `|`, no `{n}`, no `\d`.
+    private static func urlFilter(host: String) -> String {
+        "^(blob:)?[a-z]+://([^/?#@:]+\\.)?" + NSRegularExpression.escapedPattern(for: host) + "(:[0-9]+)?/"
+    }
 }

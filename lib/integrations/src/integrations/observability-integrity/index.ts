@@ -17,6 +17,7 @@
 // because those are specified in public and can be implemented against without
 // anyone's proprietary schema.
 
+import { trimTrailingSlashes } from "../../utils/trimTrailingSlashes";
 import {
   ObservabilityIntegrityConnectorError,
   type ObservabilityStreamReportRaw,
@@ -71,7 +72,7 @@ export function resolveObservabilityIntegrityConnector(
 export function makeDefaultObservabilityIntegrityTransport(
   baseUrl: string,
 ): ObservabilityIntegrityTransport {
-  const root = baseUrl.replace(/\/+$/, "");
+  const root = trimTrailingSlashes(baseUrl);
   return async ({ streamRef, token }) => {
     const res = await fetch(`${root}/${encodeURIComponent(streamRef)}`, {
       method: "GET",

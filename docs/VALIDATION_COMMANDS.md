@@ -7,13 +7,13 @@ Run these commands from the repository root before opening or updating a standar
 ```bash
 node scripts/status-summary.mjs            # fast gates (seconds)
 node scripts/status-summary.mjs --full     # + preflight (typecheck, build, all proofs, browser E2E)
-pnpm run status -- --write                 # writes docs/STATUS.md, the tracked copy pinned to a commit
+pnpm run status -- --write                 # writes docs/STATUS.md: what exists and how far it was tested
 ```
 
 (An earlier version of this block said `node scripts/status-summary.mjs --md > STATUS.md`.
 The script reads only `--full` and `--write` — `grep -n argv scripts/status-summary.mjs` —
 so that line produced an untracked repo-root `STATUS.md` holding the plain report: a
-second, unmanaged copy of a file whose whole design is a staleness tell. The same phantom
+second, unmanaged copy of a file that has one tracked copy. The same phantom
 flag still sits in the script's own header comment, `scripts/status-summary.mjs:7`.)
 
 Emits one paste-ready report of whether the whole system is consistent and current:

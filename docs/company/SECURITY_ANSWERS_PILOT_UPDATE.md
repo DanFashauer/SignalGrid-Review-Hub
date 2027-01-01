@@ -28,7 +28,7 @@ corrected the old description.
 
 | Question | Answer | Evidence | Status |
 | --- | --- | --- | --- |
-| Does the product write to source systems? | No write to any source system exists on the launch surface. A manual posture sync re-applies held records only in fixture mode, with no network call. For a live posture connector, it returns `connector_unavailable` (503) and changes no records, connector status, sync timestamp or sync-run history. The live source is read at startup and by the timed refresh. Nothing is written to a source system. | `scripts/launch-profile.mjs` (the `/v1/connectors/{id}/sync` entry), `lib/signalgrid-core/src/engine.ts` (`syncConnector`), `lib/api-spec/v1-openapi.yaml` (503 response) | Built and gated |
+| Does the product write to source systems? | No write to any source system exists on the launch surface. A manual posture sync re-applies held records only in fixture mode, with no network call. For a live posture connector, it returns `connector_unavailable` (503) and changes no records, connector status, sync timestamp or sync-run history. The live source is read at startup, and again only if `SIGNALGRID_ESTATE_REFRESH_SECONDS` is set (off by default). Nothing is written to a source system. | `scripts/launch-profile.mjs` (the `/v1/connectors/{id}/sync` entry), `lib/signalgrid-core/src/engine.ts` (`syncConnector`), `lib/api-spec/v1-openapi.yaml` (503 response) | Built and gated |
 
 **Why:** manual replay must not make held live posture records look freshly read. The code refuses that request
 before it changes any state; fixture posture replay stays available. Line 60 rechecked on 2027-01-01.
@@ -86,7 +86,7 @@ column gives the correction to make. They are not written as full replacement ro
 ## For the owner to know
 
 - **Line 60:** a manual sync of a live posture connector now returns 503 without changing state. Source reads
-  happen at startup and during the timed refresh; fixture posture replay stays available.
+  happen at startup, and again only if `SIGNALGRID_ESTATE_REFRESH_SECONDS` is set (off by default); fixture posture replay stays available.
 - **Line 51:** the launch profile, the threat model and the backup page still say the durable ledger has no route.
 - **Line 61:** the retention page still says the SQL has not run on a live database. CI now runs it on a test one.
 
@@ -101,7 +101,7 @@ The recheck table above carries its own sources. This table covers the four repl
 | 34 | Source systems remain the systems of record | [`SECURITY_QUESTIONNAIRE_PACK.md`](../SECURITY_QUESTIONNAIRE_PACK.md) line 34, unchanged; [`POSITIONING.md`](../POSITIONING.md) § 3 |
 | 60 | No write to a source system on the launch surface | [`launch-profile.mjs`](../../scripts/launch-profile.mjs), `/v1/connectors/{id}/sync` |
 | 60 | A manual fixture posture sync re-applies held records with no network call | [`engine.ts`](../../lib/signalgrid-core/src/engine.ts), `syncConnector`; [`connector.ts`](../../lib/signalgrid-core/src/connector.ts), `runPostureSync` |
-| 60 | A manual live posture sync returns 503 without changing state; startup and the timed refresh read the source | [`engine.ts`](../../lib/signalgrid-core/src/engine.ts), `syncConnector`; [`v1-openapi.yaml`](../../lib/api-spec/v1-openapi.yaml), `/v1/connectors/{id}/sync`; [`core.ts`](../../artifacts/api-server/src/lib/core.ts), `estateRefreshSeconds` |
+| 60 | A manual live posture sync returns 503 without changing state; the source is read at startup, and again only if `SIGNALGRID_ESTATE_REFRESH_SECONDS` is set (off by default) | [`engine.ts`](../../lib/signalgrid-core/src/engine.ts), `syncConnector`; [`v1-openapi.yaml`](../../lib/api-spec/v1-openapi.yaml), `/v1/connectors/{id}/sync`; [`core.ts`](../../artifacts/api-server/src/lib/core.ts), `estateRefreshSeconds` |
 | 61 | No route and no scheduled job | [`DATA_RETENTION_AND_PERSONAL_DATA.md`](../DATA_RETENTION_AND_PERSONAL_DATA.md), 2026-09-18, "What has NOT changed" |
 | 61 | Code for retention, erasure and export exists | [`lifecycle.ts`](../../lib/persistence/src/lifecycle.ts), `applyRetention`, `eraseSubject`, `exportSubject` |
 | 61 | Tested in CI, including on a test Postgres | [`review-hub-ci.yml`](../../.github/workflows/review-hub-ci.yml), `proof:data-lifecycle` and `proof:decision-store-pg` |

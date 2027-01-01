@@ -48,7 +48,7 @@ export function PolicyList() {
                 <TableRow key={p.id} className="cursor-pointer hover:bg-muted/50 border-border" onClick={() => setLocation(`/policies/${p.id}`)}>
                   <TableCell>
                     <div className="font-medium">{p.name}</div>
-                    <div className="text-xs text-muted-foreground font-mono truncate max-w-[420px]">{p.description}</div>
+                    <div className="text-xs text-muted-foreground font-mono min-w-[240px] max-w-[420px]">{p.description}</div>
                   </TableCell>
                   <TableCell className="font-mono text-sm">{p.key}</TableCell>
                   <TableCell><Badge variant="secondary" className="font-mono">{p.workflowPattern}</Badge></TableCell>

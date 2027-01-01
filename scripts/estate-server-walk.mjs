@@ -37,17 +37,26 @@ export const FIRST_LINE = "SAMPLE DATA from a stand-in for Microsoft Graph on th
 export const PARTS = ["one authorize for each of allow, step_up, restrict, deny", "the same numbers in the decision record and the audit log, ledger check passes",
   "the numbers are still there after a restart", "an unknown device and an unknown person are never allowed", "a demo key is refused"];
 
-/** The five parts. `server` starts and stops the thing under test; the checks are the same for a pretend one. */
-export async function walk({ server, tokens, say }) {
+/** Does anything take a connection on this port of this computer? No answer within 5 seconds counts as yes. */
+const answersOn = (port) => new Promise((done) => {
+  const c = net.connect({ port, host: "127.0.0.1", timeout: 5000 }, () => { c.destroy(); done(true); });
+  c.on("error", () => done(false)).on("timeout", () => { c.destroy(); done(true); });
+});
+
+/**
+ * The five parts. `server` starts and stops the thing under test; the checks are the same for a
+ * pretend one. Every question goes through `call`, so each one, to the end of its answer, has the limit.
+ */
+export async function walk({ server, tokens, say, withinMs = 20_000 }) {
   say(FIRST_LINE);
   const results = [];
   let running = await server.start();
   const call = async (route, token, body) => {
     const r = await fetch(`http://127.0.0.1:${running.port}/api${route}`, {
       method: body ? "POST" : "GET",
-      headers: { authorization: `Bearer ${token}`, ...(body ? { "content-type": "application/json" } : {}) },
+      headers: { ...(token ? { authorization: `Bearer ${token}` } : {}), ...(body ? { "content-type": "application/json" } : {}) },
       body: body && JSON.stringify(body),
-      signal: AbortSignal.timeout(20_000),
+      signal: AbortSignal.timeout(withinMs),
     });
     return { status: r.status, json: await r.json().catch(() => null) };
   };
@@ -101,10 +110,7 @@ export async function walk({ server, tokens, say }) {
   await part(async () => {
     const port = running.port;
     await running.stop();
-    const answers = await new Promise((done) => {
-      const c = net.connect({ port, host: "127.0.0.1" }, () => { c.destroy(); done(true); });
-      c.on("error", () => done(false));
-    });
+    const answers = await answersOn(port);
     running = await server.start();
     const wrong = await readBack();
     return answers ? ["the server still answered after it was stopped, so this was no restart", ...wrong] : wrong;
@@ -127,8 +133,9 @@ export async function walk({ server, tokens, say }) {
     if (asked.status !== 401) wrong.push(`authorize with a demo key: HTTP ${asked.status}, not 401`);
     const read = await call("/v1/audit", DEMO_KEY.owner);
     if (read.status !== 401) wrong.push(`audit log with a demo key: HTTP ${read.status}, not 401`);
-    const keys = await fetch(`http://127.0.0.1:${running.port}/api/v1/keys`);
-    if (keys.ok && (await keys.json()).keys?.length !== 0) wrong.push("/v1/keys hands out keys to anybody");
+    const keys = await call("/v1/keys");
+    if (keys.status === 200 && !Array.isArray(keys.json?.keys)) wrong.push("/v1/keys gives no readable list");
+    else if (keys.status === 200 && keys.json.keys.length) wrong.push("/v1/keys hands out keys to anybody");
     return wrong;
   });
 
@@ -163,39 +170,63 @@ export function customerSettings(databaseUrl, graph) {
   };
 }
 
-const undo = [];
-let stopping = null;
-const own = (fn) => { undo.push(fn); if (stopping) throw new Error("interrupted"); };
-/** Stop and remove everything, newest first. Safe to call twice. */
-export function cleanUp() {
-  return (stopping ??= (async () => {
-    while (undo.length) {
-      try { await undo.pop()(); } catch (e) { console.log(`could not clean up: ${e.message}`); }
-    }
-  })());
+/**
+ * What one run has to stop and remove. `own(fn)` adds to it. `cleanUp()` goes through all of it,
+ * newest first, and says how many could not be undone in time; safe to call twice.
+ */
+export function toUndo({ withinMs = 90_000, say = console.log } = {}) {
+  const undo = [];
+  let stopping = null;
+  const one = (fn) => {
+    let late;
+    const limit = new Promise((_, no) => { late = setTimeout(() => no(new Error(`not done within ${withinMs / 1000} seconds`)), withinMs); });
+    return Promise.race([(async () => fn())(), limit]).finally(() => clearTimeout(late));
+  };
+  return {
+    own(fn) { undo.push(fn); if (stopping) throw new Error("interrupted"); },
+    get interrupted() { return stopping !== null; },
+    cleanUp: () => (stopping ??= (async () => {
+      let left = 0;
+      while (undo.length) {
+        try { await one(undo.pop()); } catch (e) { left += 1; say(`FAIL  could not clean up: ${hideLogin(e.message)}`); }
+      }
+      return left;
+    })()),
+  };
+}
+const hideLogin = (text) => text.replace(/postgres(ql)?:\/\/[^@\s]*@/g, "postgres://***@");
+
+/** Runs `work`, undoes what it owned, and gives the exit code: 0 only when both went well. */
+export async function run(work, todo, say = console.log) {
+  let code = 1;
+  try { code = await work(); } catch (e) { if (!todo.interrupted) say(`FAIL  ${hideLogin(e.message)}`); }
+  return (await todo.cleanUp()) ? 1 : code;
 }
 
-/** A command of the repository, stopped with the walk. */
-function pnpm(args, env) {
+/** A command of the repository, stopped with the walk or after five minutes. */
+function pnpm(own, args, env) {
   const child = spawn("pnpm", args, { cwd: ROOT, env: { ...process.env, ...env }, stdio: ["ignore", "pipe", "pipe"], detached: true });
   let out = "";
   for (const s of [child.stdout, child.stderr]) s.setEncoding("utf8").on("data", (d) => { out = (out + d).slice(-3000); });
+  const kill = () => { if (child.exitCode === null && child.signalCode === null) try { process.kill(-child.pid, "SIGKILL"); } catch { /* already gone */ } };
+  const slow = setTimeout(() => { out += "\nstopped after five minutes"; kill(); }, 300_000);
   const done = new Promise((ok, no) => {
     child.once("error", no);
     child.once("close", (code) => (code === 0 ? ok(out) : no(new Error(`pnpm ${args.join(" ")} ended with ${code}\n${out}`))));
-  });
-  own(() => { if (child.exitCode === null && child.signalCode === null) try { process.kill(-child.pid, "SIGKILL"); } catch { /* already gone */ } });
+  }).finally(() => clearTimeout(slow));
+  done.catch(() => {}); // `own` may throw before anybody waits for this
+  own(kill);
   return done;
 }
 
 /** Database, migrations, build, walk. `entry` lets a test run a changed copy of the built server. */
-export async function real({ say = console.log, entry, build = true } = {}) {
+export async function real({ own, say = console.log, entry, build = true }) {
   const database = await startDatabase({ own });
   console.error(`database: ${database.where}`);
-  await pnpm(["run", "db:migrate"], { DATABASE_URL: database.url }).catch((e) => {
+  await pnpm(own, ["run", "db:migrate"], { DATABASE_URL: database.url }).catch((e) => {
     throw /ANOTHER database/.test(e.message) ? new Error("the server of DATABASE_URL already holds a migrated database, and the migration refuses a second one. Unset DATABASE_URL, and the walk starts a Postgres of its own") : e;
   });
-  if (build) await pnpm(["--filter", "@workspace/api-server", "run", "build"]);
+  if (build) await pnpm(own, ["--filter", "@workspace/api-server", "run", "build"]);
   // As docs/DEPLOYMENT.md has it: migrate with the admin credential, serve as the runtime role.
   const graphToken = randomBytes(32).toString("hex");
   const graph = await startGraphStandIn({ token: graphToken });
@@ -227,6 +258,8 @@ export function pretend(lie, tokens) {
     for await (const c of req) raw += c;
     const send = (code, body) => { res.writeHead(code, { "content-type": "application/json", connection: "close" }); res.end(JSON.stringify(body)); };
     const url = req.url.split("?")[0];
+    if (url === "/api/v1/keys" && lie === "never answers about its keys") return;
+    if (url === "/api/v1/keys" && lie === "stops halfway through its keys") { res.writeHead(200, { "content-type": "application/json" }); res.write('{"keys":['); return; }
     if (url === "/api/v1/keys") return send(200, { keys: lie === "publishes its keys" ? [{ token: tokens.owner }] : [] });
     const token = req.headers.authorization?.slice(7);
     const known = token === tokens.owner || token === tokens.operator || (lie === "accepts a demo key" && Object.values(DEMO_KEY).includes(token));
@@ -267,9 +300,10 @@ export function pretend(lie, tokens) {
 
 /** Each lie, and the part it must turn red. */
 export const LIES = [["never says allow", 1], ["records another outcome", 2], ["leaves the audit log empty", 2], ["has a broken ledger", 2],
-  ["keeps the audit log in memory", 2], ["forgets the numbers at a restart", 3], ["does not stop", 3], ["allows an unknown device", 4], ["allows an unknown person", 4], ["accepts a demo key", 5], ["publishes its keys", 5]];
+  ["keeps the audit log in memory", 2], ["forgets the numbers at a restart", 3], ["does not stop", 3], ["allows an unknown device", 4], ["allows an unknown person", 4], ["accepts a demo key", 5], ["publishes its keys", 5],
+  ["never answers about its keys", 5], ["stops halfway through its keys", 5]];
 
-const wait = (ms, keep = true) => new Promise((done) => { const t = setTimeout(done, ms); if (!keep) t.unref(); });
+const wait = (ms) => new Promise((done) => { setTimeout(done, ms); }); // the command ends itself, so a late one holds nothing up
 /** Runs `start` with its own list of things to undo, undoes them, and says how the start ended. */
 async function startAndUndo(start, { interruptAfter } = {}) {
   const todo = [];
@@ -312,11 +346,10 @@ const UNDOING = {
     const bin = fs.mkdtempSync(path.join(os.tmpdir(), "signalgrid-walk-check-"));
     try {
       for (const f of ["initdb", "postgres"]) fs.writeFileSync(path.join(bin, f), "", { mode: 0o644 });
-      const folders = () => ["/tmp", os.tmpdir()].flatMap((d) => fs.readdirSync(d).filter((n) => n.startsWith("signalgrid-walk-pg-")));
-      const before = folders();
-      const ended = await startAndUndo((own) => startDatabase({ own, databaseUrl: "", bin }));
+      // A folder of its own to work in, so another walk on this computer is not counted.
+      const ended = await startAndUndo((own) => startDatabase({ own, databaseUrl: "", bin, tmp: bin }));
       if (!/initdb failed[^]*EACCES/.test(ended)) return ended;
-      const left = folders().filter((n) => !before.includes(n));
+      const left = fs.readdirSync(bin).filter((n) => n.startsWith("signalgrid-walk-pg-"));
       if (left.length) return `left behind: ${left.join(", ")}`;
     } finally { fs.rmSync(bin, { recursive: true, force: true }); }
   },
@@ -327,10 +360,22 @@ const UNDOING = {
       fs.writeFileSync(entry, `import http from "node:http"; http.createServer(() => {}).listen(Number(process.env.PORT), () => {});`);
       const port = await freePort();
       // No `own` here: the start itself must stop what it started.
-      const ended = await Promise.race([startApiServer({ env: {}, port, entry, withinMs: 1500 }).then(() => "started", (e) => e.message), wait(15_000, false).then(() => "still waiting after 15 seconds")]);
+      const ended = await Promise.race([startApiServer({ env: {}, port, entry, withinMs: 1500 }).then(() => "started", (e) => e.message), wait(15_000).then(() => "still waiting after 15 seconds")]);
       if (!/was not ready within 1.5 seconds/.test(ended)) return ended;
-      if (await new Promise((done) => { const c = net.connect({ port, host: "127.0.0.1" }, () => { c.destroy(); done(true); }); c.on("error", () => done(false)); })) return "it still runs";
+      if (await answersOn(port)) return "it still runs";
     } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+  },
+  "what cannot be undone fails the run, and the rest is still undone": async () => {
+    for (const [what, bad] of [["an error", () => { throw new Error("no"); }], ["no end", () => new Promise(() => {})]]) {
+      const said = [];
+      const todo = toUndo({ withinMs: 200, say: (t) => said.push(t) });
+      let rest = 0;
+      const ended = run(async () => { todo.own(() => { rest += 1; }); todo.own(bad); todo.own(() => { rest += 1; }); return 0; }, todo);
+      const code = await Promise.race([ended, wait(10_000).then(() => "still waiting after 10 seconds")]);
+      if (code !== 1 || rest !== 2 || !/could not clean up/.test(said[0])) return `${what}: exit ${code}, ${rest} of 2 others undone`;
+    }
+    const good = toUndo();
+    if (await run(async () => { good.own(() => {}); return 0; }, good) !== 0) return "a clean run does not end with 0";
   },
 };
 
@@ -340,7 +385,9 @@ async function selfCheck() {
     const server = pretend(lie, tokens);
     const opened = [];
     const tracked = { start: async () => { const r = await server.start(); opened.push(r); return r; } };
-    try { return await walk({ server: tracked, tokens, say: () => {} }); }
+    // Short only where the limit itself is tried: a busy computer may need long for an honest answer.
+    const withinMs = /never answers|halfway/.test(lie ?? "") ? 2000 : undefined;
+    try { return await Promise.race([walk({ server: tracked, tokens, say: () => {}, withinMs }), wait(60_000).then(() => ({ results: [] }))]); }
     finally { for (const r of opened) await r.stop(); }
   };
   let bad = 0;
@@ -360,19 +407,17 @@ async function selfCheck() {
 }
 
 if (isMainModule(process.argv[1], import.meta.url)) {
+  const todo = toUndo();
   for (const [signal, code] of [["SIGINT", 130], ["SIGTERM", 143], ["SIGHUP", 129]]) {
-    process.on(signal, () => cleanUp().then(() => process.exit(code)));
+    process.on(signal, () => todo.cleanUp().then(() => process.exit(code)));
   }
   const argv = process.argv.slice(2);
-  let code = 1;
-  try {
-    if (argv[0] === "--self-check" && argv.length === 1) code = (await selfCheck()) ? 1 : 0;
-    else if (argv.length === 0) code = (await real()).failed ? 1 : 0;
-    else console.log("usage: estate-server-walk.mjs [--self-check]");
-  } catch (e) {
-    if (!stopping) console.log(`FAIL  ${e.message.replace(/postgres(ql)?:\/\/[^@\s]*@/g, "postgres://***@")}`);
-  }
-  const interrupted = stopping !== null;
-  await cleanUp();
-  if (!interrupted) process.exitCode = code;
+  const code = await run(async () => {
+    if (argv[0] === "--self-check" && argv.length === 1) return (await selfCheck()) ? 1 : 0;
+    if (argv.length === 0) return (await real({ own: todo.own })).failed ? 1 : 0;
+    console.log("usage: estate-server-walk.mjs [--self-check]");
+    return 1;
+  }, todo);
+  // Ends here also when something that could not be undone still holds the process.
+  process.exit(code);
 }

@@ -133,3 +133,42 @@ test("in-flight reader: on GitLab it reads forge list-open lines and never calls
     assert.match(bad.stdout, /FAIL: could not list open merge requests \(forge\.mjs: forge: unauthorized/);
   } finally { rmSync(root, { recursive: true, force: true }); }
 });
+
+// The Mac's sign of life may also sit on its own branch (signal/mac-lane-tick): the newer copy wins.
+test("heartbeat: the newer of mainline's copy and the branch's is used; an unreadable branch is logged", () => {
+  const root = mkdtempSync(join(tmpdir(), "bt-beat-"));
+  try {
+    const block = region("# >>> branch heartbeat", "# <<< branch heartbeat");
+    const repo = join(root, "repo"), remote = join(root, "remote.git"), rel = "artifacts/agent-heartbeats/mac-lane-tick.json";
+    git(root, "init", "-q", "--bare", remote);
+    git(root, "init", "-q", repo);
+    const beat = (firedAt) => JSON.stringify({ firedAt });
+    const main = beat("2026-01-02T00:00:00Z");
+    const publish = (body) => {
+      mkdirSync(join(repo, dirname(rel)), { recursive: true });
+      writeFileSync(join(repo, rel), body);
+      git(repo, "add", "-A"); git(repo, "commit", "-q", "--allow-empty", "-m", "beat");
+      git(repo, "push", "-q", "-f", remote, "HEAD:refs/heads/signal/mac-lane-tick");
+    };
+    const run = (src = remote) => {
+      const r = spawnSync("/bin/bash", ["-c", `set -u\nsay() { echo "SAY $1"; }\nHEARTBEAT_JSON='${main}'\n${block}\nbranch_heartbeat "${src}"\nprintf 'USE %s' "$HEARTBEAT_JSON"`],
+        { encoding: "utf8", env: { PATH: process.env.PATH, HOME: root, REPO_ROOT: repo } });
+      assert.equal(r.status, 0, r.stderr);
+      return r.stdout;
+    };
+    assert.equal(run(), `USE ${main}`, "no branch: today's behaviour, nothing logged");
+    const newer = beat("2026-01-03T00:00:00Z");
+    publish(newer);
+    assert.equal(run(), `USE ${newer}`);
+    publish(beat("2026-01-01T00:00:00Z"));
+    assert.equal(run(), `USE ${main}`, "an older branch copy never replaces mainline's");
+    for (const bad of ["not json", beat("never"), "{}"]) {
+      publish(bad);
+      assert.match(run(), /^SAY WARN .*signal\/mac-lane-tick.*\nUSE /, bad);
+      assert.ok(run().endsWith(`USE ${main}`), bad);
+    }
+    const gone = run(join(root, "gone.git"));
+    assert.match(gone, /^SAY WARN .*signal\/mac-lane-tick/);
+    assert.ok(gone.endsWith(`USE ${main}`));
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});

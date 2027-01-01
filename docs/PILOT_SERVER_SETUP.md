@@ -35,7 +35,8 @@ guides that it links to. No customer runs this server yet.
    The last line must be `READY`. If it is `NOT READY`, see
    [What each failed line means](#what-each-failed-line-means).
 5. **Check what the ready check can't see.** See [What READY does not say](#what-ready-does-not-say).
-6. **Take one backup by hand, check it, and restore it once** into an empty test database. See
+6. **Take one backup by hand, check it, and restore it once** into an empty test database **on a separate PostgreSQL
+   server**, not beside the pilot database. ["Try a restore"](BACKUP_AND_RESTORE.md#try-a-restore) says why. See also
    ["Take a backup"](BACKUP_AND_RESTORE.md#take-a-backup),
    ["Check a backup"](BACKUP_AND_RESTORE.md#check-a-backup-without-touching-a-database) and
    ["Restore"](BACKUP_AND_RESTORE.md#restore). A restore overwrites the database that it is pointed at.
@@ -78,4 +79,6 @@ The command names these four points itself, and each needs its own check:
 - **A backup works.** Steps 6 and 7 show it.
 - **A real person can sign in.** Try one real sign-in.
 - **It decides on your own data.** After a sign-in, `/api/v1/connectors` shows the mode `live`. The mode `fixture` means
-  sample data ([`DEPLOYMENT.md`](DEPLOYMENT.md#read-only-microsoft-graph-connector--gated-and-wired)).
+  sample data ([`DEPLOYMENT.md`](DEPLOYMENT.md#read-only-microsoft-graph-connector--gated-and-wired)). With
+  [`docker-compose.prod.yml`](../docker-compose.prod.yml) it stays `fixture` until somebody changes
+  `SIGNALGRID_LIVE_INTEGRATIONS` in that file on purpose.

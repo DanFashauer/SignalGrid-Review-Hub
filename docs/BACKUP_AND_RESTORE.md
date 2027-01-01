@@ -198,6 +198,17 @@ writes. (`verifyLedgerFull` in `@workspace/audit` is the library form; the cappe
 whenever its 10,000-record cap may have cut the read short — a truncated `ok` is a
 statement about a prefix, never about the chain.)
 
+### Try a restore
+
+Use an empty database on a **separate PostgreSQL server**, for example on a test machine. A second database on the
+server that holds the live one does not work: the restore refuses it, before it changes anything. The login
+`signalgrid_runtime` belongs to the whole PostgreSQL server and already has rights in the live database, and the restore
+accepts no rights of that login in another database
+([`role-split.ts`](../lib/persistence/src/role-split.ts), `assertRoleSplitProvisionable`).
+
+**Do not follow the advice in that error message on a live server.** It says to remove the rights in the other
+database. Here that is the live database, and the server would lose its access to it.
+
 ### What the chain cannot see: deletion from the end
 
 **A clean `db:verify-ledger` does not mean no records are missing.** Each record

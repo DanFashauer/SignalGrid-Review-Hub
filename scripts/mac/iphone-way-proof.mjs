@@ -236,13 +236,14 @@ try {
   await gone(third, "time limit");
   ok("the time limit stops it the same way");
 
-  for (const bad of ["0.0.0.0", "127.0.0.1", "8.8.8.8", ""]) {
+  // On a Mac an empty address is no fault: the script looks for the Mac's own.
+  for (const bad of ["0.0.0.0", "127.0.0.1", "8.8.8.8", ...(process.platform === "darwin" ? [] : [""])]) {
     const r = spawnSync("bash", [script], { env: env({ SG_PHONE_ADDRESS: bad }), encoding: "utf8", timeout: 10_000 });
     assert.equal(r.status, 1, `address "${bad}" was not refused`);
     assert.match(r.stderr, /(not a|no) local network/, `address "${bad}" got past the check`);
     assert.deepEqual(readdirSync(tmp), []);
   }
-  ok("all addresses, loopback, a public address and no address are refused");
+  ok(`all addresses, loopback${process.platform === "darwin" ? " and a public address" : ", a public address and no address"} are refused`);
 
   // An `rm` that cannot remove the folder.
   const held = mkdtempSync(join(os.tmpdir(), "iphone-way-rm-"));

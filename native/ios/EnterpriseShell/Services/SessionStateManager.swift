@@ -35,6 +35,8 @@ final class SessionStateManager: ObservableObject, BadgeReaderProviderDelegate, 
     /// When that badge was tapped: its sign-in counts from then, not from the end of the teardown.
     private var pendingReplayTappedAt: TimeInterval?
     private var attempt = SignInAttempt()
+    /// The sign-in that the badge screen shows; its delayed step passes this number.
+    private(set) var capturedSignIn = 0
     private var isDroppingSignIn = false
     private var activityTimer: Timer?
     private var timeoutTimer: Timer?
@@ -201,7 +203,7 @@ final class SessionStateManager: ObservableObject, BadgeReaderProviderDelegate, 
 
         case .badgeCaptured:
             // Badge ID is already set before transition
-            break
+            capturedSignIn = attempt.begin()
             
         case .authenticating:
             // Begin OIDC authentication flow

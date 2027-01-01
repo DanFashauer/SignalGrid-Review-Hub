@@ -50,7 +50,7 @@ export function DecisionList() {
         message={decisionsSummaryMessage(decisions, filtered)}
         alert={error ? "Decision ledger could not be read." : ""}
       />
-      <div className="flex items-center justify-between">
+      <div className="flex max-lg:flex-wrap items-center justify-between gap-4">
         <div>
           <h1 className="text-3xl font-bold tracking-tight">Decisions</h1>
           <p className="text-muted-foreground mt-1 font-mono text-sm">
@@ -62,7 +62,7 @@ export function DecisionList() {
           <Input
             aria-label="Search person or device ID" placeholder="Search person or device ID"
             value={search} onChange={(e) => setSearch(e.target.value)}
-            className="w-[260px] font-mono text-sm bg-card border-border"
+            className="w-[260px] max-w-full font-mono text-sm bg-card border-border"
           />
           <Select value={outcomeFilter} onValueChange={(v: any) => setOutcomeFilter(v)}>
             <SelectTrigger aria-label="Filter by outcome" className="w-[180px] font-mono">

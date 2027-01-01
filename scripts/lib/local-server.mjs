@@ -1,10 +1,10 @@
 // Start our own api-server on this computer only, for a walk. The settings are the
 // caller's: nothing is inherited but PATH and HOME, so a DATABASE_URL or a token of the
 // machine cannot turn a walk into another test.
-import { spawn } from "node:child_process";
 import net from "node:net";
 import os from "node:os";
 import path from "node:path";
+import { ownProcess } from "./own-process.mjs";
 
 const API = path.resolve(import.meta.dirname, "../../artifacts/api-server");
 const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
@@ -36,43 +36,27 @@ export async function openAddresses(port) {
  * fails in any way has stopped the process before it reports.
  */
 export async function startApiServer({ env, port, entry = "dist/index.mjs", own = () => {}, withinMs = 30_000 }) {
-  // detached: a Ctrl-C at the terminal reaches the walk alone, which then stops the server itself.
-  const child = spawn(process.execPath, ["--import", `data:text/javascript,${encodeURIComponent(ONLY_HERE)}`, entry],
-    { cwd: API, env: { PATH: process.env.PATH, HOME: process.env.HOME, ...env, PORT: String(port) }, stdio: ["ignore", "pipe", "pipe"], detached: true });
-  let log = "";
   const secrets = Object.entries(env).filter(([k]) => /TOKEN|SECRET|DATABASE_URL/.test(k)).map(([, v]) => v);
-  const hide = (text) => secrets.reduce((t, v) => t.replaceAll(v, "***"), text);
-  for (const s of [child.stdout, child.stderr]) s.setEncoding("utf8").on("data", (d) => { log = hide(log + d).slice(-4000); });
-  let over = false;
-  const exited = new Promise((done) => {
-    const end = () => { over = true; done(); };
-    child.once("close", end);
-    child.on("error", (e) => { log = hide(log + e.message); if (child.pid === undefined) end(); }); // no pid: it never ran
+  const child = ownProcess(process.execPath, ["--import", `data:text/javascript,${encodeURIComponent(ONLY_HERE)}`, entry], {
+    cwd: API, env: { PATH: process.env.PATH, HOME: process.env.HOME, ...env, PORT: String(port) },
+    hide: (text) => secrets.reduce((t, v) => t.replaceAll(v, "***"), text),
   });
-  const kill = () => { if (!over) child.kill("SIGKILL"); };
-  process.once("exit", kill);
-  const stop = async () => {
-    if (!over) child.kill("SIGTERM");
-    const hard = setTimeout(kill, 10_000);
-    await exited;
-    clearTimeout(hard);
-    process.removeListener("exit", kill);
-  };
+  const stop = () => child.stop("SIGTERM", 10_000);
   try {
     own(stop);
     const until = Date.now() + withinMs;
     for (let left = withinMs; left > 0; left = until - Date.now()) {
-      if (over) throw new Error(`the server ended at start:\n${log}`);
+      if (child.over) throw new Error(`the server ended at start:\n${child.log}`);
       // A server that takes the question and never answers must not outlast the limit.
       const r = await fetch(`http://127.0.0.1:${port}/api/readyz`, { signal: AbortSignal.timeout(Math.min(left, 10_000)) }).catch(() => null);
       if (r?.ok) {
         const open = await openAddresses(port);
-        if (open.length === 0) return { port, pid: child.pid, stop, log: () => log };
+        if (open.length === 0) return { port, pid: child.pid, stop, log: () => child.log };
         throw new Error(`the server answers the network at ${open.join(", ")}`);
       }
       await sleep(200);
     }
-    throw new Error(`the server was not ready within ${withinMs / 1000} seconds:\n${log}`);
+    throw new Error(`the server was not ready within ${withinMs / 1000} seconds:\n${child.log}`);
   } catch (e) {
     await stop();
     throw e;

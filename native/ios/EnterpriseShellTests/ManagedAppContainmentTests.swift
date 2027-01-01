@@ -173,5 +173,10 @@ final class ManagedAppContainmentTests: XCTestCase {
         }
         wait(for: [compiled], timeout: 30)
     }
+
+    @MainActor
+    func testNothingIsKept() {
+        XCTAssertFalse(ManagedAppContainment.configuration().websiteDataStore.isPersistent)
+    }
     #endif
 }

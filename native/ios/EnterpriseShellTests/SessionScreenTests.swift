@@ -1,8 +1,10 @@
-// SwiftPM scans this directory for the logic suite; these need UIKit and run in the Xcode bundle.
+// SwiftPM scans this directory for the logic suite; these need the app around them
+// and run in EnterpriseShellPageTests.
 #if canImport(UIKit) && !SWIFT_PACKAGE
 import XCTest
 import UIKit
 import WebKit
+@testable import EnterpriseShell
 
 final class SessionScreenTests: XCTestCase {
     @MainActor
@@ -30,11 +32,6 @@ final class SessionScreenTests: XCTestCase {
         withExtendedLifetime(watch) {}
     }
 
-    private final class Loaded: NSObject, WKNavigationDelegate {
-        let done = XCTestExpectation(description: "page loaded")
-        func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) { done.fulfill() }
-    }
-
     /// A page must not be able to keep a session open by itself.
     @MainActor
     func testAPageCannotPretendThatSomebodyTypes() async throws {
@@ -43,29 +40,25 @@ final class SessionScreenTests: XCTestCase {
         let configuration = WKWebViewConfiguration()
         configuration.websiteDataStore = .nonPersistent()
         watch.watchPages(of: configuration.userContentController)
-        let view = WKWebView(frame: CGRect(x: 0, y: 0, width: 300, height: 300), configuration: configuration)
-        let loaded = Loaded()
-        view.navigationDelegate = loaded
-        view.loadHTMLString("<!doctype html><body><input id=i></body>", baseURL: URL(string: "https://app.example.com/"))
-        await fulfillment(of: [loaded.done], timeout: 60)
+        let page = ShownPage(configuration)
+        defer { page.close() }
+        try await page.open("<!doctype html><body><input id=i></body>")
 
-        let seen = try await view.callAsyncJavaScript("""
+        let seen = try await page.run("""
         const i = document.getElementById("i");
         i.focus();
         i.dispatchEvent(new KeyboardEvent("keydown", { key: "a", bubbles: true }));
         document.execCommand("insertText", false, "a");
         return typeof window.webkit?.messageHandlers?.typing;
-        """, arguments: [:], in: nil, contentWorld: .page)
+        """, in: .page)
         XCTAssertEqual(seen as? String, "undefined")
         // A message sent by the page would have arrived before this second answer.
-        _ = try await view.callAsyncJavaScript("return 1", arguments: [:], in: nil, contentWorld: .page)
+        _ = try await page.run("return 1", in: .page)
         XCTAssertEqual(keys, 0)
 
         // The watcher itself works: a message from its own world arrives.
-        _ = try await view.callAsyncJavaScript("window.webkit.messageHandlers.typing.postMessage(null)",
-                                               arguments: [:], in: nil,
-                                               contentWorld: .world(name: "SignalGridTyping"))
-        _ = try await view.callAsyncJavaScript("return 1", arguments: [:], in: nil, contentWorld: .page)
+        _ = try await page.run("window.webkit.messageHandlers.typing.postMessage(null)", in: .world(name: "SignalGridTyping"))
+        _ = try await page.run("return 1", in: .page)
         XCTAssertEqual(keys, 1)
     }
 }

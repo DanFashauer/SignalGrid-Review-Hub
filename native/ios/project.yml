@@ -89,6 +89,7 @@ targets:
         excludes:
           - CompactBarLayoutTests.swift
           - SessionScreenTests.swift
+          - WebPageTests.swift
     settings:
       base:
         # The hermetic test bundle keeps a literal id; it never installs on a device.
@@ -106,13 +107,27 @@ targets:
     platform: iOS
     sources:
       - path: EnterpriseShellTests/CompactBarLayoutTests.swift
-      - path: EnterpriseShellTests/SessionScreenTests.swift
-      - path: EnterpriseShell/Views/PrivacyCover.swift
-      - path: EnterpriseShell/Services/TypingWatch.swift
       - path: EnterpriseShell/Views/CompactBarLayout.swift
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.enterprise.shell.layout-tests
+        GENERATE_INFOPLIST_FILE: "YES"
+        SWIFT_VERSION: "5.9"
+        TARGETED_DEVICE_FAMILY: "1,2"
+
+  # Real web pages. WebKit can hold a page back for minutes when no app is running, so this bundle
+  # runs inside the app: the dependency makes XcodeGen set it as the test host.
+  EnterpriseShellPageTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources:
+      - path: EnterpriseShellTests/WebPageTests.swift
+      - path: EnterpriseShellTests/SessionScreenTests.swift
+    dependencies:
+      - target: EnterpriseShell
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.enterprise.shell.page-tests
         GENERATE_INFOPLIST_FILE: "YES"
         SWIFT_VERSION: "5.9"
         TARGETED_DEVICE_FAMILY: "1,2"
@@ -124,6 +139,7 @@ schemes:
         EnterpriseShell: all
         EnterpriseShellTests: [test]
         EnterpriseShellLayoutTests: [test]
+        EnterpriseShellPageTests: [test]
     run:
       config: Debug
     test:
@@ -131,6 +147,7 @@ schemes:
       targets:
         - EnterpriseShellTests
         - EnterpriseShellLayoutTests
+        - EnterpriseShellPageTests
     profile:
       config: Release
     analyze:

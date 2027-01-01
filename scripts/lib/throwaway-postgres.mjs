@@ -60,7 +60,7 @@ function unprivileged() {
 }
 
 /** `own(fn)` registers the undoing the moment something exists, so an interrupted start leaves nothing. */
-export async function startDatabase({ own, databaseUrl = process.env.DATABASE_URL, disposable = process.env.SIGNALGRID_DB_DISPOSABLE === "1", bin = findPostgresBin(), Client }) {
+export async function startDatabase({ own, databaseUrl = process.env.DATABASE_URL, disposable = process.env.SIGNALGRID_DB_DISPOSABLE === "1", bin = findPostgresBin(), Client, tmp }) {
   const name = `signalgrid_walk_${randomBytes(6).toString("hex")}`;
   const named = (url) => { const u = new URL(url); u.pathname = `/${name}`; return u.toString(); };
   // The URL the server runs with, after the migrations: the least-privileged role of
@@ -89,7 +89,7 @@ export async function startDatabase({ own, databaseUrl = process.env.DATABASE_UR
   if (!bin) throw new Error("no Postgres here. Set DATABASE_URL, or install a Postgres server (Debian: apt-get install postgresql; macOS: brew install postgresql@16)");
   const as = unprivileged();
   // As root the temporary folder must be one the other account can enter.
-  const dir = fs.mkdtempSync(path.join(as.uid ? "/tmp" : os.tmpdir(), "signalgrid-walk-pg-"));
+  const dir = fs.mkdtempSync(path.join(tmp ?? (as.uid ? "/tmp" : os.tmpdir()), "signalgrid-walk-pg-"));
   own(() => fs.rmSync(dir, { recursive: true, force: true }));
   const password = randomBytes(24).toString("hex");
   const pwfile = path.join(dir, "pw");

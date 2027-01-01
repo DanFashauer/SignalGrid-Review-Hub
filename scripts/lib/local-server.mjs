@@ -9,7 +9,7 @@ import path from "node:path";
 const API = path.resolve(import.meta.dirname, "../../artifacts/api-server");
 const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
 
-export const freePort = () => new Promise((done) => { const s = net.createServer().listen(0, "127.0.0.1", () => { const { port } = s.address(); s.close(() => done(port)); }); });
+export const freePort = () => new Promise((done, no) => { const s = net.createServer().once("error", no).listen(0, "127.0.0.1", () => { const { port } = s.address(); s.close(() => done(port)); }); });
 
 // The server listens on every address. Loaded before it, this keeps it on this
 // computer; any other way to listen stops it. It also ends when the walk is killed outright.

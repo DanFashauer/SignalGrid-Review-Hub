@@ -1,4 +1,68 @@
 import Foundation
+
+// MARK: - Settings
+
+/// The two IDs the Bluetooth reader is configured with: the service it searches for
+/// and the one characteristic in it that carries the badge number. There is no default
+/// for either, and no value exists unless both are well formed.
+struct BLEBadgeReaderSettings: Equatable {
+
+    let serviceUUID: String
+    let characteristicUUID: String
+
+    /// Nil unless BOTH IDs are present and well formed.
+    init?(serviceUUID: String?, characteristicUUID: String?) {
+        guard let service = serviceUUID, Self.isWellFormed(service),
+              let characteristic = characteristicUUID, Self.isWellFormed(characteristic) else {
+            return nil
+        }
+        self.serviceUUID = service
+        self.characteristicUUID = characteristic
+    }
+
+    /// Why no reader can be built from these IDs, or nil when one can. Names each
+    /// setting that is missing or malformed; the lock screen shows this text.
+    static func unavailableReason(serviceUUID: String?, characteristicUUID: String?) -> String? {
+        let problems = [
+            problem(serviceUUID, setting: "badge_reader_service_uuid"),
+            problem(characteristicUUID, setting: "badge_reader_characteristic_uuid")
+        ].compactMap { $0 }
+        guard !problems.isEmpty else { return nil }
+        return "Bluetooth LE badge reader (bluetooth_le) is not configured: "
+            + problems.joined(separator: "; ")
+    }
+
+    private static func problem(_ value: String?, setting: String) -> String? {
+        guard let value = value, !value.isEmpty else { return "\(setting) is not set" }
+        return isWellFormed(value) ? nil : "\(setting) is not a valid UUID"
+    }
+
+    /// The three string forms `CBUUID(string:)` takes: 4 or 8 hex digits, or a full
+    /// UUID. Any other string makes that initializer raise, so it is refused here.
+    static func isWellFormed(_ value: String) -> Bool {
+        switch value.utf8.count {
+        case 4, 8:
+            return value.utf8.allSatisfy { byte in
+                switch byte {
+                case UInt8(ascii: "0")...UInt8(ascii: "9"),
+                     UInt8(ascii: "a")...UInt8(ascii: "f"),
+                     UInt8(ascii: "A")...UInt8(ascii: "F"):
+                    return true
+                default:
+                    return false
+                }
+            }
+        case 36:
+            return UUID(uuidString: value) != nil
+        default:
+            return false
+        }
+    }
+}
+
+// The logic tests compile this file for the settings above only (see ../../project.yml
+// and ../../Package.swift). The app target never sets this condition.
+#if !HERMETIC_TESTS
 import CoreBluetooth
 
 // MARK: - BLE Badge Reader Provider
@@ -9,7 +73,7 @@ import CoreBluetooth
 /// badge scan events. It integrates with SecurityManager for validation.
 ///
 /// ## Features:
-/// - CoreBluetooth scanning for known Service UUIDs
+/// - CoreBluetooth scanning for the one configured service UUID
 /// - Automatic reconnection with backoff
 /// - Security validation via SecurityManager
 /// - RSSI telemetry
@@ -31,15 +95,11 @@ final class BLEBadgeReaderProvider: NSObject, BadgeReaderProvider {
     
     // MARK: - Configuration
     
-    /// Service UUIDs to scan for (configure for your specific reader)
-    private let targetServiceUUIDs: [CBUUID] = [
-        // CBUUID(string: "0000180D-0000-1000-8000-00805F9B34FB"), // Heart Rate Service (example)
-        // Add your badge reader's service UUID here
-    ]
+    /// The one service to scan for and discover.
+    private let serviceUUID: CBUUID
     
-    /// Notify characteristic UUID for badge data
-    private let notifyCharacteristicUUID: CBUUID? = nil
-        // CBUUID(string: "00002A37-0000-1000-8000-00805F9B34FB") // Heart Rate Measurement (example)
+    /// The one characteristic in that service that carries badge data.
+    private let characteristicUUID: CBUUID
     
     // MARK: - BLE State
     
@@ -65,7 +125,9 @@ final class BLEBadgeReaderProvider: NSObject, BadgeReaderProvider {
     
     // MARK: - Initialization
     
-    override init() {
+    init(settings: BLEBadgeReaderSettings) {
+        self.serviceUUID = CBUUID(string: settings.serviceUUID)
+        self.characteristicUUID = CBUUID(string: settings.characteristicUUID)
         self.uuidPrefix = String(UUID().uuidString.prefix(8))
         super.init()
         centralManager = CBCentralManager(delegate: self, queue: DispatchQueue(label: "com.enterprise.shell.ble.reader"))
@@ -116,12 +178,7 @@ final class BLEBadgeReaderProvider: NSObject, BadgeReaderProvider {
             CBCentralManagerScanOptionAllowDuplicatesKey: false
         ]
         
-        if targetServiceUUIDs.isEmpty {
-            // Scan for all peripherals if no specific UUIDs configured
-            centralManager.scanForPeripherals(withServices: nil, options: options)
-        } else {
-            centralManager.scanForPeripherals(withServices: targetServiceUUIDs, options: options)
-        }
+        centralManager.scanForPeripherals(withServices: [serviceUUID], options: options)
         
         AuditLogger.shared.log(event: .badgeReaderProviderStateChange, metadata: [
             "provider": providerId,
@@ -296,12 +353,8 @@ extension BLEBadgeReaderProvider: CBCentralManagerDelegate {
         
         delegate?.badgeReaderDidConnect(self)
         
-        // Discover services
-        if targetServiceUUIDs.isEmpty {
-            peripheral.discoverServices(nil)
-        } else {
-            peripheral.discoverServices(targetServiceUUIDs)
-        }
+        // Discover the configured service only
+        peripheral.discoverServices([serviceUUID])
     }
     
     func centralManager(_ central: CBCentralManager,
@@ -354,8 +407,9 @@ extension BLEBadgeReaderProvider: CBPeripheralDelegate {
             return
         }
         
-        peripheral.services?.forEach { service in
-            peripheral.discoverCharacteristics(nil, for: service)
+        // `services` can also hold services found earlier, so it is filtered here.
+        peripheral.services?.filter { $0.uuid == serviceUUID }.forEach { service in
+            peripheral.discoverCharacteristics([characteristicUUID], for: service)
         }
     }
     
@@ -371,7 +425,9 @@ extension BLEBadgeReaderProvider: CBPeripheralDelegate {
             return
         }
         
-        service.characteristics?.forEach { characteristic in
+        guard service.uuid == serviceUUID else { return }
+        
+        service.characteristics?.filter { $0.uuid == characteristicUUID }.forEach { characteristic in
             // Store discovered characteristic
             discoveredCharacteristics[characteristic.uuid] = characteristic
             
@@ -392,6 +448,8 @@ extension BLEBadgeReaderProvider: CBPeripheralDelegate {
                     error: Error?) {
         
         guard error == nil,
+              characteristic.uuid == characteristicUUID,
+              characteristic.service?.uuid == serviceUUID,
               let data = characteristic.value else {
             return
         }
@@ -429,3 +487,4 @@ extension BLEBadgeReaderProvider {
         ]
     }
 }
+#endif

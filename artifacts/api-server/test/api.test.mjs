@@ -726,11 +726,18 @@ async function run() {
       ["a live estate that was read again after a failure", "live", (e) => { e.core.noteEstateReadMissed(); e.wait(1); e.read(); }, "allow/live"],
       ["a live read that is 24 hours old", "live", (e) => e.wait(24), "allow/live"],
       ["a live read that is too old", "live", (e) => e.wait(24.01), "step_up/unknown"],
-      ["an old live read, replayed by hand: a replay reads nothing", "live", (e) => {
+      ["an old live read cannot be refreshed by a refused manual sync", "live", (e) => {
         e.wait(23);
-        e.core.syncConnector(T, e.core.listConnectors(T)[0].id);
+        const connectorId = e.core.listConnectors(T)[0].id;
+        const before = JSON.stringify({ connectors: e.core.listConnectors(T), runs: e.core.listSyncRuns(T, connectorId) });
+        let refusal;
+        try { e.core.syncConnector(T, connectorId); } catch (err) { refusal = err; }
+        check("basis: a manual live sync refuses with connector_unavailable (503)",
+          refusal?.code === "connector_unavailable" && refusal.status === 503);
+        check("basis: a refused manual sync leaves the connector and its runs unchanged",
+          JSON.stringify({ connectors: e.core.listConnectors(T), runs: e.core.listSyncRuns(T, connectorId) }) === before);
         e.wait(1.5);
-      }, "allow/unknown"],
+      }, "step_up/unknown"],
       ["a live estate whose last read no longer lists the device", "live", (e) => { e.wait(1); e.read([]); }, "restrict/unknown"],
     ];
     for (const [name, mode, act, want] of cases) {

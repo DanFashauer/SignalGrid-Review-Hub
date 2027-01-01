@@ -166,6 +166,11 @@ function deriveManagedKeys(sources) {
     for (const m of src.matchAll(/\bmanaged:\s*"([A-Za-z0-9_]+)"/g)) {
       if (!keys.has(m[1])) keys.set(m[1], path);
     }
+    // Shape 3 (SignalContext, 2026-12-31): `managed?["Key"]`, the read of a dictionary
+    // handed in as a parameter, so that a test can say what the management system delivered.
+    for (const m of src.matchAll(/\bmanaged\??\[\s*"([A-Za-z0-9_]+)"\s*\]/g)) {
+      if (!keys.has(m[1])) keys.set(m[1], path);
+    }
   }
   return keys;
 }
@@ -400,6 +405,15 @@ function runSelfTests() {
     "managed derivation resolves a key read through a same-file constant and a literal `managed:` argument, not the helper's parameter",
     synthConst.size === 2 && synthConst.has("planted_reader_type") && synthConst.has("PlantedLiteralKey") && !synthConst.has("String"),
     `derived {${[...synthConst.keys()].join(", ")}}`,
+  );
+  // F4c — shape 3: a key read from a dictionary handed in. Another dictionary is no setting.
+  const synthIndex = deriveManagedKeys([
+    { path: "synthetic.swift", text: 'let a = managed?["PlantedIndexKey"] as? String\nlet b = managed["PlantedPlainKey"]\nlet c = environment["PLANTED_ENV"]' },
+  ]);
+  t(
+    "managed derivation finds a key read from a dictionary handed in, and no other dictionary's",
+    synthIndex.size === 2 && synthIndex.has("PlantedIndexKey") && synthIndex.has("PlantedPlainKey"),
+    `derived {${[...synthIndex.keys()].join(", ")}}`,
   );
   const undocManaged = compare(synthManaged, managedRows, MANAGED_MSGS);
   t(

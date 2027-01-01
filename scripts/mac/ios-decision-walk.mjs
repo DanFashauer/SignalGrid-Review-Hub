@@ -46,7 +46,7 @@ const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
 
 /** The app's line, or null. Only the exact shape `DecisionTrace.line` writes. */
 export function parseLine(text) {
-  const m = /assist_decision scope=(session_start|host_app|applied) outcome=(\S+) decision=(\S+) reasons=(\S+)\s*$/.exec(text);
+  const m = /assist_decision scope=(session_start|host_app|applied) outcome=(\S+) decision=(\S+) reasons=(\S+)(?: zone=none)?\s*$/.exec(text);
   return m && { scope: m[1], outcome: m[2], id: m[3] === "none" ? null : m[3], reasons: m[4] === "none" ? [] : m[4].split("|") };
 }
 

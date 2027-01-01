@@ -1,7 +1,6 @@
 import Foundation
-import CommonCrypto
 
-/// Service for security-related functionality including rate limiting, validation, and request signing
+/// Service for security-related functionality including rate limiting and validation
 final class SecurityManager {
     
     // MARK: - Singleton
@@ -21,8 +20,6 @@ final class SecurityManager {
         var maxBadgeLength: Int = 32
         var requireAlphanumericBadge: Bool = true
         
-        // Request signing
-        var signingAlgorithm: String = "HMAC-SHA256"
         var requestTimeout: TimeInterval = 30
     }
     
@@ -37,65 +34,14 @@ final class SecurityManager {
     private var lockoutEndTime: Date?
     private let rateLimitQueue = DispatchQueue(label: "com.enterprise.shell.rateLimit")
     
-    // Device binding
-    private var deviceBindingKey: String?
-    /// Whether `deviceBindingKey` incorporates an MDM-supplied hardware serial.
-    /// False means the key is bound to Keychain state only — per-install, not per-device.
-    private var deviceBindingAttested: Bool = false
-    
     // MARK: - Initialization
     
-    private init() {
-        initializeDeviceBinding()
-    }
+    private init() {}
     
     // MARK: - Configuration
     
     func configure(with config: SecurityConfig) {
         self.config = config
-    }
-    
-    // MARK: - Device Binding
-    
-    private func initializeDeviceBinding() {
-        // Generate or retrieve device binding key
-        // This binds sessions to this specific device
-        if let existingKey = try? KeychainService.shared.retrieve(forKey: "device_binding_key"),
-           let key = String(data: existingKey, encoding: .utf8) {
-            deviceBindingKey = key
-            // The attestation belongs to the key that was stored, not to whatever the
-            // environment happens to say now, so it is read back beside it. A key stored
-            // before this field existed reads as unattested, which is the safe direction.
-            let storedAttestation = try? KeychainService.shared.retrieve(forKey: "device_binding_attested")
-            deviceBindingAttested = storedAttestation
-                .flatMap { String(data: $0, encoding: .utf8) } == "true"
-        } else {
-            let attested = DeviceInfo.serialNumber != nil
-            let newKey = generateDeviceBindingKey()
-            if let data = newKey.data(using: .utf8) {
-                try? KeychainService.shared.save(data, forKey: "device_binding_key")
-            }
-            if let data = String(attested).data(using: .utf8) {
-                try? KeychainService.shared.save(data, forKey: "device_binding_attested")
-            }
-            deviceBindingKey = newKey
-            deviceBindingAttested = attested
-        }
-    }
-    
-    private func generateDeviceBindingKey() -> String {
-        // Create a unique device binding key combining multiple identifiers
-        let deviceId = DeviceInfo.identifier
-        // A missing serial used to become a fresh UUID here. That kept the key unique but
-        // made a key bound to no device fact indistinguishable from one that was — and on
-        // real hardware the serial is ALWAYS missing, so every shipped key took that path
-        // while `deviceBindingEnabled` reported true. The absence is now named, and the
-        // entropy still comes from `DeviceInfo.identifier`, itself a Keychain-held UUID.
-        let serial = DeviceInfo.serialNumber ?? "unattested"
-        let bundleId = Bundle.main.bundleIdentifier ?? "unknown"
-        
-        let combined = "\(deviceId):\(serial):\(bundleId)"
-        return hashString(combined)
     }
     
     // MARK: - Rate Limiting
@@ -246,86 +192,6 @@ final class SecurityManager {
         return suspiciousPatterns.contains { lowercased.contains($0.lowercased()) }
     }
     
-    // MARK: - Request Signing
-    
-    /// Sign a request with HMAC-SHA256
-    func signRequest(_ request: inout URLRequest, body: Data? = nil) {
-        guard let signingKey = deviceBindingKey else { return }
-        
-        // Add timestamp
-        let timestamp = String(Int(Date().timeIntervalSince1970))
-        request.setValue(timestamp, forHTTPHeaderField: "X-Request-Timestamp")
-        
-        // Add nonce
-        let nonce = UUID().uuidString
-        request.setValue(nonce, forHTTPHeaderField: "X-Request-Nonce")
-        
-        // Create signature base (canonicalized format — DeviceBindingCrypto owns it,
-        // so signing and verification cannot drift apart)
-        let signatureBase = DeviceBindingCrypto.signatureBase(
-            method: request.httpMethod ?? "GET",
-            url: request.url?.absoluteString ?? "",
-            timestamp: timestamp,
-            nonce: nonce,
-            body: body
-        )
-        
-        // Generate HMAC-SHA256 signature
-        let signature = hmacSHA256(key: signingKey, message: signatureBase)
-        request.setValue(signature, forHTTPHeaderField: "X-Request-Signature")
-        
-        // Device binding claim: a non-reversible IDENTIFIER of the key, never the key.
-        // Until 2026-09-02 the key itself went out here, on the same request it had
-        // just signed, so one observed request held everything needed to forge every
-        // later signature and the HMAC authenticated nothing against an observer.
-        //
-        // NO ROUTE IN artifacts/api-server READS THIS HEADER — nor X-Request-Signature,
-        // X-Request-Timestamp or X-Request-Nonce; no server source names any of the
-        // four (checked 2026-09-02, native/ios/README.md "Backend API" table). The
-        // headers are additive until a server-side verifier exists; that verifier and
-        // this header's meaning are the cloud lane's wire contract to define.
-        request.setValue(deviceBindingIdentifier(for: signingKey), forHTTPHeaderField: "X-Device-Binding")
-    }
-    
-    /// What may leave the device as a device-binding claim: SHA-256 (hex) of the
-    /// binding key. The key is HMAC material and stays in the Keychain.
-    private func deviceBindingIdentifier(for key: String) -> String {
-        hashString(key)
-    }
-    
-    /// Verify request signature (for backend to call)
-    func verifySignature(
-        signature: String,
-        timestamp: String,
-        nonce: String,
-        method: String,
-        url: String,
-        body: Data?
-    ) -> Bool {
-        guard let signingKey = deviceBindingKey else { return false }
-        
-        // Window (5 minutes) then HMAC, in DeviceBindingCrypto. A timestamp that does
-        // not parse used to SKIP the window and verify on the HMAC alone, so a replay
-        // could carry a non-numeric timestamp forever; it is refused now
-        // (`.malformedTimestamp`), and the tests pin that.
-        let verdict = DeviceBindingCrypto.verifySignature(
-            signature: signature, timestamp: timestamp, nonce: nonce,
-            method: method, url: url, body: body, key: signingKey, now: Date()
-        )
-        if verdict == .expired {
-            AuditLogger.shared.log(event: .securityRequestExpired, metadata: [
-                "timestamp": timestamp
-            ])
-        }
-        return verdict == .valid
-    }
-    
-    // MARK: - HMAC-SHA256
-    
-    private func hmacSHA256(key: String, message: String) -> String {
-        DeviceBindingCrypto.hmacSHA256Hex(key: key, message: message)
-    }
-    
     // MARK: - URL Sanitization
     
     /// Sanitize string for URL query parameters
@@ -340,41 +206,6 @@ final class SecurityManager {
             return sanitized
         }
         return value
-    }
-    
-    // MARK: - Token Binding
-    
-    /// Generate a token binding for THIS device's key:
-    /// `<unix-seconds>.<HMAC-SHA256(deviceBindingKey, "token-binding|<unix-seconds>")>`
-    /// (`DeviceBindingCrypto.mintTokenBinding`). The timestamp travels WITH the digest
-    /// so `verifyTokenBinding` can recompute the same value; the old form hashed the
-    /// timestamp in and then threw it away, which left nothing to recompute against.
-    func generateTokenBinding() -> String {
-        guard let deviceKey = deviceBindingKey else {
-            // No key: an unbound marker `verifyTokenBinding` always rejects (fail closed).
-            return "unbound\(DeviceBindingCrypto.tokenBindingSeparator)\(UUID().uuidString)"
-        }
-        let timestamp = String(Int(Date().timeIntervalSince1970))
-        return DeviceBindingCrypto.mintTokenBinding(key: deviceKey, timestamp: timestamp)
-    }
-    
-    /// Verify a token binding was minted by THIS device's key — recomputed from the
-    /// same inputs and compared in constant time (`DeviceBindingCrypto
-    /// .verifyTokenBinding`; `SecurityManagerTests` pins the reasons).
-    ///
-    /// Until 2026-09-02 this accepted any string beginning with the key's first 8
-    /// characters or containing its first 16 — a substring match against material
-    /// `signRequest` was publishing in a header — so it confirmed possession of
-    /// something already disclosed and never recomputed anything.
-    func verifyTokenBinding(_ binding: String) -> Bool {
-        guard let deviceKey = deviceBindingKey else { return false }
-        return DeviceBindingCrypto.verifyTokenBinding(binding, key: deviceKey)
-    }
-    
-    // MARK: - Hashing
-    
-    private func hashString(_ input: String) -> String {
-        DeviceBindingCrypto.sha256Hex(input)
     }
     
     // MARK: - Privacy
@@ -396,10 +227,6 @@ final class SecurityManager {
         return rateLimitQueue.sync {
             var status: [String: Any] = [
                 "isLockedOut": isLockedOut,
-                "deviceBindingEnabled": deviceBindingKey != nil,
-                // Enabled says a key exists. Attested says it is bound to a hardware fact.
-                // They were the same field until the second answer was almost always no.
-                "deviceBindingAttested": deviceBindingAttested,
                 "rateLimitConfig": [
                     "maxBadgeAttemptsPerMinute": config.maxBadgeAttemptsPerMinute,
                     "maxAuthAttemptsPerMinute": config.maxAuthAttemptsPerMinute,

@@ -12,8 +12,9 @@ import PackageDescription
 // Two things follow from that, and this package fixes both:
 //
 //   1. PLATFORM. The port is pure Foundation — every one of the files below
-//      imports Foundation and nothing else (DeviceBindingCrypto also imports
-//      CommonCrypto, an Apple system module present on both iOS and macOS). That is a claim, and a claim nothing
+//      imports Foundation and nothing else (BLEBadgeReaderProvider is compiled for its
+//      settings type only: HERMETIC_TESTS leaves its CoreBluetooth half out;
+//      DeviceBindingCrypto also imports CommonCrypto, an Apple system module present on both iOS and macOS). That is a claim, and a claim nothing
 //      checks is a claim that decays: one `import UIKit` added for convenience and
 //      the port silently stops being portable, with no gate to say so. Building it
 //      for macOS makes the claim falsifiable. If someone reaches for UIKit, this
@@ -67,9 +68,12 @@ let package = Package(
                 "Services/AssistWire.swift",
                 "Services/ManagedAppContainment.swift",
                 "Services/CertificatePinning.swift",
+                "Services/BLEBadgeReaderProvider.swift",
+                "Services/IdleLimit.swift",
                 "Models/SessionState.swift",
                 "Models/SessionData.swift"
-            ]
+            ],
+            swiftSettings: [.define("HERMETIC_TESTS")]
         ),
         .testTarget(
             name: "EnterpriseShellPortTests",

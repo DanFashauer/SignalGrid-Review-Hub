@@ -2008,6 +2008,26 @@ jobs:
           SIGNALGRID_PRODUCT_PROFILE: review-demo
         run: docker compose -f docker-compose.prod.yml up -d --build
 
+      - name: The runbook password check rejects a wrong admin password
+        # The image trusts in-container loopback. Use its network address so
+        # the positive and negative controls really exercise authentication.
+        run: |
+          docker compose -f docker-compose.prod.yml exec -T db sh -eu -c '
+            export PGCONNECT_TIMEOUT=5
+            export PGPASSWORD="$POSTGRES_PASSWORD"
+            psql -w -h db -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "SELECT 1" >/dev/null
+            export PGPASSWORD="${POSTGRES_PASSWORD}-wrong"
+            if auth_error="$(psql -w -h db -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "SELECT 1" 2>&1)"; then
+              echo "Wrong admin password was accepted" >&2
+              exit 1
+            fi
+            case "$auth_error" in
+              *"password authentication failed"*) ;;
+              *) echo "Wrong-password check failed for a reason other than authentication" >&2; exit 1 ;;
+            esac
+            echo "Database password checks: 2/2 passed"
+          '
+
       - name: Wait for the API to be healthy
         # --retry-all-errors (not just --retry-connrefused): Docker's port proxy
         # accepts the connection before Node finishes booting and then resets it,

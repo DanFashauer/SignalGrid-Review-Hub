@@ -418,11 +418,12 @@ volume. Changing it in the environment does **not** rotate the password in
    docker compose -f docker-compose.prod.yml up -d db api
    ```
 
-4. Verify the new admin password over a TCP connection (the local socket alone
-   does not check it), without printing it:
+4. Verify the new admin password over the container network (`db`), without
+   printing it. The image trusts both the local socket and loopback connections,
+   so neither checks the password:
 
    ```bash
-   docker compose -f docker-compose.prod.yml exec -T db sh -c 'PGPASSWORD="$POSTGRES_PASSWORD" psql -h 127.0.0.1 -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "SELECT 1"'
+   docker compose -f docker-compose.prod.yml exec -T db sh -c 'PGPASSWORD="$POSTGRES_PASSWORD" psql -w -h db -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "SELECT 1"'
    ```
 
    Then check `http://localhost:8080/api/readyz` with the configured runtime role

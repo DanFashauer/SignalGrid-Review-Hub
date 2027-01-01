@@ -24,6 +24,8 @@
 // is named here because an unnamed step is how the two categories above start
 // absorbing things that are neither. Count the entries in `STEPS`, not the
 // arithmetic in this sentence.
+// Counted 2027-01-01 with `--list-steps`: 60, including the two pilot server
+// self-tests (the daily backup and the ready command).
 //
 // MEMBERSHIP IS DERIVED, NOT REMEMBERED. The 47 deferred-family gates are the
 // 43 deferred families whose proof is named `proof:<family>` one-to-one, plus
@@ -87,6 +89,8 @@ const STEPS = [
   { name: "Proof: break-glass (was the emergency override accountable)", cmd: ["pnpm", "run", "proof:break-glass"] },
   { name: "Proof: response-accountability (the watermelon — closed but unresolved)", cmd: ["pnpm", "run", "proof:response-accountability"] },
   { name: "Proof: nac (read-only endpoint identity — gated, no actuators)", cmd: ["pnpm", "run", "proof:nac"] },
+  { name: "Pilot server: daily backup self-test", cmd: ["bash", "scripts/pilot/backup.sh", "--self-test"] },
+  { name: "Pilot server: ready command self-test", cmd: ["node", "scripts/pilot/server-ready.mjs", "--self-test"] },
   // Registered 2026-08-31: the gap scan found this in neither preflight, the
   // breadth lane, nor CI — running only through the Mac harness's dynamic
   // proof:* enumeration. A DR-005 design gate belongs in an always-on lane.

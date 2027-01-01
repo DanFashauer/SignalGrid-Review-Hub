@@ -105,7 +105,7 @@ decisions, stops everything and removes the database. Exit 0 means all five pass
 2. the same decision numbers in the decision record and the audit log, and the ledger check passes;
 3. the numbers are still there after the server is restarted;
 4. an unknown device and an unknown person are never allowed;
-5. a demo key is refused.
+5. a demo key is refused, and `/v1/keys` hands out none.
 
 **The devices and people are samples.** The server reads them from a stand-in for Microsoft Graph
 on the same computer; no real tenant or device is read.

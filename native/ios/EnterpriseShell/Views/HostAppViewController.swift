@@ -161,7 +161,7 @@ final class HostAppViewController: UIViewController {
         let live = liveState()   // read once: the question and its stamp are about the same moment
         let ctx = buildEnvironmentContext(live)
         let identityRef = backendIdentityRef(live)
-        let deviceRef = backendDeviceRef
+        let device = live.device
         // Tri-state (review finding): a REFUSED backend is a tenant authority that
         // exists and cannot be reached — it must never resolve to the on-device
         // engine as if no backend were configured. Its service throws, so the shell
@@ -181,7 +181,7 @@ final class HostAppViewController: UIViewController {
             service = DecisionServiceProvider.resolve(backendURL: nil, bearerToken: nil, demo: demo)
         case .configured:
             service = DecisionServiceProvider.resolve(
-                backendURL: configuredBackendURL, bearerToken: configuredBackendToken)
+                backendURL: live.server, bearerToken: configuredBackendToken)
         }
         // Version each evaluation (review finding): overlapping remote evaluations
         // each capture a different ctx, and whichever finished LAST used to win —
@@ -196,7 +196,7 @@ final class HostAppViewController: UIViewController {
             let answer = await AccessDecision.evaluate(
                 ctx, integration: config.integration,
                 identityRef: identityRef,
-                deviceRef: deviceRef,
+                device: device,
                 via: service)
             guard gen == self.evalGeneration else {
                 AuditLogger.shared.log(event: .assistActionEvaluated, metadata: [
@@ -216,7 +216,8 @@ final class HostAppViewController: UIViewController {
                 return
             }
             AuditLogger.trace(.hostApp, outcome: result.outcome.rawValue,
-                              decisionId: result.decisionId, reasons: result.reasonCodes)
+                              decisionId: result.decisionId, reasons: result.reasonCodes,
+                              noZoneRule: ctx.zoneRule == .declaredNone)
             AuditLogger.shared.log(event: .assistActionEvaluated, metadata: [
                 "scope": "session", "trigger": reason,
                 "outcome": result.outcome.rawValue,
@@ -243,15 +244,16 @@ final class HostAppViewController: UIViewController {
 
     // MARK: - Live posture change detection
 
-    /// Live inputs, from what iOS genuinely exposes (+ simulator stand-ins): the posture, and
-    /// whose session it is. The session is read once, so all of its fields are about the same one.
+    /// Live inputs, from what iOS genuinely exposes (+ simulator stand-ins): the posture, whose
+    /// session it is, and the company's settings. The session is read once, so all of its fields are about the same one.
     private func liveState() -> LiveState {
         let session = SessionStateManager.shared.currentSession
         let lockedOut = (SecurityManager.shared.getSecurityStatus()["isLockedOut"] as? Bool) ?? false
         return LiveState(screenCaptured: UIScreen.main.isCaptured || simulatedScreenCapture,
                          stale: (session?.isExpired ?? true) || simulatedStale,
                          lockedOut: lockedOut || simulatedLockout,
-                         sessionId: session?.sessionId, userId: session?.userId)
+                         sessionId: session?.sessionId, userId: session?.userId,
+                         zoneRule: KioskConfig.zoneRule, device: backendDevice, server: configuredBackendURL)
     }
 
     /// The single, deduped entry point: re-evaluate the gate ONLY when a posture
@@ -293,7 +295,8 @@ final class HostAppViewController: UIViewController {
         if flow == .idle { renderStep() }
     }
 
-    /// The host app's OWN message when nobody could be asked.
+    /// The host app's OWN messages: a setting is missing, and nobody could be asked.
+    private static let notSetUpBanner = "This device is not set up yet. Your administrator needs to set ExpectedZone."
     private static let unansweredBanner = "No connection to check this device. Nothing was done — try again."
 
     /// The host app's OWN message for a posture change, derived from the reason codes
@@ -306,6 +309,7 @@ final class HostAppViewController: UIViewController {
         }
         if reasons.contains("SECURITY_RISK_ESCALATION") { return "Security risk detected — some actions are now unavailable." }
         if reasons.contains("DEVICE_NON_COMPLIANT") { return "Device is out of compliance — some actions are now unavailable." }
+        if reasons.contains(AccessDecision.zoneRuleNotDeclared) { return Self.notSetUpBanner }
         if reasons.contains("ZONE_MISMATCH") || reasons.contains("ZONE_UNKNOWN") { return "Device is outside its authorized zone — access denied." }
         return "Device posture changed — some actions are now unavailable."
     }
@@ -352,27 +356,34 @@ final class HostAppViewController: UIViewController {
         // would erase the zone restriction for every physical deployment (an
         // unknown/mismatched-zone deny that never fires). Production must derive the
         // detected zone from a trusted source (geofence / MDM-provisioned deployment
-        // metadata); until then, unknown → deny is the honest posture.
-        var expectedZone = "default"
+        // metadata); until then, unknown → deny is the honest posture for every device
+        // whose company names a zone. `none` is the company saying that it has no zone rule
+        // for this device: the app then claims nothing about the place and asks the server.
+        // A setting that is missing is not `none`; it is refused (`ZoneRule`).
+        var zoneRule = live.zoneRule
         var detectedZone: String? = nil
         var injected: Set<String> = []
         // Fail-closed on posture too: with no real device-compliance/management source
         // wired on a physical device, posture is NOT positively observed, so the engine
-        // must not be told `device.posture_observed` (which is its base allow evidence).
+        // must not be told `device.posture_observed` (which is its base allow evidence). A
+        // server's live reading may stand in for it: `DecisionServiceProvider.signals(for:_:)`.
         var postureObserved = false
         #if targetEnvironment(simulator)
         // Simulator-only: DemoMode injects the zones AND the compliance/management
         // posture iOS cannot sense, so the demo can exercise match / mismatch / unknown
         // deterministically — and posture IS positively sourced (from the demo).
-        expectedZone = DemoMode.location
-        detectedZone = DemoMode.zone ?? DemoMode.location
-        injected = DemoMode.injectedSignals
-        postureObserved = true
+        // `-DemoPhoneValues` leaves all of it as a real phone has it.
+        if !DemoMode.phoneValues {
+            zoneRule = .zone(DemoMode.location)
+            detectedZone = DemoMode.zone ?? DemoMode.location
+            injected = DemoMode.injectedSignals
+            postureObserved = true
+        }
         #endif
 
         return SignalContext.EnvironmentContext(
             authenticated: live.sessionId != nil,
-            expectedZone: expectedZone,
+            zoneRule: zoneRule,
             detectedZone: detectedZone,
             screenCaptured: live.screenCaptured,
             sessionStale: live.stale,
@@ -401,11 +412,12 @@ final class HostAppViewController: UIViewController {
         #endif
         return live.userId ?? "operator"
     }
-    private var backendDeviceRef: String {
+    private var backendDevice: DeviceName {
         #if targetEnvironment(simulator)
-        if let d = DemoMode.backendDevice, !d.isEmpty { return d }
+        // A launch argument, so never a name "from outside".
+        if let d = DemoMode.backendDevice, !d.isEmpty { return DeviceName(ref: d, givenFromOutside: false) }
         #endif
-        return DeviceInfo.identifier
+        return KioskConfig.deviceName
     }
 
     // MARK: - Top bar (kiosk containment, matches ManagedAppViewController)
@@ -421,8 +433,8 @@ final class HostAppViewController: UIViewController {
         title.font = SG.sans(17, .semibold)
         title.adjustsFontForContentSizeCategory = true
         // Scaling text needs somewhere to go (CLAUDE.md, iOS specifics): the label may
-        // wrap, and the bar below is a FLOOR rather than a fixed height so it grows to
-        // hold it. At `accessibility-extra-large` the fixed 48pt bar truncated this.
+        // wrap. The bar prefers its floor but can grow to hold larger text.
+        // At `accessibility-extra-large` a required fixed height truncated this.
         title.numberOfLines = 0
         title.textAlignment = .center
         title.translatesAutoresizingMaskIntoConstraints = false
@@ -442,11 +454,11 @@ final class HostAppViewController: UIViewController {
         title.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
 
         bar.addSubview(title); bar.addSubview(done)
+        NSLayoutConstraint.activate(CompactBarLayout.heightConstraints(for: bar, minimum: 48))
         NSLayoutConstraint.activate([
             bar.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor),
             bar.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             bar.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-            bar.heightAnchor.constraint(greaterThanOrEqualToConstant: 48),
             title.centerXAnchor.constraint(equalTo: bar.centerXAnchor),
             title.centerYAnchor.constraint(equalTo: bar.centerYAnchor),
             title.topAnchor.constraint(greaterThanOrEqualTo: bar.topAnchor, constant: 6),
@@ -523,11 +535,11 @@ final class HostAppViewController: UIViewController {
         name.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
 
         appBar.addSubview(logo); appBar.addSubview(name); appBar.addSubview(who)
+        NSLayoutConstraint.activate(CompactBarLayout.heightConstraints(for: appBar, minimum: 52))
         NSLayoutConstraint.activate([
             appBar.topAnchor.constraint(equalTo: topBarBottom),
             appBar.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             appBar.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-            appBar.heightAnchor.constraint(greaterThanOrEqualToConstant: 52),
             logo.leadingAnchor.constraint(equalTo: appBar.leadingAnchor, constant: 16),
             logo.centerYAnchor.constraint(equalTo: appBar.centerYAnchor),
             logo.widthAnchor.constraint(equalToConstant: 28),
@@ -649,11 +661,12 @@ final class HostAppViewController: UIViewController {
             "disposition": plan?.disposition.rawValue ?? "?",
             "decisionId": d.decisionId ?? "none"])
 
-        if isUnanswered(d) {
+        let notSetUp = d.reasonCodes.contains(AccessDecision.zoneRuleNotDeclared)
+        if isUnanswered(d) || notSetUp {
             setGlass(step.key, d.outcome.rawValue, why, d.explanation)
             AuditLogger.shared.log(event: .assistActionBlocked, metadata: [
                 "action": step.key, "outcome": d.outcome.rawValue, "reason": why])
-            showBanner(Self.unansweredBanner, kind: .blocked)
+            showBanner(notSetUp ? Self.notSetUpBanner : Self.unansweredBanner, kind: .blocked)
             primaryButton.isEnabled = true
             return
         }

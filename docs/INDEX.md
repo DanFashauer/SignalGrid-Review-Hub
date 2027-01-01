@@ -255,6 +255,7 @@ Everything below is the full catalog, deepest first.
 - [Owner-only actions](OWNER_ACTIONS.md): the steps no automated session can perform — branch protection, alert dismissal, Pages, secrets.
 - [Deployment — durable stack](DEPLOYMENT.md): the environment variables a real deployment must set, including `SIGNALGRID_ENROLLMENT_SECRET` (required for any non-demo deployment, because the demo core publishes operator/owner tokens via `/v1/keys`).
 - [Backup and restore](BACKUP_AND_RESTORE.md): how a self-hosted operator takes, verifies and restores a backup — and what the CI proof establishes by destroying a real database and restoring it with the audit chain still verifying.
+- [Set up a pilot server](PILOT_SERVER_SETUP.md): the order of steps from an empty Linux server to one that is ready and backed up every day, and what each failed line of the ready check means.
 - [Domain setup](DOMAIN_SETUP.md): signalgrid.app on GitHub Pages.
 - [Phase 6 cutover runbook](PHASE6_CUTOVER_RUNBOOK.md) — **⛔ SUPERSEDED 2026-08-19, do not execute**: it would migrate the live build INTO `DanFashauer/SignalGrid`, the repo the owner board has queued for archiving. Kept for its reasoning, not as guidance. [PIM activation live runbook](PIM_ACTIVATION_LIVE_RUNBOOK.md) remains a live staged procedure.
 - [Zero-cost live-test matrix](ZERO_COST_LIVE_TEST_MATRIX.md): what can be validated against real systems without spend.

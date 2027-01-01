@@ -118,6 +118,11 @@ data class AssistDecision(
     val reasons: List<String> = emptyList(),
     val obligations: List<String> = emptyList(),
     val decisionId: String? = null,
+    /**
+     * True only when the server said, in exactly the word `live`, that the device facts under
+     * this answer were read from the customer's own source. It permits nothing.
+     */
+    val restsOnLiveRead: Boolean = false,
 ) {
     /**
      * The single line a host app should show when it blocks or limits someone.

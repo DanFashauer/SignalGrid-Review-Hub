@@ -79,6 +79,9 @@ pub struct AssistDecision {
     pub reasons: Vec<String>,
     pub obligations: Vec<String>,
     pub decision_id: Option<String>,
+    /// True only when the server said, in exactly the word `live`, that the device facts
+    /// under this answer were read from the customer's own source. It permits nothing.
+    pub rests_on_live_read: bool,
 }
 
 impl AssistDecision {
@@ -88,6 +91,7 @@ impl AssistDecision {
             reasons: vec![reason.into()],
             obligations: Vec::new(),
             decision_id: None,
+            rests_on_live_read: false,
         }
     }
 
@@ -163,6 +167,7 @@ mod tests {
             reasons: Vec::new(),
             obligations: Vec::new(),
             decision_id: None,
+            rests_on_live_read: false,
         };
         assert!(
             d.explanation().contains("no reason given"),
@@ -177,6 +182,7 @@ mod tests {
             reasons: reasons.iter().map(|r| r.to_string()).collect(),
             obligations: Vec::new(),
             decision_id: None,
+            rests_on_live_read: false,
         };
         assert_eq!(
             AssistDecision::denied("").explanation(),

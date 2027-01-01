@@ -136,10 +136,10 @@ export function DecisionList() {
                   <TableCell className="font-mono text-xs whitespace-nowrap">
                     <span className="flex items-center gap-1">{d.id}<CopyDecisionNumber id={d.id} /></span>
                   </TableCell>
-                  <TableCell className="font-mono text-sm truncate max-w-[180px]" title={d.identityId}>{d.identityId}</TableCell>
-                  <TableCell className="font-mono text-sm truncate max-w-[180px]" title={d.deviceId}>{d.deviceId}</TableCell>
+                  <TableCell className="font-mono text-sm truncate max-w-[180px]" title={d.identityId}>{shortId(d.identityId, d.tenantId)}</TableCell>
+                  <TableCell className="font-mono text-sm truncate max-w-[180px]" title={d.deviceId}>{shortId(d.deviceId, d.tenantId)}</TableCell>
                   <TableCell>
-                    <Badge variant="secondary" className="font-mono">{d.workflowId}</Badge>
+                    <Badge variant="secondary" className="font-mono" title={d.workflowId}>{shortId(d.workflowId, d.tenantId)}</Badge>
                   </TableCell>
                   <TableCell className="font-mono text-xs truncate max-w-[220px]" title={d.reasonCodes.join(", ")}>
                     {d.reasonCodes[0] ?? "—"}
@@ -154,4 +154,14 @@ export function DecisionList() {
       </Card>
     </div>
   );
+}
+
+// Every ID starts with its kind and the tenant, so cut-off rows all looked the same.
+// An ID without exactly that start comes back whole.
+function shortId(id: string, tenantId: string): string {
+  for (const kind of ["id_", "dev_", "wf_"]) {
+    const start = `${kind}${tenantId}_`;
+    if (tenantId && id.startsWith(start) && id.length > start.length) return id.slice(start.length);
+  }
+  return id;
 }

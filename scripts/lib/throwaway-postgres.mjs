@@ -9,13 +9,14 @@
 // `runAs` sets a password on the runtime role, which the whole database server shares.
 // So a server named by DATABASE_URL must be declared disposable, as the persistence
 // proofs require: SIGNALGRID_DB_DISPOSABLE=1.
-import { spawn, spawnSync } from "node:child_process";
+import { spawnSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import fs from "node:fs";
 import { createRequire } from "node:module";
 import os from "node:os";
 import path from "node:path";
 import { freePort } from "./local-server.mjs";
+import { ownProcess } from "./own-process.mjs";
 
 const require = createRequire(path.resolve(import.meta.dirname, "../../artifacts/api-server/package.json"));
 const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
@@ -96,32 +97,13 @@ export async function startDatabase({ own, databaseUrl = process.env.DATABASE_UR
   fs.writeFileSync(pwfile, password, { mode: 0o600 });
   if (as.uid) for (const p of [dir, pwfile]) fs.chownSync(p, as.uid, as.gid);
   const data = path.join(dir, "data");
-  const opts = { ...as, cwd: dir, env: { PATH: process.env.PATH, HOME: dir }, detached: true };
   const launch = (cmd, args) => {
-    const child = spawn(path.join(bin, cmd), args, { ...opts, stdio: ["ignore", "pipe", "pipe"] });
-    const p = { child, over: false, log: "" };
-    for (const s of [child.stdout, child.stderr]) s.setEncoding("utf8").on("data", (d) => { p.log = (p.log + d).slice(-2000); });
-    p.exited = new Promise((done) => {
-      const end = (code) => { p.over = true; done(code); };
-      child.once("close", end);
-      // Without a handler this event ends the whole run, with nothing undone. No pid: it never
-      // ran, and "close" may not come.
-      child.on("error", (e) => { p.log += `${cmd}: ${e.message}`; if (child.pid === undefined) end(-1); });
-    });
-    const kill = () => { if (!p.over) child.kill("SIGKILL"); };
-    process.once("exit", kill);
-    own(async () => {
-      if (!p.over) child.kill("SIGINT"); // Postgres: end now, cleanly
-      const hard = setTimeout(kill, 15_000);
-      await p.exited;
-      clearTimeout(hard);
-    });
-    return Object.assign(p, { kill });
+    const p = ownProcess(path.join(bin, cmd), args, { ...as, cwd: dir, env: { PATH: process.env.PATH, HOME: dir }, keep: 2000 });
+    own(() => p.stop("SIGINT", 15_000)); // Postgres: end now, cleanly
+    return p;
   };
   const init = launch("initdb", ["-D", data, "-U", "walk", "--auth=scram-sha-256", `--pwfile=${pwfile}`, "-E", "UTF8", "--locale=C"]);
-  const slow = setTimeout(init.kill, 60_000);
-  const made = await init.exited;
-  clearTimeout(slow);
+  const made = await init.endsWithin(60_000);
   if (made !== 0) throw new Error(`initdb failed:\n${init.log}`);
   const port = await freePort();
   const server = launch("postgres", ["-D", data, "-p", String(port), "-c", "listen_addresses=127.0.0.1", "-c", "unix_socket_directories="]);

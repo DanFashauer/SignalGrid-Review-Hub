@@ -17,7 +17,6 @@
 // WHAT IT DOES NOT PROVE. No host app and no console page. The `shared-device-gateway`
 // profile and its enterprise sign-in, Microsoft Graph itself, a TLS front and a restart
 // of Postgres itself are not exercised.
-import { spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import fs from "node:fs";
 import http from "node:http";
@@ -27,6 +26,7 @@ import path from "node:path";
 import { SAMPLE, startGraphStandIn } from "./lib/graph-stand-in.mjs";
 import { isMainModule } from "./lib/is-main.mjs";
 import { freePort, startApiServer } from "./lib/local-server.mjs";
+import { ownProcess } from "./lib/own-process.mjs";
 import { startDatabase } from "./lib/throwaway-postgres.mjs";
 
 const ROOT = path.resolve(import.meta.dirname, "..");
@@ -204,19 +204,11 @@ export async function run(work, todo, say = console.log) {
 }
 
 /** A command of the repository, stopped with the walk or after five minutes. */
-function pnpm(own, args, env) {
-  const child = spawn("pnpm", args, { cwd: ROOT, env: { ...process.env, ...env }, stdio: ["ignore", "pipe", "pipe"], detached: true });
-  let out = "";
-  for (const s of [child.stdout, child.stderr]) s.setEncoding("utf8").on("data", (d) => { out = (out + d).slice(-3000); });
-  const kill = () => { if (child.exitCode === null && child.signalCode === null) try { process.kill(-child.pid, "SIGKILL"); } catch { /* already gone */ } };
-  const slow = setTimeout(() => { out += "\nstopped after five minutes"; kill(); }, 300_000);
-  const done = new Promise((ok, no) => {
-    child.once("error", no);
-    child.once("close", (code) => (code === 0 ? ok(out) : no(new Error(`pnpm ${args.join(" ")} ended with ${code}\n${out}`))));
-  }).finally(() => clearTimeout(slow));
-  done.catch(() => {}); // `own` may throw before anybody waits for this
-  own(kill);
-  return done;
+async function pnpm(own, args, env) {
+  const p = ownProcess("pnpm", args, { cwd: ROOT, env: { ...process.env, ...env }, keep: 3000 });
+  own(() => p.stop());
+  const code = await p.endsWithin(300_000);
+  if (code !== 0) throw new Error(`pnpm ${args.join(" ")} ended with ${code}\n${p.log}`);
 }
 
 /** Database, migrations, build, walk. `entry` lets a test run a changed copy of the built server. */
@@ -364,6 +356,21 @@ const UNDOING = {
       if (!/was not ready within 1.5 seconds/.test(ended)) return ended;
       if (await answersOn(port)) return "it still runs";
     } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+  },
+  "a program that is gone while its child holds the output is over, one that goes on is stopped, and neither leaves its child": async () => {
+    const child = "setTimeout(() => {}, 60000)";
+    const leaves = `const c = require("node:child_process").spawn(process.execPath, ["-e", ${JSON.stringify(child)}], { stdio: "inherit" }); console.log("child " + c.pid);`;
+    const alive = (pid) => { try { process.kill(pid, 0); return true; } catch { return false; } };
+    for (const [what, script, ms, wanted] of [["gone", `${leaves} process.nextTick(() => process.exit(0))`, 20_000, /^0$/], ["goes on", `${leaves} ${child}`, 2000, /stopped after 2 seconds/]]) {
+      const p = ownProcess(process.execPath, ["-e", script]);
+      const ended = await Promise.race([p.endsWithin(ms).then(String, (e) => e.message), wait(12_000).then(() => "still waiting after 12 seconds")]);
+      const pid = Number(/child (\d+)/.exec(p.log)?.[1]);
+      for (let i = 0; i < 20 && alive(pid); i += 1) await wait(100); // the system needs a moment to clear it away
+      const left = alive(pid);
+      if (left) process.kill(pid, "SIGKILL");
+      if (!wanted.test(ended)) return `${what}: ${ended}`;
+      if (!pid || left) return `${what}: its child ${pid ? "still runs" : "never started"}`;
+    }
   },
   "what cannot be undone fails the run, and the rest is still undone": async () => {
     for (const [what, bad] of [["an error", () => { throw new Error("no"); }], ["no end", () => new Promise(() => {})]]) {

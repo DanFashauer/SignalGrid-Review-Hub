@@ -28,7 +28,7 @@ corrected the old description.
 
 | Question | Answer | Evidence | Status |
 | --- | --- | --- | --- |
-| Does the product write to source systems? | No write to any source system exists on the launch surface. A manual sync re-applies records only for a fixture posture connector, with no network call. For a live posture connector, it returns `connector_unavailable` (503) and changes no records, connector status, sync timestamp or sync-run history. The live source is read at startup and by the timed refresh. Nothing is written to a source system. | `scripts/launch-profile.mjs` (the `/v1/connectors/{id}/sync` entry), `lib/signalgrid-core/src/engine.ts` (`syncConnector`), `lib/api-spec/v1-openapi.yaml` (503 response) | Built and gated |
+| Does the product write to source systems? | No write to any source system exists on the launch surface. A manual posture sync re-applies held records only in fixture mode, with no network call. For a live posture connector, it returns `connector_unavailable` (503) and changes no records, connector status, sync timestamp or sync-run history. The live source is read at startup and by the timed refresh. Nothing is written to a source system. | `scripts/launch-profile.mjs` (the `/v1/connectors/{id}/sync` entry), `lib/signalgrid-core/src/engine.ts` (`syncConnector`), `lib/api-spec/v1-openapi.yaml` (503 response) | Built and gated |
 
 **Why:** manual replay must not make held live posture records look freshly read. The code refuses that request
 before it changes any state; fixture posture replay stays available. Line 60 rechecked on 2027-01-01.

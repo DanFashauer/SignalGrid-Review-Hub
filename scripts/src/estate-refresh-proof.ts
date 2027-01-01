@@ -29,6 +29,8 @@
 //      core) refuses (403), and two runs on one clock mint the same decision ids.
 //   7. Encryption, OS support, jailbreak state and user risk mapped from a Graph signal move the verdict both ways:
 //      losing either, or no longer reading it, ends allow; reading it again restores it.
+//   8. Manual sync never claims a fresh read on a live posture connector: it
+//      refuses without writes, while fixture sync and estate refresh still work.
 //
 // --self-test plants the loosening claim 3 exists to catch: a refresh that reads an
 // unknown compliance state as compliant.
@@ -142,6 +144,81 @@ function main(): void {
   const healthy = subject("healthy");
   const core = SignalGridCore.fromEstate(clock, spec([healthy]));
   const connectorId = core.listConnectors(OWNER)[0]!.id;
+
+  // A cached replay is not a source read. Advance the clock so a false success
+  // cannot hide behind the boot read's timestamp, and snapshot values, not refs.
+  const liveClock = steppingClock();
+  const liveSpec = spec([healthy]);
+  liveSpec.connector.mode = "live";
+  const liveCore = SignalGridCore.fromEstate(liveClock, liveSpec);
+  const liveId = liveCore.listConnectors(OWNER)[0]!.id;
+  liveClock.advanceMinutes(180);
+  const beforeConnector = JSON.stringify(liveCore.listConnectors(OWNER));
+  const beforeRuns = JSON.stringify(liveCore.listSyncRuns(OWNER, liveId));
+  const beforeSignals = JSON.stringify(liveCore.signalFreshnessInventory());
+  const beforeAudit = JSON.stringify(liveCore.listAudit(OWNER));
+  const syncError = (token: string, id: string): CoreError | undefined => {
+    try {
+      liveCore.syncConnector(token, id);
+    } catch (err) {
+      if (err instanceof CoreError) return err;
+      throw err;
+    }
+    return undefined;
+  };
+  const liveError = syncError(OWNER, liveId);
+  ok("manual sync on a live connector refuses with connector_unavailable (503)",
+    liveError?.code === "connector_unavailable" && liveError.status === 503);
+  ok("the refusal explains that manual sync does not read the source and names the timed refresh",
+    liveError?.message === "A manual sync does not read the source. A live connector is read by the timed refresh.");
+  ok("a refused manual sync leaves every sync run unchanged",
+    JSON.stringify(liveCore.listSyncRuns(OWNER, liveId)) === beforeRuns);
+  ok("a refused manual sync preserves connector status and lastSyncAt",
+    JSON.stringify(liveCore.listConnectors(OWNER)) === beforeConnector);
+  ok("a refused manual sync leaves signal freshness unchanged",
+    JSON.stringify(liveCore.signalFreshnessInventory()) === beforeSignals);
+  ok("a refused manual sync writes no audit event",
+    JSON.stringify(liveCore.listAudit(OWNER)) === beforeAudit);
+  const unsigned = syncError("", liveId);
+  ok("manual sync authenticates before revealing a live connector (401)",
+    unsigned?.code === "unauthorized" && unsigned.status === 401);
+  const forbidden = syncError(OPERATOR, liveId);
+  const forbiddenMissing = syncError(OPERATOR, "connector-not-held");
+  ok("manual sync checks permission before revealing mode or existence (403)",
+    forbidden?.code === "forbidden" && forbidden.status === 403 &&
+      forbiddenMissing?.code === "forbidden" && forbiddenMissing.status === 403);
+  const missing = syncError(OWNER, "connector-not-held");
+  ok("an authorized manual sync of an unknown connector still returns not_found (404)",
+    missing?.code === "not_found" && missing.status === 404);
+  liveClock.advanceMinutes(5);
+  const liveRefresh = liveCore.refreshEstatePosture([
+    record(healthy, { compliance: "non_compliant", lastSyncAt: liveClock.now().toISOString() }),
+  ]);
+  ok("a timed live refresh after refusal still succeeds, applies signals and records one new run",
+    liveRefresh.status === "success" && liveRefresh.recordsProcessed === 1 && liveRefresh.signalsNormalized > 0 &&
+      liveCore.listSyncRuns(OWNER, liveId).length === 2);
+  ok("only the real refresh moves the live connector's lastSyncAt to now",
+    liveCore.listConnectors(OWNER)[0]!.lastSyncAt === liveClock.now().toISOString());
+  ok("the live refresh applies the newly read non-compliant posture to decisions",
+    liveCore.evaluate(OPERATOR, {
+      identityRef: healthy.identity.externalRef,
+      deviceRef: healthy.device.externalRef,
+      workflowKey: "shared-device-session",
+    }).outcome !== "allow");
+  liveClock.advanceMinutes(5);
+  const laterError = syncError(OWNER, liveId);
+  ok("manual sync still refuses after a real refresh and cannot advance its time or add a run",
+    laterError?.code === "connector_unavailable" && laterError.status === 503 &&
+      liveCore.listSyncRuns(OWNER, liveId).length === 2 &&
+      liveCore.listConnectors(OWNER)[0]!.lastSyncAt === liveRefresh.completedAt);
+  const fixtureClock = steppingClock();
+  const fixtureCore = SignalGridCore.fromEstate(fixtureClock, spec([healthy]));
+  const fixtureId = fixtureCore.listConnectors(OWNER)[0]!.id;
+  fixtureClock.advanceMinutes(5);
+  const fixtureRun = fixtureCore.syncConnector(OWNER, fixtureId);
+  ok("control: manual sync on a fixture connector still succeeds and records one new run",
+    fixtureRun.status === "success" && fixtureRun.recordsProcessed === 1 &&
+      fixtureCore.listSyncRuns(OWNER, fixtureId).length === 2);
 
   // Row 17c: this estate DECLARES it has no labor source (`shiftContextSource: "none"`, see
   // `spec`), so shift context does not participate and the verdicts below grade the POSTURE

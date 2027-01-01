@@ -42,10 +42,10 @@ arrives as an explicitly selected pull request with its reason in the body.
    2), by design. An unknown on a real Mac is a discrepancy to chase, neither a
    fact nor automatically a bug: if the raw command shows a value, the parser is
    wrong. Never "fix" an unknown by running elevated or by inferring a value.
-3. **The contract is owned elsewhere.** The canonical posture contract is
+3. **The contract is owned outside this package.** The canonical posture contract is
    `lib/integrations/src/integrations/macos-posture/contract/posture-report.contract.json`
-   in the Review-Hub. `tests/test_posture_contract.py` reads that file from this
-   repository by relative path. Full Mac verification may point
+   in this repository. `tests/test_posture_contract.py` reads that file by
+   relative path. Full Mac verification may point
    `SIGNALGRID_CONTRACT_PATH` at the contract of the checkout it is verifying.
    A missing or incomplete contract fails the test. There is no second copy.
    A shape change goes into the contract first.

@@ -503,6 +503,39 @@ async function main(): Promise<void> {
   inside.estateConnector = own;
   twoSources.refreshEstatePosture([]);
   ok("what a device's rows said outlasts a refresh of another source, and ends with an empty one of its own", saidBefore?.includes("non_compliant") === true && saidAfter === saidBefore && saidBy() === undefined, `${saidBefore} | ${saidAfter} | ${saidBy()}`);
+  // A customer's rule against a GOOD reading: it keeps firing when the reading goes silent, whoever goes silent.
+  const underRule = (estate: SignalGridCore, match: Record<string, unknown>[]) => {
+    const policy = estate.listPolicies(OWNER)[0]!;
+    const active = estate.listPolicyVersions(OWNER, policy.id).find((v) => v.id === policy.activeVersionId)!;
+    const { evidence } = estate.getSnapshot(OWNER, estate.evaluate(OPERATOR, { identityRef: "u1", deviceRef: "d1", workflowKey: "shared-device-session" }).evidenceSnapshotId);
+    return evaluatePolicy({ ...active, rules: [...active.rules, { id: "customer-rule", description: "A customer's own rule.", match: match as unknown as PolicyRuleSpec["match"], outcome: "deny", reasonCode: "CUSTOMER_DENIED", severity: "high" }] }, evidence).outcome;
+  };
+  const enabledPeople = async (devices: Record<string, unknown>[], risky: { id: string; riskLevel: string; riskState: string }[] = []) => toEstateSubjects(await new GraphPostureConnector({ accessToken: "t" }, createMockGraphTransport({ users: ["u1", "u2"].map((id) => ({ id, accountEnabled: true })),
+    devices: devices as unknown as GraphManagedDeviceRaw[], riskyUsers: risky, expectedToken: "t" })).fetchPosture(CLOCK_ISO), { minimumOsVersions: parseMinimumOsVersions("ios=18.0") ?? undefined }).subjects;
+  const recordsOf = (subjects: EstateSubject[]) => subjects.map((s) => ({ ...s.posture, identityRef: s.identity.externalRef, deviceRef: s.device.externalRef, ownerType: s.device.ownerType, otherOwnerTypes: s.device.otherOwnerTypes, identityState: s.identity.state }));
+  const colleague = { ...good, id: "d2", userId: "u2" };
+  const ifEnabled = [{ field: "identityEnabled", equals: true }];
+  const leaving = SignalGridCore.fromEstate(fixedClock(CLOCK_ISO), { ...spec(await enabledPeople([good, colleague]), "fixture"), shiftContextSource: "none" });
+  const whileNamed = underRule(leaving, ifEnabled);
+  leaving.refreshEstatePosture(recordsOf(await enabledPeople([colleague])));
+  const noLongerNamed = leaving.evaluate(OPERATOR, { identityRef: "u1", deviceRef: "d1", workflowKey: "shared-device-session" }).outcome;
+  ok("a rule against an enabled person still denies one the source no longer names, and the shipped rules do not allow them", whileNamed === "deny" && underRule(leaving, ifEnabled) === "deny" && noLongerNamed !== "allow", `${whileNamed} then ${underRule(leaving, ifEnabled)}, shipped ${noLongerNamed}`);
+  const atRisk = SignalGridCore.fromEstate(fixedClock(CLOCK_ISO), { ...spec(await enabledPeople([good], [{ id: "u1", riskLevel: "high", riskState: "atRisk" }]), "fixture"), shiftContextSource: "none" });
+  ok("a rule against an enabled person still denies an enabled one at risk", underRule(atRisk, ifEnabled) === "deny", underRule(atRisk, ifEnabled));
+  // The first source listed the device once; the second lists it twice. Neither ends, or replaces, what the other's rows said.
+  const goodCorporate = [{ field: "ownerType", in: ["corporate"] }, { field: "deviceCompliance", in: ["compliant"] }];
+  for (const [name, silent] of [["goes silent", []], ["lists it once", [good]], ["lists only a colleague", [colleague]]] as const) {
+    const both = SignalGridCore.fromEstate(fixedClock(CLOCK_ISO), { ...spec(await enabledPeople([good, colleague]), "fixture"), shiftContextSource: "none" });
+    const core = both as unknown as { store: MemoryStore; estateConnector: { tenantId: string; id: string } };
+    const first = core.estateConnector;
+    core.store.putConnector({ ...core.store.getConnector(first.tenantId, first.id)!, id: "another-source" });
+    core.estateConnector = { ...first, id: "another-source" };
+    both.refreshEstatePosture(recordsOf(await enabledPeople([{ ...good, complianceState: "noncompliant" }, good])));
+    const before = underRule(both, goodCorporate);
+    core.estateConnector = first;
+    both.refreshEstatePosture(recordsOf(await enabledPeople([...silent])));
+    ok(`a rule against one row of a device listed twice still denies when the other source ${name}`, before === "deny" && underRule(both, goodCorporate) === "deny", `${before} then ${underRule(both, goodCorporate)}`);
+  }
   const manyRows = await readOnce(Array.from({ length: 40 }, () => ({ ...good })));
   ok("the readings of one device are built once and shared by all its rows", manyRows.length === 40 && manyRows[0]!.posture.rows?.length === 40 && manyRows.every((s) => s.posture.rows === manyRows[0]!.posture.rows));
   const enabledRow = { id: "u1", accountEnabled: true };

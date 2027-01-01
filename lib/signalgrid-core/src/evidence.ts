@@ -75,7 +75,7 @@ export function buildEvidence(
   // one, so an unambiguous snapshot is byte-identical to before.
   const retainedSignals = retainAccusations(latestByCategory, evidence, nowIso, identityEnabledFromRow);
   // A device its source lists more than once, or whose owner it no longer reports: the policy judges every value the rows name, and the strictest stands.
-  const retained = withRowReadings(retainedSignals, evidence, { ...device.rowReadings, ...identity.rowReadings, ownerType: device.otherOwnerTypes });
+  const retained = withRowReadings(retainedSignals, evidence, device, identity, readBoolean(latestByCategory, "identity_state"));
   // Round 5 (2026-11-07): the answer the PRE-STRICT reader gave, kept beside the strict one so the policy can never
   // come out milder than it (see `readPreStrict`). Added only when it can differ, so an unambiguous snapshot is
   // byte-identical to before.
@@ -1660,11 +1660,16 @@ function readFreshness(latestByCategory: LatestByCategory, nowIso?: string): Fre
 function withRowReadings(
   retained: RetainedAccusations | undefined,
   evidence: DecisionEvidence,
-  said: RowReadings & Pick<RetainedAccusations, "ownerType" | "identityEnabled">,
+  device: Device,
+  identity: Identity,
+  directorySays: boolean | "unknown",
 ): RetainedAccusations | undefined {
+  const said: (RowReadings & Pick<RetainedAccusations, "ownerType" | "identityEnabled">)[] = [...Object.values(device.rowReadings ?? {}), ...Object.values(identity.rowReadings ?? {}), { ownerType: device.otherOwnerTypes }];
+  // The account row is unknown (no longer named, or a risk) while the directory's last word was enabled: a rule against an enabled person still fires.
+  if (evidence.identityEnabled === "unknown" && directorySays === true) said.push({ identityEnabled: [true] });
   const out: Record<string, readonly unknown[]> = { ...retained };
   for (const field of ["identityEnabled", "ownerType", "deviceManaged", "deviceCompliance", "deviceEncrypted", "osSupported", "postureFreshness"] as const) {
-    const values = new Set<unknown>([evidence[field], ...(out[field] ?? []), ...(said[field] ?? [])]);
+    const values = new Set<unknown>([evidence[field], ...(out[field] ?? []), ...said.flatMap((readings): readonly unknown[] => readings[field] ?? [])]);
     if (values.size >= 2) out[field] = sortValues([...values]);
   }
   return Object.keys(out).length === 0 ? undefined : (out as RetainedAccusations);

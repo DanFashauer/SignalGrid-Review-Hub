@@ -1,9 +1,9 @@
+#if SCREEN_LAYOUT_TESTS && targetEnvironment(simulator)
 import XCTest
 import UIKit
 import WebKit
 @testable import EnterpriseShell
 
-#if SCREEN_LAYOUT_TESTS && targetEnvironment(simulator)
 /// Load the app's real controllers. No bar or body constraints are rebuilt here.
 final class ScreenLayoutTests: XCTestCase {
     private struct Display {

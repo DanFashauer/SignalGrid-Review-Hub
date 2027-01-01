@@ -1,0 +1,16 @@
+{
+  "id": "2027-01-01-pr-3473-waits-for-the-owner",
+  "raisedAt": "2027-01-01T14:56:36.718Z",
+  "origin": "cloud",
+  "doing": "Landing pull request #3473",
+  "blockedBy": "Company sign-in for the console waits for the owner's answer on a repository rule.",
+  "need": "The owner's release of pull request #3473",
+  "whoCanUnblock": "owner",
+  "domain": "",
+  "status": "open",
+  "routedTo": null,
+  "where": "PR #3473",
+  "covers": [
+    "pr-idle:3473"
+  ]
+}

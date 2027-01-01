@@ -59,14 +59,14 @@ targets:
     # screen and broken capabilities. The committed files are used as-is via the
     # INFOPLIST_FILE and CODE_SIGN_ENTITLEMENTS build settings above.
 
-  # Hermetic logic tests for the decision engine + Assist planner ports. These
-  # compile the pure-Foundation port sources directly (no host app, no UIKit), so
-  # they run fast and reliably in CI without launching the simulator app.
+  # Hostless tests compile the logic ports and the UIKit bar layout helper
+  # directly, without launching the EnterpriseShell app.
   EnterpriseShellTests:
     type: bundle.unit-test
     platform: iOS
     sources:
       - path: EnterpriseShellTests
+      - path: EnterpriseShell/Views/CompactBarLayout.swift
       - path: EnterpriseShell/Services/DecisionEngine.swift
       - path: EnterpriseShell/Services/AppWorkflows.swift
       - path: EnterpriseShell/Services/DecisionService.swift

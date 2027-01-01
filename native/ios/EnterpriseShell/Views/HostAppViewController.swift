@@ -421,8 +421,8 @@ final class HostAppViewController: UIViewController {
         title.font = SG.sans(17, .semibold)
         title.adjustsFontForContentSizeCategory = true
         // Scaling text needs somewhere to go (CLAUDE.md, iOS specifics): the label may
-        // wrap, and the bar below is a FLOOR rather than a fixed height so it grows to
-        // hold it. At `accessibility-extra-large` the fixed 48pt bar truncated this.
+        // wrap. The bar prefers its floor but can grow to hold larger text.
+        // At `accessibility-extra-large` a required fixed height truncated this.
         title.numberOfLines = 0
         title.textAlignment = .center
         title.translatesAutoresizingMaskIntoConstraints = false
@@ -442,11 +442,11 @@ final class HostAppViewController: UIViewController {
         title.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
 
         bar.addSubview(title); bar.addSubview(done)
+        NSLayoutConstraint.activate(CompactBarLayout.heightConstraints(for: bar, minimum: 48))
         NSLayoutConstraint.activate([
             bar.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor),
             bar.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             bar.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-            bar.heightAnchor.constraint(greaterThanOrEqualToConstant: 48),
             title.centerXAnchor.constraint(equalTo: bar.centerXAnchor),
             title.centerYAnchor.constraint(equalTo: bar.centerYAnchor),
             title.topAnchor.constraint(greaterThanOrEqualTo: bar.topAnchor, constant: 6),
@@ -523,11 +523,11 @@ final class HostAppViewController: UIViewController {
         name.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
 
         appBar.addSubview(logo); appBar.addSubview(name); appBar.addSubview(who)
+        NSLayoutConstraint.activate(CompactBarLayout.heightConstraints(for: appBar, minimum: 52))
         NSLayoutConstraint.activate([
             appBar.topAnchor.constraint(equalTo: topBarBottom),
             appBar.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             appBar.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-            appBar.heightAnchor.constraint(greaterThanOrEqualToConstant: 52),
             logo.leadingAnchor.constraint(equalTo: appBar.leadingAnchor, constant: 16),
             logo.centerYAnchor.constraint(equalTo: appBar.centerYAnchor),
             logo.widthAnchor.constraint(equalToConstant: 28),

@@ -161,7 +161,7 @@ final class HostAppViewController: UIViewController {
         let live = liveState()   // read once: the question and its stamp are about the same moment
         let ctx = buildEnvironmentContext(live)
         let identityRef = backendIdentityRef(live)
-        let device = backendDevice
+        let device = live.device
         // Tri-state (review finding): a REFUSED backend is a tenant authority that
         // exists and cannot be reached — it must never resolve to the on-device
         // engine as if no backend were configured. Its service throws, so the shell
@@ -181,7 +181,7 @@ final class HostAppViewController: UIViewController {
             service = DecisionServiceProvider.resolve(backendURL: nil, bearerToken: nil, demo: demo)
         case .configured:
             service = DecisionServiceProvider.resolve(
-                backendURL: configuredBackendURL, bearerToken: configuredBackendToken)
+                backendURL: live.server, bearerToken: configuredBackendToken)
         }
         // Version each evaluation (review finding): overlapping remote evaluations
         // each capture a different ctx, and whichever finished LAST used to win —
@@ -244,15 +244,16 @@ final class HostAppViewController: UIViewController {
 
     // MARK: - Live posture change detection
 
-    /// Live inputs, from what iOS genuinely exposes (+ simulator stand-ins): the posture, and
-    /// whose session it is. The session is read once, so all of its fields are about the same one.
+    /// Live inputs, from what iOS genuinely exposes (+ simulator stand-ins): the posture, whose
+    /// session it is, and the company's settings. The session is read once, so all of its fields are about the same one.
     private func liveState() -> LiveState {
         let session = SessionStateManager.shared.currentSession
         let lockedOut = (SecurityManager.shared.getSecurityStatus()["isLockedOut"] as? Bool) ?? false
         return LiveState(screenCaptured: UIScreen.main.isCaptured || simulatedScreenCapture,
                          stale: (session?.isExpired ?? true) || simulatedStale,
                          lockedOut: lockedOut || simulatedLockout,
-                         sessionId: session?.sessionId, userId: session?.userId)
+                         sessionId: session?.sessionId, userId: session?.userId,
+                         zoneRule: KioskConfig.zoneRule, device: backendDevice, server: configuredBackendURL)
     }
 
     /// The single, deduped entry point: re-evaluate the gate ONLY when a posture
@@ -359,7 +360,7 @@ final class HostAppViewController: UIViewController {
         // whose company names a zone. `none` is the company saying that it has no zone rule
         // for this device: the app then claims nothing about the place and asks the server.
         // A setting that is missing is not `none`; it is refused (`ZoneRule`).
-        var zoneRule = KioskConfig.zoneRule
+        var zoneRule = live.zoneRule
         var detectedZone: String? = nil
         var injected: Set<String> = []
         // Fail-closed on posture too: with no real device-compliance/management source

@@ -183,9 +183,17 @@ struct LiveState {
     let lockedOut: Bool
     let sessionId: String?
     let userId: String?
+    /// The company's settings. The management system can change them while the screen is open.
+    let zoneRule: ZoneRule
+    let device: DeviceName
+    let server: URL?
 
-    /// Everything an answer depends on and that can change while the screen is open.
-    var text: String { "\(screenCaptured)|\(stale)|\(lockedOut)|\(sessionId ?? "none")" }
+    /// Everything an answer depends on and that can change while the screen is open. Texts from
+    /// outside stand in quotes, so that no value can look like two others.
+    var text: String {
+        "\(screenCaptured)|\(stale)|\(lockedOut)|\(sessionId ?? "none")|\(zoneRule)"
+            + "|\(String(reflecting: device.ref))|\(device.givenFromOutside)|\(server?.absoluteString ?? "none")"
+    }
 }
 
 /// The last answer, its age, and the one action that may wait for the next one. The host

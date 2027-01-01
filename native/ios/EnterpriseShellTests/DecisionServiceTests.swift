@@ -388,12 +388,42 @@ final class DecisionServiceTests: XCTestCase {
         XCTAssertEqual(seen, ["dec_3"], "the first action, once, on the answer for the new state")
     }
 
+    private func state(screenCaptured: Bool = false, stale: Bool = false, lockedOut: Bool = false,
+                       sessionId: String? = "s", userId: String? = "u", zoneRule: ZoneRule = .declaredNone,
+                       device: DeviceName = DeviceName(ref: "phone-1", givenFromOutside: true),
+                       server: URL? = URL(string: "https://a.example")) -> LiveState {
+        LiveState(screenCaptured: screenCaptured, stale: stale, lockedOut: lockedOut, sessionId: sessionId,
+                  userId: userId, zoneRule: zoneRule, device: device, server: server)
+    }
+
+    // The management system changes a setting while the screen is open: the `allow` from before
+    // releases nothing more, and an answer still on its way does not count either.
+    func testAChangedSettingEndsTheAnswer() {
+        var rule = ZoneRule.declaredNone
+        var name = DeviceName(ref: "phone-1", givenFromOutside: true)
+        let gate = AnswerGate(now: { 100 }, state: { self.state(zoneRule: rule, device: name).text })
+        var ran = 0
+        func ask() -> AnswerGate.Question { gate.ask(about: state(zoneRule: rule, device: name).text) }
+        XCTAssertNotNil(gate.publish(allowed("dec_1"), to: ask()))
+        XCTAssertEqual(gate.run { ran += 1 }, .ran)
+
+        rule = .zone("Ward 4")
+        XCTAssertTrue(gate.stateChanged, "the poll asks again")
+        XCTAssertEqual(gate.run { ran += 1 }, .mustAsk)
+        XCTAssertEqual(ran, 1)
+
+        let onItsWay = ask()
+        name = DeviceName(ref: "phone-2", givenFromOutside: true)
+        XCTAssertNil(gate.publish(allowed("dec_2"), to: onItsWay), "ask again")
+        XCTAssertEqual(ran, 1)
+    }
+
     // The question is built, and the session runs out before it goes out: the answer is about the
     // session as it was, so it must not count for the state the gate would read now.
     func testAChangeBetweenTheReadAndTheQuestionReleasesNothing() {
         var expired = false
         func live() -> LiveState {
-            LiveState(screenCaptured: false, stale: expired, lockedOut: false, sessionId: "sess_1", userId: "u")
+            state(stale: expired, sessionId: "sess_1")
         }
         let gate = AnswerGate(now: { 100 }, state: { live().text })
         var ran = 0
@@ -407,13 +437,14 @@ final class DecisionServiceTests: XCTestCase {
         XCTAssertEqual(ran, 0)
 
         // Every field that an answer depends on is in the comparison, and the name is not.
-        let base = LiveState(screenCaptured: false, stale: false, lockedOut: false, sessionId: "s", userId: "u")
-        let others = [LiveState(screenCaptured: true, stale: false, lockedOut: false, sessionId: "s", userId: "u"),
-                      LiveState(screenCaptured: false, stale: true, lockedOut: false, sessionId: "s", userId: "u"),
-                      LiveState(screenCaptured: false, stale: false, lockedOut: true, sessionId: "s", userId: "u"),
-                      LiveState(screenCaptured: false, stale: false, lockedOut: false, sessionId: "t", userId: "u"),
-                      LiveState(screenCaptured: false, stale: false, lockedOut: false, sessionId: nil, userId: nil)]
-        XCTAssertEqual(Set(([base] + others).map(\.text)).count, 6)
+        let others = [state(screenCaptured: true), state(stale: true), state(lockedOut: true),
+                      state(sessionId: "t"), state(sessionId: nil),
+                      state(zoneRule: .notDeclared), state(zoneRule: .zone("none")), state(zoneRule: .zone("Ward 4")),
+                      state(device: DeviceName(ref: "other", givenFromOutside: true)),
+                      state(device: DeviceName(ref: "phone-1", givenFromOutside: false)),
+                      state(server: URL(string: "https://b.example")), state(server: nil)]
+        XCTAssertEqual(Set(([state()] + others).map(\.text)).count, 13)
+        XCTAssertEqual(state(userId: "somebody else").text, state().text)
     }
 
     // A good answer, and then the state changes: a tap does not wait for the poll to see it.

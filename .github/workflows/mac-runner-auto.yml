@@ -71,6 +71,13 @@ on:
     # GitHub cron is UTC only; the hour drifts by one across the DST change, on purpose.
     - cron: "0 8 * * *"
 
+# Least token rights (ticket 997): every API use in this run is a read.
+# The reusable harness called below cannot get more than this grant.
+permissions:
+  contents: read
+  actions: read
+  pull-requests: read
+
 jobs:
   # IS ANY macOS-SENSITIVE PATH TOUCHED? (#2635) Gate-free and cheap, on Linux. The decision is one
   # pure function (scripts/mac/mac-scope.mjs, unit-tested). Fail-closed twice over: the script

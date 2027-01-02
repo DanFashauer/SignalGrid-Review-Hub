@@ -1,5 +1,6 @@
 import React, { useState } from "react";
 import { Link } from "wouter";
+import { useQueryClient } from "@tanstack/react-query";
 import { Card, CardHeader, CardTitle, CardContent } from "@/components/ui/card";
 import { LiveRegion } from "@/components/LiveRegion";
 import { evaluateV1, type V1Decision, type V1EvaluateRequest } from "@/lib/v1";
@@ -29,6 +30,7 @@ export function LiveDecisionPanel() {
   const [decision, setDecision] = useState<V1Decision | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const queryClient = useQueryClient();
 
   async function run(idx: number) {
     if (loading) return;
@@ -38,6 +40,7 @@ export function LiveDecisionPanel() {
     try {
       const result = await evaluateV1(PRESETS[idx].req);
       setDecision(result);
+      void queryClient.invalidateQueries({ queryKey: ["v1-decisions"] });
     } catch (e) {
       setDecision(null);
       setError(e instanceof Error ? e.message : "Evaluation failed");

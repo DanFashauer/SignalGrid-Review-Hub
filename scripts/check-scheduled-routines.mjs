@@ -623,6 +623,40 @@ function lsRemoteHeads(remote, glob, runGit) {
   });
 }
 
+/** The Mac writes its sign of life to this branch of the GitHub repository (#1543). */
+const SIGNAL_BRANCH = "refs/heads/signal/mac-lane-tick";
+const SIGNAL_ROUTINE = "mac-lane-tick";
+const GITHUB_URL = "https://github.com/DanFashauer/SignalGrid-Review-Hub.git";
+
+/** The heartbeat file as the branch holds it: {state: "ok", text} | {state: "absent"} | {state: "unreadable"}.
+ *  A GitLab origin does not carry the branch, so that checkout asks GitHub. */
+export function readSignalBranch(root, path, runGit = spawnSync) {
+  const run = (...args) => runGit("git", args, { cwd: root, encoding: "utf8", timeout: 30_000, env: { ...process.env, GIT_TERMINAL_PROMPT: "0" } });
+  const remote = originIsGitLab(root, runGit) ? GITHUB_URL : "origin";
+  const head = run("ls-remote", "--exit-code", remote, SIGNAL_BRANCH);
+  if (!head.error && head.status === 2) return { state: "absent" };
+  const sha = !head.error && head.status === 0 ? /^[0-9a-f]{40}/.exec(head.stdout)?.[0] : undefined;
+  if (!sha) return { state: "unreadable" };
+  const fetched = run("fetch", "--no-tags", "--no-write-fetch-head", remote, SIGNAL_BRANCH);
+  if (fetched.error || fetched.status !== 0) return { state: "unreadable" };
+  const shown = run("show", `${sha}:${path}`);
+  return !shown.error && shown.status === 0 ? { state: "ok", text: shown.stdout } : { state: "unreadable" };
+}
+
+/** Pure: the newer of the mainline file and the branch reading, plus at most one line to print. A branch
+ *  reading that cannot be trusted never replaces the file, and a mainline file that does not parse stays. */
+export function mergeBranchHeartbeat(heartbeats, path, reading, now = Date.now()) {
+  const firedAt = (text) => { try { return Date.parse(JSON.parse(text)?.firedAt ?? ""); } catch { return NaN; } };
+  const keep = (note) => ({ heartbeats, note });
+  if (reading.state === "absent") return keep("signal/mac-lane-tick: no branch yet, judging the file on mainline");
+  const at = reading.state === "ok" ? firedAt(reading.text) : NaN;
+  if (!Number.isFinite(at) || at > now + FUTURE_SKEW_MS) return keep("signal/mac-lane-tick: not readable, judging the file on mainline alone");
+  const file = heartbeats[path];
+  // NaN compares false: an unparseable mainline file is kept, and the audit calls it FATAL.
+  if (file !== undefined && !(at > firedAt(file))) return keep(undefined);
+  return { heartbeats: { ...heartbeats, [path]: reading.text }, note: undefined };
+}
+
 // Exported for scripts/raised-hands.mjs, so it reads from a ROOT, never the caller's cwd.
 // Keys stay repo-relative: heartbeatPath in the registry is compared against them.
 export function load(root = process.env.SIGNALGRID_LANE_REPO ? resolve(process.env.SIGNALGRID_LANE_REPO) : resolve(dirname(fileURLToPath(import.meta.url)), "..")) {
@@ -634,7 +668,10 @@ export function load(root = process.env.SIGNALGRID_LANE_REPO ? resolve(process.e
     }
   }
   const rosterText = existsSync(join(root, ROSTER)) ? readFileSync(join(root, ROSTER), "utf8") : "";
-  return { registry, heartbeats, rosterText };
+  const path = registry.routines?.find((r) => r.id === SIGNAL_ROUTINE)?.heartbeatPath;
+  if (!path) return { registry, heartbeats, rosterText };
+  const merged = mergeBranchHeartbeat(heartbeats, path, readSignalBranch(root, path));
+  return { registry, heartbeats: merged.heartbeats, rosterText, signalNote: merged.note };
 }
 
 function selfTest() {
@@ -1129,6 +1166,34 @@ function selfTest() {
     !isGitLabOrigin("git@gitlab.com:DanFashauer/signalgrid-review-hub.git\nhttps://github.com/DanFashauer/SignalGrid-Review-Hub.git\n") &&
     !isGitLabOrigin("") && !isGitLabOrigin(undefined)]);
 
+  // ── The Mac's sign of life on its own branch (#1563) ───────────────────────────
+  {
+    const path = "artifacts/agent-heartbeats/a.json";
+    const now = Date.parse("2026-12-30T12:00:00Z");
+    const beat = (h) => JSON.stringify({ firedAt: new Date(now - h * 3_600_000).toISOString() });
+    const ok = (text) => ({ state: "ok", text });
+    const merge = (file, reading) => mergeBranchHeartbeat(file === undefined ? {} : { [path]: file }, path, reading, now);
+    checks.push(["SIGNAL: an old file with a fresh branch is fresh", merge(beat(20), ok(beat(1))).heartbeats[path] === beat(1)]);
+    const unread = merge(beat(20), { state: "unreadable" });
+    checks.push(["SIGNAL: an old file with an unreadable branch is still too old, and says so", unread.heartbeats[path] === beat(20) && unread.note.includes("not readable")]);
+    checks.push(["SIGNAL: a fresh file with an older branch is fresh", merge(beat(1), ok(beat(20))).heartbeats[path] === beat(1)]);
+    const future = merge(beat(20), ok(beat(-1)));
+    checks.push(["SIGNAL: a branch time in the future is refused", future.heartbeats[path] === beat(20) && future.note.includes("not readable")]);
+    for (const text of ["{", "{}", "null", JSON.stringify({ firedAt: "soon" })]) {
+      const got = merge(beat(20), ok(text));
+      checks.push([`SIGNAL: a branch file that does not parse or has no valid time (${text}) is not readable`, got.heartbeats[path] === beat(20) && got.note.includes("not readable")]);
+    }
+    const absent = merge(beat(20), { state: "absent" });
+    checks.push(["SIGNAL: no branch yet keeps the file and says so in one line", absent.heartbeats[path] === beat(20) && absent.note.includes("no branch") && !absent.note.includes("\n")]);
+    checks.push(["SIGNAL: a mainline file that does not parse stays, so it stays FATAL", merge("{", ok(beat(1))).heartbeats[path] === "{"]);
+    checks.push(["SIGNAL: with no file on mainline the branch reading is used", merge(undefined, ok(beat(1))).heartbeats[path] === beat(1)]);
+    const read = (lsStatus, showStatus = 0) => readSignalBranch(".", path, (_cmd, args) => (
+      args[0] === "remote" ? { status: 0, stdout: "git@github.com:DanFashauer/SignalGrid-Review-Hub.git\n" }
+        : args[0] === "ls-remote" ? { status: lsStatus, stdout: `${"a".repeat(40)}\trefs/heads/signal/mac-lane-tick\n` }
+          : { status: args[0] === "show" ? showStatus : 0, stdout: beat(1) })).state;
+    checks.push(["SIGNAL: ls-remote exit 2 is 'absent', every other failure is 'unreadable'", read(0) === "ok" && read(2) === "absent" && read(128) === "unreadable" && read(0, 128) === "unreadable"]);
+  }
+
   const failed = checks.filter(([, ok]) => !ok);
   for (const [name, ok] of checks) console.log(`  ${ok ? "ok" : "FAIL"} — self-test: ${name}`);
   console.log(`\nself-test ${failed.length === 0 ? "passed" : "FAILED"} (${checks.length - failed.length}/${checks.length})`);
@@ -1138,11 +1203,12 @@ function selfTest() {
 if (isMainModule(process.argv[1], import.meta.url)) {
   if (process.argv.includes("--self-test")) process.exit(selfTest());
   const root = process.env.SIGNALGRID_LANE_REPO ? resolve(process.env.SIGNALGRID_LANE_REPO) : resolve(dirname(fileURLToPath(import.meta.url)), "..");
-  const { registry, heartbeats, rosterText } = load(root);
+  const { registry, heartbeats, rosterText, signalNote } = load(root);
   const { fatal, reported, acknowledgedNeverFired = [] } = originIsGitLab(root) && !retiredEvidenceListable(registry)
     ? auditGitLabScheduledRegistry(registry, heartbeats, rosterText, defaultReadInstaller, process.env)
     : scopeClockFindings(auditScheduledRoutines(registry, heartbeats, rosterText), process.env);
   console.log(`Scheduled-routine registry — ${registry.routines?.length ?? 0} declared lane(s), ${Object.keys(heartbeats).length} heartbeat(s)`);
+  if (signalNote) console.log(`  · ${signalNote}`);
   for (const r of reported) console.log(`  · REPORTED: ${r}`);
   if (acknowledgedNeverFired.length > 0) console.log(`  · retired with no heartbeat ever committed, per each row's dated retiredEvidence.neverFiredNote: ${acknowledgedNeverFired.join(", ")}`);
   if (fatal.length > 0) {

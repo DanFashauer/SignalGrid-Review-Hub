@@ -4,7 +4,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { accessSync, constants, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -16,15 +16,20 @@ const STANDBY_HTTPS = `https://gitlab.com/${REPO_PATH}`;
 const STANDBY_SSH = `git@gitlab.com:${REPO_PATH}`;
 const PRIMARY_HTTPS = `https://github.com/${REPO_PATH}`;
 const PRIMARY_SSH = `git@github.com:${REPO_PATH}`;
-const REAL_GIT = spawnSync("sh", ["-c", "command -v git"], { encoding: "utf8" }).stdout.trim();
+const REAL_GIT = process.env.PATH.split(delimiter).filter((dir) => dir.startsWith("/")).map((dir) => join(dir, "git")).find(isExecutable);
+assert.ok(REAL_GIT, "git is on PATH");
+
+function isExecutable(file) {
+  try { accessSync(file, constants.X_OK); return true; } catch { return false; }
+}
 
 // A checkout with one commit on `main` that the Hub also has, plus an unpushed branch when asked for. Returns the finished run and what each stand-in was asked for.
-function run(t, origin, { ssh = "serves", https = "refuses", unpushed = false } = {}) {
+function run(t, origin, { ssh = "serves", https = "refuses", unpushed = false, config = "" } = {}) {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "loop-state-standby-")));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const work = join(root, "work"), hub = join(root, "hub.git"), bin = join(root, "bin"), sshLog = join(root, "ssh.log"), httpsLog = join(root, "https.log"), globalConfig = join(root, "gitconfig");
   for (const dir of [bin, join(work, "scripts"), join(work, "docs")]) mkdirSync(dir, { recursive: true });
-  for (const file of [sshLog, httpsLog, globalConfig]) writeFileSync(file, "");
+  for (const [file, text] of [[sshLog, ""], [httpsLog, ""], [globalConfig, config]]) writeFileSync(file, text);
   writeFileSync(join(work, "scripts", "loop-state.mjs"), SCRIPT);
   writeFileSync(join(work, "docs", "PURPOSE.md"), "fixture\n");
   const env = { GIT_CONFIG_GLOBAL: globalConfig, GIT_CONFIG_NOSYSTEM: "1" };
@@ -85,6 +90,13 @@ test("a standby origin that does not answer is a failing row, and no other addre
   assert.deepEqual(r.httpsCalls, []);
   assert.match(r.out, /✗ Review Hub reachable .*the unpushed-work check did NOT run; unknown is not clean/);
   assert.doesNotMatch(r.out, /all present on the Review Hub/);
+  assert.equal(r.status, 1, r.out);
+});
+
+test("a rewrite of the standby's plain address stops the listing, although origin's own address is not rewritten", (t) => {
+  const r = run(t, STANDBY_SSH, { config: '[url "https://mirror.example/"]\n\tinsteadOf = https://gitlab.com/\n' });
+  assert.deepEqual([r.sshCalls, r.httpsCalls], [[], []], r.out);
+  assert.match(r.out, /✗ Review Hub URL .*rewrites the Hub URL/);
   assert.equal(r.status, 1, r.out);
 });
 

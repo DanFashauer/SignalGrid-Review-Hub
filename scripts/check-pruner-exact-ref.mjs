@@ -14,6 +14,7 @@ import { isMainModule } from "./lib/is-main.mjs";
 import { scratchGitOk } from "./lib/scratch-git.mjs";
 
 const BRANCH = "mac/cas-fixture";
+const GITHUB_URL = "https://github.com/fixture/fixture.git";
 const REAL_GIT = (() => { const r = spawnSync("sh", ["-c", "command -v git"], { encoding: "utf8" }); return r.stdout.trim(); })();
 
 // Every scratch git call goes through scratchGitOk (scrubs GIT_DIR and friends, fixed identity, no signing).
@@ -27,7 +28,7 @@ const sh = (cwd, args, env = {}) => scratchGitOk(cwd, args, { env: { HOME: cwd, 
  * (the forge default branch, which is NOT the base).
  * Returns { bare, old, next } — OLD is the branch tip, NEXT a later commit that exists in the bare repo.
  */
-function makeRemote(root, { flavor, mrHead = false, extra = [], head = null }) {
+function makeRemote(root, { flavor, mrHead = false, prHead = false, otherPr = false, manyPr = false, extra = [], head = null }) {
   const work = join(root, "work"), bare = join(root, "remote.git");
   mkdirSync(work, { recursive: true });
   sh(root, ["init", "--quiet", "--bare", "--initial-branch=SignalGrid_Alpha", bare]);
@@ -43,6 +44,15 @@ function makeRemote(root, { flavor, mrHead = false, extra = [], head = null }) {
   for (const [name, sha] of extra) sh(work, ["push", "--quiet", bare, `${sha === "alpha" ? alpha : sha === "old" ? old : sha === "next" ? next : sha}:refs/heads/${name}`]);
   if (head) sh(root, ["--git-dir=" + bare, "symbolic-ref", "HEAD", "refs/heads/" + head]);
   if (mrHead) sh(work, ["push", "--quiet", bare, `${old}:refs/merge-requests/7/head`]);
+  if (prHead) sh(work, ["push", "--quiet", bare, `${old}:refs/pull/7/head`]);
+  // A pull ref elsewhere: GitHub's listing is not empty, and BRANCH's tip is not on it.
+  if (otherPr) sh(work, ["push", "--quiet", bare, `${next}:refs/pull/9/head`]);
+  // Thousands of request refs, with BRANCH's tip first in the listing: a reader that stops early breaks the pipe.
+  if (manyPr) {
+    const lines = [`create refs/pull/1/head ${old}`, ...Array.from({ length: 5000 }, (_, i) => `create refs/pull/${i + 2}0/head ${next}`)];
+    const r = spawnSync(REAL_GIT, ["--git-dir=" + bare, "update-ref", "--stdin"], { input: lines.join("\n") + "\n", encoding: "utf8" });
+    if (r.status !== 0) throw new Error("fixture update-ref failed: " + r.stderr);
+  }
   return { bare, work, old, next, alpha };
 }
 
@@ -109,6 +119,10 @@ function readSideCases(subject, root, prefix, only = null) {
     mkdirSync(home, { mode: 0o700 });
     const remote = makeRemote(home, setup);
     if (shimOpts.byName) { sh(remote.work, ["remote", "add", "origin", remote.bare]); shimOpts = { ...shimOpts, cwd: remote.work }; }
+    if (setup.github) {
+      writeFileSync(join(home, ".gitconfig"), `[url "${remote.bare}"]\n\tinsteadOf = ${GITHUB_URL}\n`);
+      env = { ...env, REMOTE: GITHUB_URL };
+    }
     const r = runPruner(subject, home, remote, env, shimOpts);
     out.push({ label, passed: check(r, remote) === true, diagnostic: r.child.stderr.slice(-300) + r.child.stdout.slice(-300) });
   };
@@ -118,6 +132,15 @@ function readSideCases(subject, root, prefix, only = null) {
     (r, rm) => r.child.status === 0 && r.ref("refs/heads/" + BRANCH) === rm.old && r.pushes.length === 0 && /merge-request head/.test(r.child.stdout));
   one("mr-head-beats-force", { flavor: "ahead", mrHead: true }, { APPLY: "true", FORCE_BRANCHES: BRANCH },
     (r, rm) => r.ref("refs/heads/" + BRANCH) === rm.old && r.ref("refs/tags/archive/" + BRANCH) === null);
+  // GitHub's name for the same ref.
+  one("pull-head-kept", { flavor: "contained", prHead: true }, { APPLY: "true" },
+    (r, rm) => r.child.status === 0 && r.ref("refs/heads/" + BRANCH) === rm.old && r.pushes.length === 0 && /merge-request head/.test(r.child.stdout));
+  one("pull-head-beats-force", { flavor: "ahead", prHead: true }, { APPLY: "true", FORCE_BRANCHES: BRANCH },
+    (r, rm) => r.ref("refs/heads/" + BRANCH) === rm.old && r.ref("refs/tags/archive/" + BRANCH) === null);
+  one("github-without-pull-refs-stops", { flavor: "contained", github: true }, { APPLY: "true" },
+    (r, rm) => r.child.status === 1 && r.ref("refs/heads/" + BRANCH) === rm.old && r.pushes.length === 0 && /no refs\/pull/.test(r.child.stderr));
+  one("github-with-pull-refs-runs", { flavor: "contained", github: true, otherPr: true }, { APPLY: "true" },
+    (r) => r.child.status === 0 && r.ref("refs/heads/" + BRANCH) === null);
   one("unmerged-kept-without-force", { flavor: "ahead" }, { APPLY: "true" },
     (r, rm) => r.child.status === 0 && r.ref("refs/heads/" + BRANCH) === rm.old && /exist ONLY here/.test(r.child.stdout));
   one("long-lived-name-kept", { flavor: "contained", extra: [["dev", "old"]] }, { APPLY: "true" },
@@ -166,6 +189,10 @@ function cleanupCases(script, root, prefix = "cleanup", only = null) {
     const remote = makeRemote(home, setup);
     const clone = join(home, "clone");
     sh(home, ["clone", "--quiet", remote.bare, clone]);
+    if (setup.github) {
+      sh(clone, ["config", "remote.origin.url", GITHUB_URL]);
+      sh(clone, ["config", "url." + remote.bare + ".insteadOf", GITHUB_URL]);
+    }
     // The same shim as the pruner's: it only passes git through unless the race is asked for.
     const shimDir = join(home, "race-shim");
     writeShim(shimDir, { bare: remote.bare, next: remote.next, log: join(home, "pushes.log"), summary: join(home, "summary.md"), moveOnDelete: move ? "1" : "0" });
@@ -179,6 +206,12 @@ function cleanupCases(script, root, prefix = "cleanup", only = null) {
   one("dry-run", { flavor: "contained" }, [], (r, ref, rm) => r.status === 0 && ref("refs/heads/" + BRANCH) === rm.old && /Dry run/.test(r.stdout));
   one("apply-deletes-contained", { flavor: "contained" }, ["--apply"], (r, ref) => r.status === 0 && ref("refs/heads/" + BRANCH) === null);
   one("mr-head-kept", { flavor: "contained", mrHead: true }, ["--apply"], (r, ref, rm) => r.status === 0 && ref("refs/heads/" + BRANCH) === rm.old);
+  one("long-pull-list-kept", { flavor: "contained", manyPr: true }, ["--apply"], (r, ref, rm) => r.status === 0 && ref("refs/heads/" + BRANCH) === rm.old);
+  one("pull-head-kept", { flavor: "contained", prHead: true }, ["--apply"], (r, ref, rm) => r.status === 0 && ref("refs/heads/" + BRANCH) === rm.old);
+  one("github-without-pull-refs-stops", { flavor: "contained", github: true }, ["--apply"],
+    (r, ref, rm) => r.status !== 0 && ref("refs/heads/" + BRANCH) === rm.old && /listed no refs\/pull/.test(r.stderr));
+  one("github-with-pull-refs-runs", { flavor: "contained", github: true, otherPr: true }, ["--apply"],
+    (r, ref) => r.status === 0 && ref("refs/heads/" + BRANCH) === null);
   one("unmerged-kept", { flavor: "ahead" }, ["--apply"], (r, ref, rm) => r.status === 0 && ref("refs/heads/" + BRANCH) === rm.old);
   // The branch moves between the judgement and the delete: the lease refuses it, and the run is not green.
   one("moved-refused-exits-nonzero", { flavor: "contained" }, ["--apply"],
@@ -267,6 +300,8 @@ function main() {
       ["containment-error-not-refused", [[containmentGuard, "if (false) {"]], ["containment-error-kept", "containment-error-beats-force"]],
       ["containment-error-as-contained", [[containmentGuard, "if (false) {"], ["if (anc.status === 0) {", "if (anc.status !== 1) {"]], ["containment-error-kept", "containment-error-beats-force"]],
       ["no-archive-read-back", [["if (!anchored) {", "if (false) {"]], ["archive-not-readable-keeps-branch"]],
+      ["pull-refs-unread", [[', "refs/pull/*/head"]', "]"]], ["pull-head-kept", "pull-head-beats-force"]],
+      ["no-github-empty-stop", [['!requests.some((r) => r.ref.startsWith("refs/pull/"))', "false"]], ["github-without-pull-refs-stops"]],
       ["dependabot-guard-off", [['if (name.startsWith("dependabot/")) {', "if (false) {"]], ["protected-names-kept"]],
       ["non-sha-tip-accepted", [["if (!SHA40.test(sha)) {", "if (false) {"]], ["non-sha-tip-kept"]],
     ];
@@ -279,6 +314,9 @@ function main() {
     const shellSource = readFileSync(cleanup, "utf8");
     const shellMutants = [
       ["name-only-delete", [['git push "--force-with-lease=refs/heads/$b:${TO_DELETE_SHAS[$i]}" "$REMOTE"', 'git push "$REMOTE"']], ["moved-refused-exits-nonzero"]],
+      ["pull-refs-unread", [[" 'refs/pull/*/head'); then", "); then"]], ["pull-head-kept"]],
+      ["no-github-empty-stop", [['listed no refs/pull heads; refusing to judge any branch." >&2\n  exit 1', 'listed no refs/pull heads" >&2']], ["github-without-pull-refs-stops"]],
+      ["early-exit-grep", [['grep -x "$tip" >/dev/null; then', 'grep -qx "$tip"; then']], ["long-pull-list-kept"]],
       ["no-protected-filter", [['    | grep -Ev "$PROTECTED" \\\n', ""]], ["protected-names-kept"]],
       ["no-bot-filter", [['    | grep -Ev "$BOT_PREFIX" \\\n', ""]], ["protected-names-kept"]],
       ["delete-failure-exits-zero", [['echo "error: $FAILED deletion(s) failed." >&2\n  exit 1', "exit 0"]], ["moved-refused-exits-nonzero"]],

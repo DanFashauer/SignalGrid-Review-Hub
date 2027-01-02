@@ -20,7 +20,8 @@
 # NO FORGE API. This script reads only git. Signal (2) above ("the PR/MR is merged") has no git
 # equivalent, so it is NOT used: a squash-merged branch is not an ancestor of the base and is left
 # alone, and the script says so. What git CAN tell us is which tips are merge-request heads:
-# refs/merge-requests/N/head exists for open, merged and closed merge requests alike, so a branch
+# refs/merge-requests/N/head (GitLab) and refs/pull/N/head (GitHub) exist for open, merged and closed
+# requests alike, so a branch
 # whose tip equals ANY of them is kept (it may be open, and deleting its source branch closes it).
 # If the merge-request listing cannot be read, the script stops: an unknown is not an empty list.
 #
@@ -78,8 +79,16 @@ read_lines MERGED < <(
 )
 
 # Merge-request head shas, from the remote itself. A failed listing is fatal (never `|| true`).
-if ! MR_LISTING=$(git ls-remote "$REMOTE" 'refs/merge-requests/*/head'); then
+if ! MR_LISTING=$(git ls-remote "$REMOTE" 'refs/merge-requests/*/head' 'refs/pull/*/head'); then
   echo "error: could not list merge-request heads on $REMOTE; refusing to judge any branch." >&2
+  exit 1
+fi
+# GitHub always has refs/pull once a pull request exists, so none at all is a broken read, not "no
+# requests". The configured and the rewritten URL are both looked at (url.insteadOf).
+if { git config --get "remote.$REMOTE.url"; git remote get-url "$REMOTE"; echo "$REMOTE"; } 2>/dev/null \
+    | grep -Ei '(^|@|//)github\.com[:/]' >/dev/null \
+  && ! printf '%s\n' "$MR_LISTING" | grep '[[:space:]]refs/pull/' >/dev/null; then
+  echo "error: $REMOTE is on github.com but listed no refs/pull heads; refusing to judge any branch." >&2
   exit 1
 fi
 MR_SHAS=$(printf '%s\n' "$MR_LISTING" | cut -f1)
@@ -94,8 +103,9 @@ TO_DELETE=()
 TO_DELETE_SHAS=()
 for b in ${CANDIDATES+"${CANDIDATES[@]}"}; do
   tip=$(git rev-parse --verify --quiet "refs/remotes/$REMOTE/$b^{commit}") || continue
-  # Keep a branch whose tip is any merge-request head (it may be open).
-  if printf '%s\n' "$MR_SHAS" | grep -qx "$tip"; then
+  # Keep a branch whose tip is any merge-request head (it may be open). Not `grep -q`: it stops at the
+  # first match, printf then gets SIGPIPE on a long list, and pipefail reads that as "no match".
+  if printf '%s\n' "$MR_SHAS" | grep -x "$tip" >/dev/null; then
     echo "kept $b: a merge-request head points at its tip" >&2
     continue
   fi

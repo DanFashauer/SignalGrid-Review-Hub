@@ -17,7 +17,8 @@
 //
 // WHERE THE FACTS COME FROM. No forge API is called. Everything is read with git:
 //   · branches                          `git ls-remote --heads REMOTE`
-//   · merge-request heads               `git ls-remote REMOTE 'refs/merge-requests/*/head'`
+//   · pull/merge-request heads          `git ls-remote REMOTE 'refs/merge-requests/*/head' 'refs/pull/*/head'`
+//     (GitLab's name and GitHub's; a github.com remote that lists no refs/pull stops the run)
 //   · "is this tip already in BASE?"    a fetch into a throwaway bare repo, then
 //                                       `git merge-base --is-ancestor TIP BASE`
 // Deletion is `git push --force-with-lease=refs/heads/NAME:TIP REMOTE :refs/heads/NAME`: a
@@ -28,7 +29,7 @@
 //   · A squash merge creates one new commit, so a squash-merged branch's tip is NOT an ancestor of
 //     the default branch and reads as "unmerged work". It is kept (or, if named in FORCE_BRANCHES,
 //     archived and then deleted). The GitHub-era rule "the PR says merged" has no git equivalent.
-//   · refs/merge-requests/N/head exists for open, merged and closed merge requests alike, so git
+//   · Both kinds of request ref exist for open, merged and closed requests alike, so git
 //     cannot say which. A branch whose tip equals ANY merge-request head is therefore KEPT — the
 //     conservative reading is "it may be open". FORCE_BRANCHES cannot override this.
 //   · Protection is a server setting that git cannot read. Names that are long-lived by
@@ -274,7 +275,12 @@ let branches, mrHeads;
 try {
   if (!isRefName(BASE)) throw new Error("BASE is not an acceptable branch name");
   branches = lsRemote(["--heads"]).map((r) => ({ name: r.ref.replace(/^refs\/heads\//, ""), sha: r.sha }));
-  mrHeads = new Set(lsRemote([], ["refs/merge-requests/*/head"]).map((r) => r.sha));
+  const requests = lsRemote([], ["refs/merge-requests/*/head", "refs/pull/*/head"]);
+  // GitHub always has refs/pull once a pull request exists, so none at all is a broken read, not "no requests".
+  if (/(?:^|@|\/\/)github\.com[:/]/i.test(REMOTE) && !requests.some((r) => r.ref.startsWith("refs/pull/"))) {
+    throw new Error("a github.com remote listed no refs/pull heads");
+  }
+  mrHeads = new Set(requests.map((r) => r.sha));
   if (!branches.some((b) => b.name === defaultBranch)) throw new Error(`the base branch ${defaultBranch} is not among the remote's branches`);
   // One fetch of every head, into the scratch repo, so containment can be asked locally.
   git(["fetch", "--quiet", "--no-tags", REMOTE, "+refs/heads/*:refs/prune/heads/*"]);

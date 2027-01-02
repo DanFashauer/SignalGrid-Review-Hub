@@ -725,6 +725,12 @@ export const SWEEP = [
 // Keep short: an exemption nobody can explain is a hole somebody will widen.
 export const SWEEP_EXEMPT = [
   {
+    doc: "docs/CLAIM_INVENTORY.md",
+    near: /160-168/,
+    count: 2,
+    reason: "a cited source line range (scripts/launch-profile.mjs 160-168) next to the word \"proofs\", not the proof count.",
+  },
+  {
     doc: "docs/STATUS.md",
     near: /proof gates: \*\*\d+/,
     count: 1,

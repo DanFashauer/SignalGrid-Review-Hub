@@ -7,6 +7,7 @@
 //
 // Add --json for one JSON line. It uses the git sign-in of the machine and reads no key.
 // Exit: 0 done or equal · 1 different, or not copied · 2 nothing usable, unknown or bad use.
+// When git itself fails, its reason goes to stderr.
 // `fetch` also exits 0 on the backup copy, and says so in words: read `current` in JSON.
 import { isMainModule } from "./lib/is-main.mjs";
 import { checkCopies, copyToStandby, fetchMainline, LOCAL_REF } from "./lib/mainline-source.mjs";

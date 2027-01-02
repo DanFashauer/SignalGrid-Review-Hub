@@ -330,6 +330,29 @@ test("the command says in words when it runs on the backup, and its exit codes h
   assert.equal(run("push"), 2); assert.equal(run("fetch", "extra"), 2); assert.equal(run(), 2);
 }));
 
+test("a failed git call says why, without a sign-in from the address, and a plain no stays silent", () => world(({ dir, commit, put, o }) => {
+  const said = [];
+  const ask = (args, ms) => runGit(o.cwd, args, ms, (line) => said.push(line));
+  ask(["ls-remote", join(dir, "nowhere")]);
+  assert.match(said.at(-1), /^git ls-remote failed: .*nowhere.*does not (appear to be|exist)/);
+  ask(["update-ref", "refs/x", "https://someone:a-sign-in@host/x"]); // git repeats this one word for word
+  assert.match(said.at(-1), /^git update-ref failed: .*https:\/\/host\/x/);
+  assert.ok(!said.at(-1).includes("a-sign-in"), said.at(-1));
+  put(o.primary, commit("a"));
+  ask(["ls-remote", o.primary.url], 1);
+  assert.match(said.at(-1), /^git ls-remote failed: .*ETIMEDOUT/);
+  const before = said.length;
+  ask(["show-ref", "--verify", LOCAL_REF]); ask(["ls-remote", o.primary.url]);
+  assert.equal(said.length, before);
+}));
+
+test("with --json a failure is told beside the one JSON line, not in it", () => world(({ dir }) => {
+  const script = join(dirname(fileURLToPath(import.meta.url)), "..", "mainline-source.mjs");
+  const r = spawnSync(process.execPath, [script, "check", "--json"], { cwd: dir, encoding: "utf8", env: { ...process.env, GIT_ALLOW_PROTOCOL: "file" } });
+  assert.equal(JSON.parse(r.stdout).state, "unknown");
+  assert.match(r.stderr, /^git ls-remote failed: /);
+}));
+
 test("the script runs through a symbolic link", () => world(({ dir }) => {
   const link = join(dir, "link.mjs");
   symlinkSync(join(dirname(fileURLToPath(import.meta.url)), "..", "mainline-source.mjs"), link);

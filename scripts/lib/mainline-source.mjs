@@ -15,14 +15,26 @@ export const LOCAL_REF = "refs/signalgrid/mainline";
 export const CONFIRMED_REF = "refs/signalgrid/mainline-confirmed";
 const SHA = /^[0-9a-f]{40}$/;
 
-export function runGit(cwd, args, timeoutMs = 120_000) {
+// The calls whose failure somebody has to repair. The others ask a question, and "no" is an answer.
+const TELLS = new Set(["ls-remote", "fetch", "push", "update-ref"]);
+const toStderr = (line) => process.stderr.write(`${line}\n`);
+
+/** Git's own words on a failure, at most six lines, without a sign-in that stood in an address. */
+function why(r) {
+  const words = `${r.error?.message ?? ""}\n${r.stderr ?? ""}`.replace(/:\/\/[^/\s]*@/g, "://").replace(/[^\P{Cc}\n]/gu, " ");
+  return words.split("\n").map((line) => line.trim()).filter(Boolean).slice(0, 6).join(" | ").slice(0, 600) || `exit ${r.status}`;
+}
+
+export function runGit(cwd, args, timeoutMs = 120_000, warn = toStderr) {
   const r = spawnSync("git", args, {
     cwd,
     encoding: "utf8",
     timeout: timeoutMs,
     env: { ...process.env, GIT_TERMINAL_PROMPT: "0" },
   });
-  return { ok: r.status === 0 && !r.error, status: r.status, out: (r.stdout ?? "").trim() };
+  const ok = r.status === 0 && !r.error;
+  if (!ok && TELLS.has(args[0])) warn(`git ${args[0]} failed: ${why(r)}`);
+  return { ok, status: r.status, out: (r.stdout ?? "").trim() };
 }
 
 function headOf(git, ref) {

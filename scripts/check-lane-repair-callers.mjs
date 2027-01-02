@@ -705,7 +705,7 @@ ${admission}
 ${before}
 use_tick_worktree "fixture"
 printf 'WORKED\\n'
-${body}`);acceptOwned(r);assert.deepEqual(readdirSync(f.parent).filter(n=>n.startsWith('sg-gate-counts')),[],'the throwaway clone is removed');return r.stdout;};
+${body}`);acceptOwned(r);assert.deepEqual(readdirSync(f.parent).filter(n=>n.startsWith('sg-gate-counts')),[],'the throwaway worktree is removed');assert.doesNotMatch(f.git(['worktree','list'],wt),/sg-gate-counts/,'and is no longer registered');return r.stdout;};
  const read=p=>readFileSync(join(wt,p),'utf8');
  const stopped=out=>{assert.match(out,/heartbeat: skipped: .*dirty too/);assert.ok(!out.match(/heartbeat: .*/)[0].includes(wt),'the public heartbeat names no path');assert.doesNotMatch(out,/WORKED|put back/);};
  return {wt,tick,read,stopped,gitDir:()=>f.git(['rev-parse','--absolute-git-dir'],wt).trim(),status:()=>f.git(['status','--porcelain'],wt)};
@@ -872,7 +872,10 @@ frozen('SL07','nothing from a local path or after it is sent; text without one p
   for(const path of ['/Users/fixture/Private; Notes/plan.txt','/Users/fixture/My; plan.txt','/Users/fixture/a; b: c/plan.txt','~/My Files/a.log','/Volumes/Disk One/x']){
     s.sh(`failed: ${path}; host=ok`);assert.equal(s.last().result,'failed: (local path; rest withheld)',path);s.sh('quiet');
   }
-  const plain='scripts/a.mjs 8/10 https://example.com/a; host=ok';s.sh(plain);assert.equal(s.last().result,plain);
+  for(const held of ['failed: scripts/a.mjs','8/10','at:/opt/x','see https://example.com/a']){
+    s.sh(held);assert.equal(s.last().result,'(result withheld: it held a slash)',held);s.sh('quiet');
+  }
+  const plain='quiet; raised-hands=2 gaps=1; host=ok';s.sh(plain);assert.equal(s.last().result,plain);
 });
 frozen('SL06','with an origin that is not GitHub the older route runs and the branch stays away',f=>{
  const s=signFixture(f,{url:'git@gitlab.com:DanFashauer/signalgrid-review-hub.git'}),r=s.sh('quiet');assert.equal(r.old,true,r.out);assert.equal(s.count(),0);

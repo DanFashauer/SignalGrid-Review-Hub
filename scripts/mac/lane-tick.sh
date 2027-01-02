@@ -355,10 +355,11 @@ sign_of_life() {
   if ! text="$(node -e '
     const [result, last] = process.argv.slice(1), now = Date.now();
     const clean = result.replace(/(?:\/(?:Users|home|private|var|tmp|Volumes)\/|(?<![\w.:\/-])~?\/(?=[^\/\s;]))[\s\S]*/g, "(local path; rest withheld)");
+    const sent = clean.includes("/") ? "(result withheld: it held a slash)" : clean;
     let was = {}; try { was = JSON.parse(last) ?? {}; } catch {}
     const age = now - Date.parse(was.firedAt);
-    if (was.result === clean && age >= 0 && age < 30 * 60_000) process.exit(0);
-    console.log(JSON.stringify({ firedAt: new Date(now).toISOString(), result: clean }, null, 2));
+    if (was.result === sent && age >= 0 && age < 30 * 60_000) process.exit(0);
+    console.log(JSON.stringify({ firedAt: new Date(now).toISOString(), result: sent }, null, 2));
   ' "$RESULT" "$last" 8<&-)"; then
     say "WARN sign of life not sent: its text could not be written; next tick tries again"; return 0
   fi
@@ -784,7 +785,7 @@ JS
 # The launch-claims gate rewrites its two count files when a count drops, and exits 0. Left
 # here by an earlier tick, they made every later tick skip as "dirty too" (#1502). They are
 # put back only on proof: nothing else is changed, nothing is staged, and the gate of the
-# bound source, run in a throwaway clone of this HEAD, writes the same bytes. The gate never
+# bound source, run in a throwaway worktree of this HEAD, writes the same bytes. The gate never
 # makes a file executable, so a file that is one was changed by somebody. Anything else
 # still stops the tick. Another process may write at any moment, so no step overwrites: the
 # file is moved aside in one rename, what was moved is what gets compared, and
@@ -800,20 +801,20 @@ sg_put_back_gate_counts() {
   _gc_sha="$(git -C "$TICK_WT" rev-parse HEAD 8<&-)" || return 0
   _gc_git="$(git -C "$TICK_WT" rev-parse --absolute-git-dir 8<&-)" || return 0
   _gc_tmp="$(mktemp -d "${TMPDIR:-/tmp}/sg-gate-counts.XXXXXX")" || return 0
-  if git clone -q --shared "$TICK_WT" "$_gc_tmp/copy" >/dev/null 2>&1 8<&- \
+  if git -C "$TICK_WT" -c core.hooksPath=/dev/null worktree add -q --detach "$_gc_tmp/copy" "$_gc_sha" >/dev/null 2>&1 8<&- \
     && sg_run_bounded 120 bash -c 'cd "$1" && exec node "$2"' _ "$_gc_tmp/copy" "$EXECUTION_ROOT/scripts/check-launch-claims.mjs" >/dev/null 2>&1 8<&-; then
     for _gc_file in $(printf '%s\n' "$_gc_dirty" | cut -c4-); do
-      if [ -x "$TICK_WT/$_gc_file" ] || ! cmp -s "$TICK_WT/$_gc_file" "$_gc_tmp/copy/$_gc_file"; then rm -rf "$_gc_tmp"; return 0; fi
+      if [ -x "$TICK_WT/$_gc_file" ] || ! cmp -s "$TICK_WT/$_gc_file" "$_gc_tmp/copy/$_gc_file"; then _gc_drop; return 0; fi
     done
     # The proof takes time: something staged meanwhile (or a new commit) means a person is at work.
-    if ! git -C "$TICK_WT" diff --cached --quiet "$_gc_sha" 8<&-; then rm -rf "$_gc_tmp"; return 0; fi
+    if ! git -C "$TICK_WT" diff --cached --quiet "$_gc_sha" 8<&-; then _gc_drop; return 0; fi
     for _gc_file in $(printf '%s\n' "$_gc_dirty" | cut -c4-); do
       # Inside the git directory, so it is never dirt.
       _gc_kept="$(mktemp -d "$_gc_git/sg-gate-counts.XXXXXX")" || break
-      git -C "$TICK_WT" show "$_gc_sha:$_gc_file" > "$_gc_kept/committed" 2>/dev/null 8<&- || { rm -rf "$_gc_kept"; break; }
+      git -C "$TICK_WT" show "$_gc_sha:$_gc_file" > "$_gc_kept/committed" 2>/dev/null 8<&- || { rm -f "$_gc_kept/committed"; rmdir "$_gc_kept" 2>/dev/null; break; }
       # A worktree on another volume cannot be linked back into, so nothing is moved there.
       if ! sg_link_exact "$TICK_WT/$_gc_file" "$_gc_kept/probe" 2>/dev/null; then
-        say "left $_gc_file as it is: no link is possible between the tick worktree and its git directory"; rm -rf "$_gc_kept"; break
+        say "left $_gc_file as it is: no link is possible between the tick worktree and its git directory"; rm -f "$_gc_kept/committed"; rmdir "$_gc_kept" 2>/dev/null; break
       fi
       rm -f "$_gc_kept/probe"
       # The exit code does not say whether the rename happened, so what is there decides; and
@@ -830,13 +831,22 @@ sg_put_back_gate_counts() {
         && git -C "$TICK_WT" diff --cached --quiet "$_gc_sha" 8<&- && sg_link_exact "$_gc_kept/committed" "$TICK_WT/$_gc_file" 2>/dev/null; then
         say "put back $_gc_file (exactly what the launch-claims gate writes at this commit); the moved version is kept at $_gc_kept/found"
       elif sg_link_exact "$_gc_kept/found" "$TICK_WT/$_gc_file" 2>/dev/null; then
-        rm -rf "$_gc_kept"
+        rm -f "$_gc_kept/found" "$_gc_kept/committed"; rmdir "$_gc_kept" 2>/dev/null
       else
         say "could not put $_gc_file in place; the version that was there is kept at $_gc_kept/found"
       fi
     done
   fi
-  rm -rf "$_gc_tmp"
+  _gc_drop
+}
+# Removes the proof worktree without force, after its two count files are as committed again: git
+# refuses when anything else in it is not, and then it stays and is said.
+_gc_drop() {
+  git -C "$_gc_tmp/copy" checkout -q -- 'docs/agent/launch-claims-*-ceiling.json' >/dev/null 2>&1 8<&-
+  if [ -e "$_gc_tmp/copy" ] && ! git -C "$TICK_WT" worktree remove "$_gc_tmp/copy" >/dev/null 2>&1 8<&-; then
+    say "left the proof worktree at $_gc_tmp/copy: git would not remove it"; return 0
+  fi
+  rmdir "$_gc_tmp" 2>/dev/null || true
 }
 # link(2) on exactly these two names. The `ln` command puts its file INSIDE a target that is a
 # directory or a link to one, and reports success; this fails on every target that exists.
@@ -901,7 +911,7 @@ if ! git merge-base --is-ancestor origin/SignalGrid_Alpha HEAD 2>/dev/null; then
   if git checkout -q --detach origin/SignalGrid_Alpha; then
     say "tick worktree moved to origin/SignalGrid_Alpha $(git rev-parse --short HEAD)"
   else
-    RESULT="failed: the tick worktree could not move to origin/SignalGrid_Alpha"
+    RESULT="failed: the tick worktree could not move to mainline"
     say "$RESULT"
     heartbeat
     exit 1
@@ -909,7 +919,7 @@ if ! git merge-base --is-ancestor origin/SignalGrid_Alpha HEAD 2>/dev/null; then
 fi
 
 if ! command -v pnpm >/dev/null 2>&1 || ! command -v node >/dev/null 2>&1; then
-  RESULT="skipped: pnpm/node not on PATH for launchd (edit PATH at the top of scripts/mac/lane-tick.sh)"
+  RESULT="skipped: pnpm or node not on PATH for launchd (edit PATH at the top of lane-tick.sh)"
   say "$RESULT"
   # This arm was the ONE early exit with no heartbeat, and it is the arm most
   # likely to fire under launchd (a minimal PATH is launchd's default). The cloud
@@ -988,7 +998,7 @@ if [ -z "$LOCK_SHA" ] || [ ! -f "$INSTALL_STAMP" ] || [ "$(cat "$INSTALL_STAMP" 
     printf '%s' "$LOCK_SHA" > "$INSTALL_STAMP"
     say "pnpm install --frozen-lockfile (lockfile moved)"
   else
-    RESULT="failed: pnpm install --frozen-lockfile (see ~/Library/Logs/signalgrid-lane-tick.log)"
+    RESULT="failed: pnpm install --frozen-lockfile (see signalgrid-lane-tick.log)"
     say "$RESULT"
     heartbeat
     exit 1
@@ -1112,12 +1122,12 @@ if [ -n "$(git status --porcelain -- artifacts/sim-results artifacts/live-eviden
       && git commit -q -m "Mac tick $STAMP: sim outcomes; objective loop: $LOOP_VERDICT" \
       && git push -q -u origin "$TICK_BRANCH"; then
       say "pushed $TICK_BRANCH (the cloud steward opens its PR within the hour)"
-      RESULT="$SIM_RESULT; changes on $TICK_BRANCH"
+      RESULT="$SIM_RESULT; changes on ${TICK_BRANCH#mac\/}"
       if command -v gh >/dev/null 2>&1; then
         gh pr create --base SignalGrid_Alpha --head "$TICK_BRANCH" --fill >/dev/null 2>&1 && say "opened the PR for $TICK_BRANCH"
       fi
     else
-      RESULT="failed: $SIM_RESULT; the $TICK_BRANCH commit/push chain broke — the cloud lane CANNOT see the changes; they are still in this checkout"
+      RESULT="failed: $SIM_RESULT; the ${TICK_BRANCH#mac\/} commit and push chain broke — the cloud lane CANNOT see the changes; they are still in this checkout"
       say "$RESULT"
       # The loop's own writes are put back so the next tick does not find a dirty
       # worktree and skip forever (a latched-off executor is the silent stall DR-054

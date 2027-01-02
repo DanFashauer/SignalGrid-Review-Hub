@@ -34,7 +34,7 @@ struct IdleLimit {
         self = IdleLimit()
     }
 
-    /// Someone touched the screen. Counts only within the limit: the first touch after it is
+    /// Someone touched the screen or typed. Counts only within the limit: the first touch after it is
     /// the next person's, and must not bring the session back. False means the session is over.
     mutating func touch(now: TimeInterval?) -> Bool {
         guard remaining(now: now) > 0 else { return false }

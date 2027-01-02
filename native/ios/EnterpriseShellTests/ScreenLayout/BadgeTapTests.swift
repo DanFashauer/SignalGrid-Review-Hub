@@ -86,6 +86,29 @@ final class BadgeTapTests: XCTestCase {
         XCTAssertEqual(manager.currentState, .lockedIdle)
     }
 
+    /// The reader throws a badge away when its Enter comes late, as on a busy phone.
+    func testBadgeWhoseEnterComesLateShowsItsMessage() async throws {
+        let reader = KeyboardWedgeBadgeReaderProvider()
+        reader.delegate = manager
+        reader.setup()
+        defer { reader.teardown() }
+        let screen = LockedIdleModel()
+
+        press(0x1E, "04A3F291")
+        try await Task.sleep(nanoseconds: 300_000_000)
+        XCTAssertNil(screen.message)
+        press(0x28, "\n")
+        try await expect("no message on the screen") { screen.message != nil }
+        XCTAssertEqual(manager.lastTapOutcome, "refused")
+        XCTAssertEqual(manager.currentState, .lockedIdle)
+
+        // Nothing of it is left for the next Enter.
+        screen.message = nil
+        press(0x28, "\n")
+        try await Task.sleep(nanoseconds: 300_000_000)
+        XCTAssertNil(screen.message)
+    }
+
     func testReaderThatLostItsConnectionIsNoRefusedBadge() async throws {
         let screen = LockedIdleModel()
         let reader = KeyboardWedgeBadgeReaderProvider()

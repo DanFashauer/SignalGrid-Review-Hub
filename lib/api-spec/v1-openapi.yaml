@@ -534,6 +534,17 @@ paths:
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
         "429": { $ref: "#/components/responses/TooManyRequests" }
+        "503":
+          description: >-
+            Manual sync of a live posture connector is refused with connector_unavailable.
+            The source is read at startup, and again only if SIGNALGRID_ESTATE_REFRESH_SECONDS is set (off by default).
+            This request changes no records, connector status, sync timestamp or sync-run history.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+              example:
+                error: connector_unavailable
+                message: A manual sync does not read the source. A live connector is read by the timed refresh.
 
   /v1/audit:
     get:

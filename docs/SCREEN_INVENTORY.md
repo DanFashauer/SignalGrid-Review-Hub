@@ -247,8 +247,8 @@ workflow; step 5 proves that second one reached the ledger.
    fail-closed "nothing fires" ending.
 5. **Back to Sessions, then Audit** (`Audit.tsx`, launch route). The host app's call
    is a second decision, not step 2's: workflow `clinical-session`, with its own
-   decision id. In Sessions it is one more row at the bottom (rows run oldest first
-   and the demo clock is fixed, so every row carries the same time). The api-server
+   decision id. In Sessions it is the new row at the top (rows run newest first;
+   the demo clock is fixed, so every row carries the same time). The api-server
    also mints a `clinical-session` row for this same nurse and iPad when it boots, so
    finding such a row proves nothing. Audit does prove it: read the banner's event
    count before step 4 and again after (the page refreshes every 30 seconds). When

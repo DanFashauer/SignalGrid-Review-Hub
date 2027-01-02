@@ -80,8 +80,8 @@ export function GridConfig() {
         </CardHeader>
         <CardContent className="space-y-1.5">
           {(cfg?.signals ?? []).map((s) => (
-            <div key={s.id} className="flex items-center justify-between gap-3 text-xs font-mono">
-              <span className="min-w-0 truncate"><span className="text-muted-foreground">{s.id}</span> · {s.name}</span>
+            <div key={s.id} className="flex flex-wrap items-center justify-between gap-x-3 text-xs font-mono">
+              <span className="min-w-0"><span className="text-muted-foreground">{s.id}</span> · {s.name}</span>
               <span className="shrink-0 flex items-center gap-2">
                 <span className="text-muted-foreground">{s.system}</span>
                 <span className={`uppercase ${Object.hasOwn(METHOD_STYLE, s.method) ? METHOD_STYLE[s.method] : "text-muted-foreground"}`}>{s.method.replace(/_/g, "-")}</span>
@@ -110,8 +110,8 @@ export function GridConfig() {
         </CardHeader>
         <CardContent className="space-y-1.5">
           {(cfg?.situations ?? []).map((s) => (
-            <div key={s.id} className="flex items-center justify-between gap-3 text-xs font-mono">
-              <span className="min-w-0 truncate">{s.label}</span>
+            <div key={s.id} className="flex flex-wrap items-center justify-between gap-x-3 text-xs font-mono">
+              <span className="min-w-0">{s.label}</span>
               <span className="shrink-0 text-muted-foreground">→ {s.workflowId}</span>
             </div>
           ))}
@@ -128,8 +128,8 @@ export function GridConfig() {
 function WorkflowRow({ w }: { w: GridConfigWorkflow }) {
   return (
     <div className="border-b border-border/30 last:border-0 pb-3 last:pb-0 space-y-1.5">
-      <div className="flex items-center justify-between gap-3 text-xs font-mono">
-        <span className="min-w-0 truncate"><span className="text-muted-foreground">{w.id}</span> · {w.name}</span>
+      <div className="flex flex-wrap items-center justify-between gap-x-3 text-xs font-mono">
+        <span className="min-w-0"><span className="text-muted-foreground">{w.id}</span> · {w.name}</span>
         <span className="shrink-0 text-muted-foreground uppercase">{w.severityOnBreak} · {w.supportTeam}</span>
       </div>
       <div className="flex flex-wrap gap-x-4 gap-y-0.5 pl-1 text-[0.62rem] font-mono">

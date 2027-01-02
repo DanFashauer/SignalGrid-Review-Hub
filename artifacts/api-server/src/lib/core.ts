@@ -236,6 +236,7 @@ async function buildCore(): Promise<{ core: SignalGridCore; estate: EstateRead |
   const resolution = resolveGraphPostureConnector({
     ...process.env,
     GRAPH_ACCESS_TOKEN: outboundSecret("GRAPH_ACCESS_TOKEN"),
+    GRAPH_CLIENT_SECRET: outboundSecret("GRAPH_CLIENT_SECRET"),
   });
   // Returned for the refresh loop: the SAME resolved connector and the SAME clock, so
   // a later pass reads from the source this process booted against rather than
@@ -265,7 +266,7 @@ async function buildCore(): Promise<{ core: SignalGridCore; estate: EstateRead |
           mode: resolution.mode,
           sourceDescription,
           permissionScope: "User.Read.All, DeviceManagementManagedDevices.Read.All, IdentityRiskyUser.Read.All (read-only)",
-          credentialRef: resolution.mode === "live" ? "env:GRAPH_ACCESS_TOKEN" : "fixture:no-credential",
+          credentialRef: resolution.mode === "live" ? resolution.credentialRef : "fixture:no-credential",
         },
       },
       storeOptions,

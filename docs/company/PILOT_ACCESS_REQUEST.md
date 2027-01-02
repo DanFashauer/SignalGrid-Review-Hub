@@ -100,11 +100,10 @@ Ending the pilot does not delete the decision records made up to that point, for
 
 ## 7. Open points for the owner
 
-1. **Token renewal.** The connector takes one access token when the server starts and never renews it. Microsoft gives
-   an access token a default lifetime of 60 to 90 minutes
-   ([Access tokens](https://learn.microsoft.com/en-us/entra/identity-platform/access-tokens)), so a pilot of 30 to 45
-   days needs an answer that the code does not have yet. Settle this before anyone receives the page. The answer
-   replaces the second paragraph of section 1.
+1. **Token renewal.** The server can now sign in to Microsoft as an application and renew its own token
+   ([`DEPLOYMENT.md`](../DEPLOYMENT.md), `GRAPH_TENANT_ID`). That has been run against stand-ins for Microsoft's
+   servers, not yet against a real tenant. Before anyone receives the page, run it against one, and settle how the
+   customer hands over the client secret. The answer replaces the second paragraph of section 1.
 2. **Is the risky-user permission worth asking for now?** Yes, if the pilot has to show `allow`. A person whose risk is
    medium, high, hidden or not read gets `step_up` on every device. Microsoft requires a Microsoft Entra ID P2 license
    for that list, so ask before the pilot whether the customer has it.
@@ -133,7 +132,7 @@ Ending the pilot does not delete the decision records made up to that point, for
 | Top | An access-decision service; an app asks before a sensitive action | [`POSITIONING.md`](../POSITIONING.md) § 2 |
 | 1 | 30 to 45 days, no writes, "blocks nothing" | [`PILOT_PACKAGE.md`](../PILOT_PACKAGE.md) "What you get" and "How organizations run it" |
 | 1 | Three reads: devices, users, risky users | [`MICROSOFT_GRAPH_PERMISSION_BOUNDARY.md`](../connectors/MICROSOFT_GRAPH_PERMISSION_BOUNDARY.md) "What the connector reads" |
-| 1, 7 | One token, taken at start, never renewed | [`index.ts`](../../lib/integrations/src/integrations/graph/index.ts), `GRAPH_ACCESS_TOKEN`; [`posture-connector.ts`](../../lib/integrations/src/integrations/graph/posture-connector.ts), `accessToken` |
+| 1, 7 | One token taken at start and never renewed, or an application sign-in that renews its own | [`index.ts`](../../lib/integrations/src/integrations/graph/index.ts), `resolveGraphPostureConnector`; [`client-credential.ts`](../../lib/integrations/src/integrations/graph/client-credential.ts) |
 | 2 | The three permission names and what each one reads | [`MICROSOFT_GRAPH_PERMISSION_BOUNDARY.md`](../connectors/MICROSOFT_GRAPH_PERMISSION_BOUNDARY.md) "Scopes to grant" |
 | 2 | They are application permissions | [`permissions.json`](../../artifacts/lab-collections/microsoft-graph/permissions.json), `application` |
 | 2 | Compliance, managed state, last check-in, account state and user risk reach the decision | [`estate.ts`](../../lib/integrations/src/integrations/graph/estate.ts), `toEstateSubjects` |

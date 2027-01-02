@@ -112,8 +112,8 @@ services:
       SIGNALGRID_ESTATE_OWNER_TOKEN:
       SIGNALGRID_ESTATE_OPERATOR_TOKEN:
       GRAPH_ACCESS_TOKEN:
-      # Reserved for future Graph client credentials; none of these settings is read yet.
-      # Passing them through does not activate that flow. Both secrets stay key-only.
+      # The server's own Microsoft sign-in, instead of GRAPH_ACCESS_TOKEN: set all three or none.
+      # Only some of them set ⇒ refuses to boot. Both secrets stay key-only.
       GRAPH_TENANT_ID: ${GRAPH_TENANT_ID:-}
       GRAPH_CLIENT_ID: ${GRAPH_CLIENT_ID:-}
       GRAPH_CLIENT_SECRET:

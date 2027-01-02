@@ -3784,6 +3784,39 @@ async function run() {
       await new Promise((r) => graphStub.close(r));
     }
 
+    // ── Its own Microsoft sign-in: three settings instead of a fixed token ───
+    // Both Microsoft hosts are answered inside the server's own process, so nothing leaves this machine.
+    {
+      const PORT17 = await freePort();
+      const pretend = `globalThis.fetch = async (url, init = {}) => {
+        const at = new URL(url);
+        const json = (body, status = 200) => new Response(JSON.stringify(body), { status });
+        const token = "e30." + Buffer.from(JSON.stringify({ roles: ["User.Read.All"] })).toString("base64url") + ".x";
+        if (at.host === "login.microsoftonline.com" && init.method === "POST" && String(init.body).includes("client_secret=made-up-secret"))
+          return json({ access_token: token, expires_in: 3600, token_type: "Bearer" });
+        if (at.host !== "graph.microsoft.com" || init.headers.authorization !== "Bearer " + token) return json({}, 401);
+        return json({ value: at.pathname.endsWith("/managedDevices") ? [{ id: "renewed-device", userId: "u1", complianceState: "compliant", managementState: "managed" }]
+          : at.pathname.endsWith("/users") ? [{ id: "u1", userPrincipalName: "u1@example.test", accountEnabled: true }] : [] });
+      };`;
+      const startSignedIn = (extra = {}) => spawn("node", ["--import", `data:text/javascript,${encodeURIComponent(pretend)}`, serverEntry], {
+        env: estateEnv({ PORT: String(PORT17), SIGNALGRID_TIER: "beta", SIGNALGRID_LIVE_INTEGRATIONS: "true",
+          GRAPH_TENANT_ID: "tenant.example.test", GRAPH_CLIENT_ID: "made-up-app", GRAPH_CLIENT_SECRET: "made-up-secret", ...extra }),
+        stdio: ["ignore", "ignore", "ignore"],
+      });
+      const signedIn = startSignedIn();
+      try {
+        check("estate own sign-in: the server starts without a fixed token", await waitReady(PORT17));
+        const shown = await fetch(`http://localhost:${PORT17}/api/v1/connectors`, { headers: { authorization: `Bearer ${ESTATE_OWNER}` } }).then((r) => r.text());
+        check("estate own sign-in: the connector is live and healthy, and the secret is not in the answer",
+          JSON.parse(shown).connectors?.[0]?.mode === "live" && JSON.parse(shown).connectors[0].status === "healthy" && !shown.includes("made-up-secret"));
+      } finally {
+        signedIn.kill("SIGTERM");
+        await exitOf(signedIn);
+      }
+      const ended = await exitOf(startSignedIn({ GRAPH_CLIENT_ID: "" }));
+      check(`estate own sign-in: one of the three left empty refuses to start instead of using demo data (got ${ended})`, ended !== "still-running" && ended !== 0);
+    }
+
     // ── The TIER GATE, asserted by a stub that must stay untouched ───────────
     //
     // The image can now read live. The other half of that sentence is what it will

@@ -22,6 +22,7 @@
 import { createServer, type Server } from "node:http";
 import { AddressInfo } from "node:net";
 import { GraphPostureConnector, type GraphTransport, type GraphRequest, type GraphHttpResponse } from "@workspace/integrations/graph";
+import { createGraphClientCredentialTokenFetcher, graphTokenTransport } from "@workspace/integrations/graph";
 
 let passed = 0;
 const failures: string[] = [];
@@ -224,6 +225,42 @@ async function main(): Promise<void> {
     noValueCode === "bad_response",
     `code=${noValueCode}`,
   );
+
+  // ── 6. The real token request: never redirected, and ended at its time limit ──
+  {
+    const seen: string[] = [];
+    let answer: "ok" | "redirect" | "hang" = "ok";
+    let hungUp = (): void => undefined;
+    const ended = new Promise<boolean>((done) => { hungUp = () => done(true); });
+    const signIn = createServer((req, res) => {
+      let body = "";
+      req.on("data", (part) => { body += String(part); });
+      req.on("end", () => {
+        seen.push(`${req.method} ${req.url} ${new URLSearchParams(body).get("grant_type")}`);
+        if (answer === "redirect" && req.url === "/token") { res.writeHead(307, { location: "/elsewhere" }).end(); return; }
+        if (answer === "hang") { res.on("close", hungUp); return; }
+        res.writeHead(200, { "content-type": "application/json" });
+        res.end(JSON.stringify({ access_token: "issued", expires_in: 3600, token_type: "Bearer" }));
+      });
+    });
+    await new Promise<void>((done) => signIn.listen(0, "127.0.0.1", done));
+    const url = `http://127.0.0.1:${(signIn.address() as AddressInfo).port}/token`;
+    const ask = (limit?: number) => createGraphClientCredentialTokenFetcher(
+      { tenantId: "tenant.example.test", clientId: "fixture-client", clientSecret: "fixture-secret" },
+      (req) => graphTokenTransport({ ...req, url }), limit)().then((t) => t.accessToken, (e) => (e as { code?: string }).code);
+    check("the real token request reaches the sign-in address as one form POST",
+      (await ask()) === "issued" && seen.join() === "POST /token client_credentials", seen.join());
+    answer = "redirect";
+    seen.length = 0;
+    check("a redirected token request fails, and the credential never travels on",
+      (await ask()) === "auth_failed" && seen.length === 1, seen.join());
+    answer = "hang";
+    check("a token request without an answer fails at its time limit", (await ask(200)) === "auth_failed");
+    check("and its connection is closed, not left open",
+      await Promise.race([ended, new Promise<boolean>((done) => setTimeout(() => done(false), 5000))]));
+    signIn.closeAllConnections();
+    signIn.close();
+  }
 
   server.close();
 

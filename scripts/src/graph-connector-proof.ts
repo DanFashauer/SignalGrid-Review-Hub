@@ -1025,6 +1025,77 @@ if (typeof createGraphClientCredentialTokenFetcher === "function") {
   }
 }
 
+// The same settings through the resolver: a live deployment renews its own token.
+{
+  const env = {
+    SIGNALGRID_TIER: "prod", SIGNALGRID_LIVE_INTEGRATIONS: "true",
+    GRAPH_TENANT_ID: "tenant.example.test", GRAPH_CLIENT_ID: "fixture-client", GRAPH_CLIENT_SECRET: "fixture-secret",
+  };
+  const jwt = (claims: unknown): string => `e30.${Buffer.from(JSON.stringify(claims)).toString("base64url")}.unsigned`;
+  const READ_ROLES = ["User.Read.All", "DeviceManagementManagedDevices.Read.All", "IdentityRiskyUser.Read.All"];
+  const start = (token: string, overrides: NodeJS.ProcessEnv = {}) => {
+    const seen = { now: 0, signIns: 0, reads: 0 };
+    const graph = createMockGraphTransport({ users: fixture.users, devices: fixture.devices, riskyUsers: fixture.riskyUsers,
+      expectedToken: token, pageSize: 2, baseUrl: BASE_URL });
+    const resolution = resolveGraphPostureConnector({ ...env, ...overrides }, (req) => { seen.reads += 1; return graph(req); }, {
+      now: () => seen.now,
+      tokenTransport: async () => {
+        seen.signIns += 1;
+        return { status: 200, ok: true, json: async () => ({ access_token: token, expires_in: 3600, token_type: "Bearer" }) };
+      },
+    });
+    return { seen, resolution };
+  };
+  const refusal = (overrides: NodeJS.ProcessEnv): string => {
+    try { start("unused", overrides); return ""; } catch (err) { return err instanceof GraphConnectorError ? err.message : "other"; }
+  };
+
+  const { seen, resolution } = start(jwt({ roles: READ_ROLES }));
+  check("client credentials: the live gate opens without a fixed token, and nothing is sent before the first read",
+    resolution.mode === "live" && seen.signIns === 0 && seen.reads === 0);
+  check("client credentials: the connector names the setting, never its value",
+    resolution.mode === "live" && resolution.credentialRef === "env:GRAPH_CLIENT_SECRET");
+  const first = await resolution.connector.fetchPosture(OBSERVED_AT);
+  const again = await resolution.connector.fetchPosture(OBSERVED_AT);
+  check("client credentials: two reads inside the lifetime use one sign-in and return every device",
+    seen.signIns === 1 && first.length === fixture.devices.length && again.length === fixture.devices.length);
+  seen.now = 2 * 3_600_000;
+  const later = await resolution.connector.fetchPosture(OBSERVED_AT);
+  check("client credentials: a read two hours later signs in again and returns every device",
+    seen.signIns === 2 && later.length === fixture.devices.length);
+
+  for (const roles of [[...READ_ROLES, "User.ReadWrite.All"], [...READ_ROLES, "Mail.Send"], [...READ_ROLES, "Sites.Selected"],
+    [...READ_ROLES, "DeviceManagementManagedDevices.PrivilegedOperations.All"], [], undefined, "User.Read.All", [null]]) {
+    const over = start(jwt({ roles }));
+    let code = "";
+    try { await over.resolution.connector.fetchPosture(OBSERVED_AT); } catch (err) { code = err instanceof GraphConnectorError ? err.code : "other"; }
+    check(`client credentials: a token with permissions ${JSON.stringify(roles)} is refused before any read`, code === "auth_failed" && over.seen.reads === 0);
+  }
+  for (const token of ["opaque", "a.b.c", `e30.${Buffer.from("null").toString("base64url")}.x`]) {
+    const over = start(token);
+    let code = "";
+    try { await over.resolution.connector.fetchPosture(OBSERVED_AT); } catch (err) { code = err instanceof GraphConnectorError ? err.code : "other"; }
+    check("client credentials: a token whose permissions cannot be read is refused before any read", code === "auth_failed" && over.seen.reads === 0);
+  }
+
+  for (const name of ["GRAPH_TENANT_ID", "GRAPH_CLIENT_ID", "GRAPH_CLIENT_SECRET"]) {
+    for (const value of [undefined, " "]) {
+      const said = refusal({ [name]: value });
+      check(`client credentials: ${name} left ${value === undefined ? "out" : "blank"} refuses instead of starting on demo data, and is named`,
+        said.includes(name) && !said.includes("fixture-"));
+    }
+  }
+  check("client credentials: a fixed token beside them is refused", refusal({ GRAPH_ACCESS_TOKEN: "t" }).includes("keep one"));
+  for (const GRAPH_BASE_URL of ["https://graph.microsoft.us/v1.0", "http://graph.microsoft.com/v1.0", "https://graph.microsoft.com.evil.test/v1.0",
+    "https://graph.microsoft.com@evil.test/v1.0", "http://127.0.0.1:9"]) {
+    check(`client credentials: GRAPH_BASE_URL ${GRAPH_BASE_URL} is refused`, refusal({ GRAPH_BASE_URL }).includes("GRAPH_BASE_URL"));
+  }
+  check("client credentials: Microsoft's own host is accepted", refusal({ GRAPH_BASE_URL: BASE_URL }) === "");
+  const dev = start("unused", { SIGNALGRID_TIER: "dev" });
+  await dev.resolution.connector.fetchPosture(OBSERVED_AT);
+  check("client credentials: a dev tier stays on demo data and sends nothing", dev.resolution.mode === "fixture" && dev.seen.signIns === 0 && dev.seen.reads === 0);
+}
+
 const total = passed + failures.length;
 console.log(`summary=${failures.length === 0 ? "pass" : "fail"} (${passed}/${total})`);
 if (failures.length > 0) {

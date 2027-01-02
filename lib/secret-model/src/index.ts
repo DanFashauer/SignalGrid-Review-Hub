@@ -79,6 +79,11 @@ export const REGISTRY: readonly SecretSpec[] = [
     direction: "outbound",
     purpose: "Read-only Microsoft Graph token the estate posture read presents.",
   },
+  {
+    name: "GRAPH_CLIENT_SECRET",
+    direction: "outbound",
+    purpose: "Client secret the estate posture read renews its Microsoft Graph token with.",
+  },
 ];
 
 const BY_NAME = new Map(REGISTRY.map((s) => [s.name, s]));

@@ -50,8 +50,9 @@ clients in one copy is not something we offer.
 
 - **One console for all your clients.** A key opens one client's decisions, so there is no view across clients.
 - **Delegated partner access.** SignalGrid has no support for reaching a client through your own Microsoft partner
-  rights. It takes one Microsoft access token when it starts, for one client.
-- **Token renewal.** It does not renew that token. How it stays valid for a whole pilot must be agreed first.
+  rights. It uses one Microsoft credential, for one client.
+- **Token renewal.** It can renew its own token through an application sign-in. That has not been run against a real
+  tenant yet, and how the client hands over the secret must be agreed first.
 - **Billing.** Nothing in SignalGrid bills you or your clients. The price after the pilot is not decided.
 - **A partner program.** There is no program, no agreement and no partner.
 
@@ -105,7 +106,7 @@ For which one client would you most like to know how old each "compliant" answer
 | No penetration test | [`ROLE_ACTIVATION_MATRIX.md`](ROLE_ACTIVATION_MATRIX.md), row "Offensive security specialist" |
 | One running copy holds one client | [`core.ts`](../../artifacts/api-server/src/lib/core.ts), `estateSpecFromEnv`: one `SIGNALGRID_ESTATE_TENANT`; [`estate.ts`](../../lib/signalgrid-core/src/estate.ts), `EstateSpec` |
 | A key opens one client's decisions | [`v1.ts`](../../artifacts/api-server/src/routes/v1.ts), `GET /v1/decisions`: the tenant comes from the key |
-| One Microsoft token, taken at start, never renewed; no delegated partner access | [`graph/index.ts`](../../lib/integrations/src/integrations/graph/index.ts), `GRAPH_ACCESS_TOKEN`; [`PILOT_ACCESS_REQUEST.md`](PILOT_ACCESS_REQUEST.md), "Token renewal" |
+| One Microsoft credential, for one tenant; no delegated partner access | [`graph/index.ts`](../../lib/integrations/src/integrations/graph/index.ts), `resolveGraphPostureConnector`; [`PILOT_ACCESS_REQUEST.md`](PILOT_ACCESS_REQUEST.md), "Token renewal" |
 | No billing | [`launch-profile.mjs`](../../scripts/launch-profile.mjs): its full list of API paths and apps has none for billing |
 | Price after the pilot not decided | [`PILOT_PACKAGE.md`](../PILOT_PACKAGE.md), "What it costs you" |
 | No partner program, agreement or partner | [`ROLE_ACTIVATION_MATRIX.md`](ROLE_ACTIVATION_MATRIX.md), row "Channel lead" |

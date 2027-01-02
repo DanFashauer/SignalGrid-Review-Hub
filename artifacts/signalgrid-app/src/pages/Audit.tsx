@@ -141,7 +141,7 @@ export function Audit() {
                     <TableCell>
                       <Badge variant="secondary" className="font-mono text-xs">{e.type}</Badge>
                     </TableCell>
-                    <TableCell className="font-mono text-xs truncate max-w-[140px]" title={e.actor}>{e.actor}</TableCell>
+                    <TableCell className="font-mono text-xs break-all max-w-[140px]" title={e.actor}>{e.actor}</TableCell>
                     <TableCell className="font-mono text-xs break-words max-w-[380px]">{e.summary}</TableCell>
                     <TableCell className="font-mono text-xs text-right text-muted-foreground">{formatDate(e.recordedAt)}</TableCell>
                     <TableCell className="font-mono text-[10px] text-right text-muted-foreground truncate max-w-[120px]" title={e.digest}>

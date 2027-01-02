@@ -246,10 +246,11 @@ async function main() {
     };
     try {
       delete process.env.PGSERVICE;
-      const split = passwordOutOfUrl("postgres://sg:a%40%7C%0A@db:5432/x?sslmode=require");
+      const split = passwordOutOfUrl("postgres://sg:a%40%7C@db:5432/x?sslmode=require");
       check(
         "an encoded password is decoded, and the rest of the address is untouched",
-        split.url === "postgres://sg@db:5432/x?sslmode=require" && split.env.PGPASSWORD === "a@|\n",
+        split.url === "postgres://sg@db:5432/x?sslmode=require" && split.env.PGPASSWORD === "a@|" &&
+          passwordOutOfUrl("postgres://sg:%0A@db/x").env.PGPASSWORD === "\n",
       );
       const param = passwordOutOfUrl("postgresql://sg@/x?host=%2Frun%2Fpg&password=p%2Bq");
       check(

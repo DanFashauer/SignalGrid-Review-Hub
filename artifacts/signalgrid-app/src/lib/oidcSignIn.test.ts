@@ -172,3 +172,19 @@ test("an endpoint that is not https is refused, except http on localhost", () =>
     assert.doesNotThrow(() => make(local, local));
   }
 });
+
+test("the token is handed over once, with its end, and no copy stays", async () => {
+  const h = harness();
+  assert.equal(h.signIn.take(), null);
+  await h.signIn.finish(await h.begin());
+  assert.deepEqual(h.signIn.take(), { token: TOKEN, endsAt: 61_000 });
+  assert.equal(h.signIn.tokenSource(), null);
+  assert.equal(h.signIn.take(), null);
+});
+
+test("a token that has run out is not handed over", async () => {
+  const h = harness();
+  await h.signIn.finish(await h.begin());
+  h.clock.now = 61_000;
+  assert.equal(h.signIn.take(), null);
+});

@@ -1,8 +1,7 @@
 /**
  * Browser sign-in by authorization code with PKCE S256
- * (`docs/AUTHENTICATION_AND_CREDENTIAL_ARCHITECTURE.md`). No UI, and nothing in
- * the console calls it yet: the sign-in screen, the callback route and the
- * provider settings are still to be wired.
+ * (`docs/AUTHENTICATION_AND_CREDENTIAL_ARCHITECTURE.md`). No UI: the console calls
+ * it from `companySignIn.ts`.
  *
  * The access token is kept in memory only, until it expires. No refresh token is
  * requested or kept. The API stays the only judge of the token: nothing here
@@ -56,7 +55,7 @@ function base64url(bytes: Uint8Array): string {
   return btoa(String.fromCharCode(...bytes)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
 }
 
-function requireHttps(endpoint: string): void {
+export function requireHttps(endpoint: string): void {
   let url: URL;
   try {
     url = new URL(endpoint);
@@ -147,6 +146,14 @@ export function createOidcSignIn(config: OidcConfig, deps: OidcDeps) {
     held = { token: access_token, expiresAt: issuedAt + expires_in * 1000 };
   }
 
+  /** Hands over the access token and its end (milliseconds since the epoch), once: no copy stays here. */
+  function take(): { token: string; endsAt: number } | null {
+    const token = tokenSource();
+    const endsAt = held?.expiresAt;
+    held = null;
+    return token === null || endsAt === undefined ? null : { token, endsAt };
+  }
+
   /** Fits `setV1TokenSource`: the access token until it expires, then null. */
   function tokenSource(): string | null {
     // Written so that an unreadable clock (NaN) drops the token.
@@ -154,5 +161,5 @@ export function createOidcSignIn(config: OidcConfig, deps: OidcDeps) {
     return held?.token ?? null;
   }
 
-  return { start, finish, tokenSource };
+  return { start, finish, tokenSource, take };
 }

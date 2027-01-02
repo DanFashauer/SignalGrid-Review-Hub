@@ -114,7 +114,7 @@ part an attacker writes.
 | `PERIPHERAL_ACCESS_TOKEN` | Read-only token for the removable-media/peripheral-control connector. | unset (fixture mode) |
 | `DLP_ACCESS_TOKEN` | Read-only token for the data-protection/DLP posture connector. | unset (fixture mode) |
 
-**The operator console has its own profile, fixed when it is built.** `VITE_SIGNALGRID_PRODUCT_PROFILE` is read by `artifacts/signalgrid-app/vite.config.ts`, not by the server. Unset builds the review-demo console. `shared-device-gateway` builds one without the demo keys: it opens on "Connect to your server" and shows its pages only after the server accepted an access token. The token stays in the tab's memory and is gone after a reload or Disconnect. This is for setup and test; the console has no company sign-in yet. The server decides which tokens it takes: an estate owner or operator token on its default profile, and only a token from the configured identity provider when `SIGNALGRID_PRODUCT_PROFILE=shared-device-gateway`. `Dockerfile.web` sets no profile, so its console is the review-demo one.
+**The operator console has its own profile, fixed when it is built.** `VITE_SIGNALGRID_PRODUCT_PROFILE` is read by `artifacts/signalgrid-app/vite.config.ts`, not by the server. Unset builds the review-demo console. `shared-device-gateway` builds one without the demo keys: it opens on "Connect to your server" and shows its pages only after the server accepted an access token. The token stays in the tab's memory and is gone after a reload or Disconnect. A typed token is for setup and test; for company sign-in see "Company sign-in for the console" below. The server decides which tokens it takes: an estate owner or operator token on its default profile, and only a token from the configured identity provider when `SIGNALGRID_PRODUCT_PROFILE=shared-device-gateway`. `Dockerfile.web` sets no profile, so its console is the review-demo one.
 
 **`GRAPH_ACCESS_TOKEN` is now one of the served decision path's inputs; the other nine `*_ACCESS_TOKEN` rows are still library surfaces.** The sentence here used to say the server imported `@workspace/integrations` at all — measured 2026-09-06, and true then. It stopped being true on 2026-09-18: `artifacts/api-server/src/lib/core.ts` imports `@workspace/integrations/graph` and `SIGNALGRID_CORE=estate` reads posture through `resolveGraphPostureConnector`, at boot and on every `SIGNALGRID_ESTATE_REFRESH_SECONDS` pass. Re-measured 2026-09-18:
 
@@ -137,6 +137,21 @@ keeps using the public-safe demo bearer keys and nothing here runs; a blank
 `OIDC_ISSUER` beside any other non-blank OIDC var is a misconfiguration and the
 server refuses to boot rather than fall back to demo keys. Wiring it to a
 real Entra/Okta/Auth0 tenant is a one-time configuration step, no code change.
+
+### Company sign-in for the console
+
+A console built with the gateway profile and these four settings opens on "Sign in with your company account" and has no token field. They are read when the console is built, not by the server, and end up readable in its files, so none of them may be a secret.
+
+| Setting | Value |
+| --- | --- |
+| `VITE_OIDC_AUTHORIZATION_ENDPOINT` | The provider's `authorization_endpoint`, https |
+| `VITE_OIDC_TOKEN_ENDPOINT` | The provider's `token_endpoint`, https |
+| `VITE_OIDC_CLIENT_ID` | The console's client id, registered as a public client without a secret |
+| `VITE_OIDC_SCOPE` | The scopes that give an access token for the audience in `OIDC_AUDIENCE` |
+
+All four or none: a part of them stops the build, and so does a full set without `VITE_SIGNALGRID_PRODUCT_PROFILE=shared-device-gateway`. At the provider, register the console's address followed by `sign-in` as redirect address (for example `https://console.example.com/sign-in`), as the kind for browser apps: the provider's token endpoint has to allow requests from the console's origin. The web server must answer that address with the console's `index.html`.
+
+The console uses the authorization code flow with PKCE S256. The access token stays in the tab's memory: a reload, Disconnect or its end closes the console, and there is no refresh token. Disconnect does not sign the person out at the provider. A session held by the server, which `docs/AUTHENTICATION_AND_CREDENTIAL_ARCHITECTURE.md` prefers, is not built. The browser test `scripts/src/e2e/company-sign-in.spec.ts` runs this against a stand-in provider; no real company's provider has been tried.
 
 ## Read-only Microsoft Graph connector — gated, and WIRED
 

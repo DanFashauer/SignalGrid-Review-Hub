@@ -18,6 +18,11 @@ interface ImportMetaEnv {
    * the app origin in `CORS_ALLOWED_ORIGINS`.
    */
   readonly VITE_API_BASE_URL?: string;
+  /** Company sign-in of the gateway console: all four or none. See src/lib/signInSettings.ts. */
+  readonly VITE_OIDC_AUTHORIZATION_ENDPOINT?: string;
+  readonly VITE_OIDC_TOKEN_ENDPOINT?: string;
+  readonly VITE_OIDC_CLIENT_ID?: string;
+  readonly VITE_OIDC_SCOPE?: string;
 }
 
 interface ImportMeta {

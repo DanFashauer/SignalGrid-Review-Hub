@@ -19,7 +19,7 @@ after(() => {
   globalThis.fetch = realFetch;
 });
 
-const { createConnection } = await import("./connection.ts");
+const { COMPANY_TEXT, createConnection, TOKEN_TEXT } = await import("./connection.ts");
 const { getAuditV1, listDecisionsV1, setV1TokenSource, V1NotSignedInError } = await import("./v1.ts");
 
 const TOKEN = "a-token-only-this-test-knows";
@@ -179,4 +179,57 @@ test("a server that repeats the bearer in its refusal does not put it in the err
   await connection.connect(TOKEN);
   reply = () => json({ message: `cannot read Bearer ${TOKEN}` }, 500);
   await assert.rejects(listDecisionsV1(), (error: Error) => !error.message.includes(TOKEN) && /\[token\]/.test(error.message));
+});
+
+test("a grant with an end closes the console at that moment, and not before", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  let now = 1_000;
+  const connection = createConnection({ now: () => now, texts: COMPANY_TEXT });
+  await connection.connectWith({ token: TOKEN, endsAt: now + 90_000 });
+  assert.equal(connection.getState().kind, "open");
+  now += 60_000;
+  t.mock.timers.tick(60_000);
+  assert.equal(connection.getState().kind, "open");
+  await listDecisionsV1();
+  // The clock can jump, as after sleep: no call goes out with a token that has run out.
+  now += 30_000;
+  const before = calls.length;
+  await assert.rejects(listDecisionsV1(), V1NotSignedInError);
+  assert.equal(calls.length, before);
+  t.mock.timers.tick(30_000);
+  assert.deepEqual(connection.getState(), { kind: "closed", error: COMPANY_TEXT.ended });
+});
+
+test("a grant that ran out while the server was asked, or whose end cannot be read, opens nothing", async () => {
+  for (const endsAt of [1_000, 0, NaN]) {
+    const connection = createConnection({ now: () => 1_000 });
+    await connection.connectWith({ token: TOKEN, endsAt });
+    assert.deepEqual(connection.getState(), { kind: "closed", error: TOKEN_TEXT.ended });
+    await assert.rejects(listDecisionsV1(), V1NotSignedInError);
+  }
+});
+
+test("the end of one session does not close the next one", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  let now = 0;
+  const connection = createConnection({ now: () => now });
+  await connection.connectWith({ token: TOKEN, endsAt: 10_000 });
+  await connection.connectWith({ token: TOKEN, endsAt: 50_000 });
+  now = 10_000;
+  t.mock.timers.tick(10_000);
+  assert.equal(connection.getState().kind, "open");
+});
+
+test("a grant that never came shows a fixed text, never the reason that was thrown", async () => {
+  const connection = createConnection({ texts: COMPANY_TEXT });
+  await connection.connectWith(() => Promise.reject(new Error(`no ${TOKEN}`)));
+  assert.deepEqual(connection.getState(), { kind: "closed", error: COMPANY_TEXT.noGrant });
+  assert.deepEqual(calls, []);
+});
+
+test("no text of the company sign-in speaks of a token, and none is left out", () => {
+  for (const [name, text] of Object.entries(COMPANY_TEXT)) {
+    if (name === "empty") continue; // for the token field only
+    assert.doesNotMatch(text, /token/i, name);
+  }
 });

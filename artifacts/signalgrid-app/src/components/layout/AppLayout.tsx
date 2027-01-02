@@ -134,6 +134,7 @@ export function AppLayout({ children }: { children: React.ReactNode }) {
   const [location] = useLocation();
   const { data: health, isError: healthUnreachable } = useHealthCheck();
   const refreshFailed = useRefreshFailed();
+  React.useEffect(() => { document.title = pageTitle(location); }, [location]);
   const isHealthy = health?.status === "ok";
 
   return (
@@ -183,6 +184,25 @@ function useRefreshFailed(): boolean {
     React.useCallback((onChange: () => void) => cache.subscribe(onChange), [cache]),
     () => cache.findAll({ type: "active" }).some((q) => q.state.status === "error" && q.state.data !== undefined),
   );
+}
+
+// The names that the Settings page gives the pages it links to.
+const SETTINGS_TITLES: Record<string, string> = {
+  "/connectors/setup": "Sources & connectors",
+  "/integrations": "Integrations",
+  "/fleet": "Fleet & tenants",
+  "/status": "Assurance",
+  "/audit": "Audit",
+};
+
+// The browser tab, history and a screen reader name the open page by this title.
+function pageTitle(location: string): string {
+  const current = currentHref(location);
+  const label =
+    [...LAUNCH_NAV, ...PREVIEW_NAV, ...GRID_NAV].find((e) => e.href === current)?.label ??
+    SETTINGS_TITLES[location] ??
+    (location.startsWith("/integrations/") ? SETTINGS_TITLES["/integrations"] : undefined);
+  return label ? `${label} — SignalGrid` : "SignalGrid — Operator Dashboard";
 }
 
 // One current entry across all three lists: of those that match, the longest

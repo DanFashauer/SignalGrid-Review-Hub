@@ -732,28 +732,88 @@ JS
 # checked out at …"), which is the person's next move after parking. Nothing here
 # is pushed from a branch except the mac/tick-<stamp> result branches (step d).
 # TICK_WT was derived from the canonical main worktree, not a version path.
+# The launch-claims gate rewrites its two count files when a count drops, and exits 0. Left
+# here by an earlier tick, they made every later tick skip as "dirty too" (#1502). They are
+# put back only on proof: nothing else is changed, nothing is staged, and the gate of the
+# bound source, run in a throwaway clone of this HEAD, writes the same bytes. Anything else
+# still stops the tick. Another process may write at any moment, so no step overwrites: the
+# file is moved aside in one rename, what was moved is what gets compared, and
+# `sg_link_exact` puts a file in place only where nothing is. The index is never touched.
+# Only these two files: docs/agent/launch-claims-docs-ceiling.json and
+# docs/agent/launch-claims-retired-labels-ceiling.json
+sg_put_back_gate_counts() {
+  local _gc_dirty _gc_sha _gc_git _gc_tmp _gc_kept _gc_file
+  _gc_dirty="$(git -C "$TICK_WT" status --porcelain 8<&-)" || return 0
+  [ -n "$_gc_dirty" ] || return 0
+  if printf '%s\n' "$_gc_dirty" | grep -qvxE ' M docs/agent/launch-claims-(docs|retired-labels)-ceiling\.json'; then return 0; fi
+  if [ "${DRY:-0}" != "0" ]; then say "dry-run: would check whether the count files are the work of the launch-claims gate"; return 0; fi
+  _gc_sha="$(git -C "$TICK_WT" rev-parse HEAD 8<&-)" || return 0
+  _gc_git="$(git -C "$TICK_WT" rev-parse --absolute-git-dir 8<&-)" || return 0
+  _gc_tmp="$(mktemp -d "${TMPDIR:-/tmp}/sg-gate-counts.XXXXXX")" || return 0
+  if git clone -q --shared "$TICK_WT" "$_gc_tmp/copy" >/dev/null 2>&1 8<&- \
+    && sg_run_bounded 120 bash -c 'cd "$1" && exec node "$2"' _ "$_gc_tmp/copy" "$EXECUTION_ROOT/scripts/check-launch-claims.mjs" >/dev/null 2>&1 8<&-; then
+    for _gc_file in $(printf '%s\n' "$_gc_dirty" | cut -c4-); do
+      if ! cmp -s "$TICK_WT/$_gc_file" "$_gc_tmp/copy/$_gc_file"; then rm -rf "$_gc_tmp"; return 0; fi
+    done
+    for _gc_file in $(printf '%s\n' "$_gc_dirty" | cut -c4-); do
+      # Inside the git directory, so it is never dirt.
+      _gc_kept="$(mktemp -d "$_gc_git/sg-gate-counts.XXXXXX")" || break
+      git -C "$TICK_WT" show "$_gc_sha:$_gc_file" > "$_gc_kept/committed" 2>/dev/null 8<&- || { rm -rf "$_gc_kept"; break; }
+      # A worktree on another volume cannot be linked back into, so nothing is moved there.
+      if ! sg_link_exact "$TICK_WT/$_gc_file" "$_gc_kept/probe" 2>/dev/null; then
+        say "left $_gc_file as it is: no link is possible between the tick worktree and its git directory"; rm -rf "$_gc_kept"; break
+      fi
+      rm -f "$_gc_kept/probe"
+      # The exit code does not say whether the rename happened, so what is there decides; and
+      # `rmdir` cannot remove a directory that still holds a version.
+      mv "$TICK_WT/$_gc_file" "$_gc_kept/found" 2>/dev/null || true
+      if [ ! -e "$_gc_kept/found" ]; then
+        say "left $_gc_file as it is: it could not be moved aside"; rm -f "$_gc_kept/committed"; rmdir "$_gc_kept" 2>/dev/null || true; break
+      fi
+      # The moved version stays in the git directory after a restore: a process may still hold
+      # it open and write into it. It is a few KB, and only a restore leaves one.
+      if [ -L "$_gc_kept/found" ]; then
+        say "could not put $_gc_file in place: what was moved is a link, kept at $_gc_kept/found"
+      elif cmp -s "$_gc_kept/found" "$_gc_tmp/copy/$_gc_file" && sg_link_exact "$_gc_kept/committed" "$TICK_WT/$_gc_file" 2>/dev/null; then
+        say "put back $_gc_file (exactly what the launch-claims gate writes at this commit); the moved version is kept at $_gc_kept/found"
+      elif sg_link_exact "$_gc_kept/found" "$TICK_WT/$_gc_file" 2>/dev/null; then
+        rm -rf "$_gc_kept"
+      else
+        say "could not put $_gc_file in place; the version that was there is kept at $_gc_kept/found"
+      fi
+    done
+  fi
+  rm -rf "$_gc_tmp"
+}
+# link(2) on exactly these two names. The `ln` command puts its file INSIDE a target that is a
+# directory or a link to one, and reports success; this fails on every target that exists.
+sg_link_exact() {
+  node -e 'require("node:fs").linkSync(process.argv[1], process.argv[2])' "$1" "$2" 8<&-
+}
 IN_TICK_WT=0
 use_tick_worktree() {
   why="$1"
+  # RESULT goes into the public heartbeat, so it names no path; the local log does.
   if [ ! -e "$TICK_WT/.git" ]; then
     if ! git worktree add -q --detach "$TICK_WT" origin/SignalGrid_Alpha >/dev/null 2>&1; then
-      RESULT="skipped: $why; and the tick worktree could not be created at $TICK_WT"
-      say "$RESULT"
+      RESULT="skipped: $why; and the tick worktree could not be created"
+      say "$RESULT [$TICK_WT]"
       heartbeat
       exit 0
     fi
     say "created the tick worktree at $TICK_WT (detached at origin/SignalGrid_Alpha)"
   fi
   if ! cd "$TICK_WT"; then
-    RESULT="skipped: $why; and the tick worktree at $TICK_WT cannot be entered"
-    say "$RESULT"
+    RESULT="skipped: $why; and the tick worktree cannot be entered"
+    say "$RESULT [$TICK_WT]"
     heartbeat
     exit 0
   fi
   node "$EXECUTION_ROOT/scripts/lib/tick-runtime.mjs" context "$EXECUTION_ROOT" "$TICK_WT" >/dev/null || exit 1
+  sg_put_back_gate_counts
   if [ -n "$(git status --porcelain)" ]; then
-    RESULT="skipped: $why; and the tick worktree at $TICK_WT is dirty too (a person's work; not touching it)"
-    say "$RESULT"
+    RESULT="skipped: $why; and the tick worktree is dirty too (a person's work; not touching it)"
+    say "$RESULT [$TICK_WT]"
     heartbeat
     exit 0
   fi

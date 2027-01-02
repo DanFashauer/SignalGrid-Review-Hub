@@ -3583,10 +3583,14 @@ async function run() {
       stdio: ["ignore", "ignore", "inherit"],
     });
     // The same stub behind a door that can be shut: a server that has read once, and whose next
-    // read fails, stops saying "live". Started first because the shortest refresh is 30 seconds.
+    // read is refused (an expired token), stops saying "live" and shows it on the connector, until
+    // the door opens again. Started first because the shortest refresh is 30 seconds.
     let doorShut = false;
+    let doorReads = 0; // the reads the door let in, one per refresh
+    let refusedAt; // when it first refused one
     const door = netCreateHttpServer((httpReq, httpRes) => {
-      if (doorShut) { httpRes.writeHead(500).end("{}"); return; }
+      if (!doorShut && httpReq.url === "/deviceManagement/managedDevices") doorReads++;
+      if (doorShut) { refusedAt ??= new Date().toISOString(); httpRes.writeHead(401).end(JSON.stringify({ error: { message: "the-source-said-this" } })); return; }
       graphStub.emit("request", httpReq, httpRes);
     });
     const DOOR_PORT = await freePort("127.0.0.1");
@@ -3603,16 +3607,35 @@ async function run() {
       headers: { authorization: `Bearer ${ESTATE_OWNER}`, "content-type": "application/json" },
       body: JSON.stringify({ identityRef: "live-user-001", deviceRef: "live-healthy", workflowKey: "shared-device-session" }),
     }).then((r) => r.json()).catch(() => null);
+    const doorShows = async () => {
+      const read = (path) => fetch(`http://localhost:${PORT15}/api${path}`, { headers: { authorization: `Bearer ${ESTATE_OWNER}` } })
+        .then((r) => r.json()).catch(() => null);
+      const connector = (await read("/v1/connectors"))?.connectors?.[0];
+      const runs = (await read(`/v1/connectors/${connector?.id}/sync-runs`))?.syncRuns;
+      const audit = JSON.stringify((await read("/v1/audit")) ?? null);
+      const landedAt = (runs ?? []).filter((run) => run.status === "success").map((run) => run.completedAt).sort().at(-1);
+      return { status: connector?.status, at: connector?.lastSyncAt, landedAt, runs: runs?.length, missed: audit.split("Estate posture NOT refreshed").length - 1, leaks: audit.includes("the-source-said-this") };
+    };
     const doorRun = (async () => {
       const up = await waitReady(PORT15);
       const first = await askDoor();
+      const before = await doorShows();
       doorShut = true;
+      const good = doorReads;
       let last = first;
       for (let i = 0; i < 90 && last?.basis === "live"; i++) {
         await new Promise((r) => setTimeout(r, 500));
         last = await askDoor();
       }
-      return { up, first, last };
+      const shut = await doorShows();
+      const openedAt = new Date().toISOString();
+      doorShut = false;
+      let healed = last;
+      for (let i = 0; i < 90 && healed?.basis !== "live"; i++) {
+        await new Promise((r) => setTimeout(r, 500));
+        healed = await askDoor();
+      }
+      return { up, first, last, healed, before, shut, after: { ...(await doorShows()), reads: doorReads }, openedAt, good };
     })();
     // The same again for one PERSON: allowed on a colleague's device until a refresh reads them as high risk.
     let flagged = false;
@@ -3711,6 +3734,21 @@ async function run() {
       doorSaw.up && doorSaw.first?.assist === "allow" && doorSaw.first?.basis === "live");
     check(`estate basis: when its next read fails it still answers, and no longer says live (got ${doorSaw.last?.assist}/${doorSaw.last?.basis})`,
       doorSaw.last?.assist === "allow" && doorSaw.last?.basis === "unknown");
+    // No check counts on how soon this process looks: on a busy computer more refreshes can pass unseen.
+    const { before: readOnce, shut: refused, after: readAgain, openedAt, good } = doorSaw;
+    // The time has to be that of the last read that landed, to the millisecond: an attempt starts before the source refuses it, so "earlier than the refusal" proves nothing.
+    const refusalShown = (seen) => seen.status === "degraded" && Boolean(seen.at) && seen.at === seen.landedAt && seen.at >= readOnce.at && seen.at < refusedAt && seen.runs >= readOnce.runs && seen.runs <= good;
+    check(`estate outage: a refused read shows on the connector, its last real read time and its runs as they were (${JSON.stringify([readOnce, refused, refusedAt, good])})`,
+      readOnce.status === "healthy" && Boolean(readOnce.at) && readOnce.runs > 0 && refusalShown(refused));
+    check("estate outage: a read time that is the start of the refused attempt, or a run more than the source let in, does not pass",
+      !refusalShown({ ...refused, at: new Date(Date.parse(refusedAt) - 1).toISOString() }) && !refusalShown({ ...refused, runs: good + 1 }));
+    check("estate outage: the audit log tells it once, without the source's own words",
+      readOnce.missed === 0 && refused.missed === 1 && readAgain.missed === 1 && !refused.leaks && !readAgain.leaks);
+    const healedBy = (seen) => seen.status === "healthy" && seen.at >= openedAt && seen.runs > refused.runs && seen.runs <= seen.reads;
+    check(`estate outage: the next good read makes the connector healthy again and the answer live (${JSON.stringify(readAgain)}, got ${doorSaw.healed?.assist}/${doorSaw.healed?.basis})`,
+      healedBy(readAgain) && doorSaw.healed?.assist === "allow" && doorSaw.healed?.basis === "live");
+    check("estate outage: a look that comes one refresh late counts as healed too; one without a new read, or with more runs than reads, does not",
+      healedBy({ ...readAgain, runs: readAgain.runs + 1, reads: readAgain.reads + 1 }) && !healedBy({ ...readAgain, runs: readAgain.reads + 1 }) && !healedBy({ ...readAgain, runs: refused.runs }) && !healedBy({ ...readAgain, at: refused.at }));
     graphStubSaw.length = 0;
     graphStubAuth.length = 0;
 

@@ -44,6 +44,7 @@
 // default: a caller (and every proof) must supply it, so the same tenant response
 // always produces the same report for a given instant.
 
+import { trimTrailingSlashes } from "../../utils/trimTrailingSlashes";
 import { ageMs } from "../../utils/freshness";
 import { DeviceManagementHealthConnectorError, type DeviceManagementHealthReportRaw } from "./types";
 import type { DeviceManagementHealthTransport } from "./device-management-health-connector";
@@ -161,7 +162,7 @@ export function mapManagedDeviceToRaw(
 export function makeGraphDeviceManagementHealthTransport(
   opts: GraphDeviceManagementHealthOptions,
 ): DeviceManagementHealthTransport {
-  const root = (opts.baseUrl ?? GRAPH_V1_ROOT).replace(/\/+$/, "");
+  const root = trimTrailingSlashes(opts.baseUrl ?? GRAPH_V1_ROOT);
   const staleAfterHours = opts.staleAfterHours ?? 8;
   const timeoutMs = opts.timeoutMs ?? 10_000;
   const now = opts.now;

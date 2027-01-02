@@ -23,7 +23,7 @@
       "state": "unmet",
       "measured": {
         "pct": 0,
-        "reason": "0/20 bound proofs/steps current — evidence covers manifest 079b18315015, tree is 5a67b21d92f7; refresh on the Mac; launch items fully current 0/28"
+        "reason": "0/20 bound proofs/steps current — evidence covers manifest 079b18315015, tree is a1ab125081f5; refresh on the Mac; launch items fully current 0/28"
       },
       "source": "scripts/check-readiness-figure.mjs --json (.details.evidence)"
     },
@@ -337,7 +337,7 @@
       "criterionId": "evidence-fresh",
       "op": "evidence",
       "clears": "artifacts/live-evidence/mac-run.json",
-      "id": "objective-loop-evidence-fresh-2026-12-30",
+      "id": "objective-loop-evidence-fresh-2027-01-01",
       "queuedAs": "working tree (objective-loop-evidence-fresh-2026-12-29.json)"
     }
   ],
@@ -354,8 +354,8 @@
     "partialRows": 5
   },
   "staleAfterHours": 3,
-  "derivedAt": "2026-12-30T00:00:22.646Z",
-  "derivedAtCommit": "c2df5befc0d8021ade485d2c09408af687b7ff45",
+  "derivedAt": "2027-01-01T00:01:02.461Z",
+  "derivedAtCommit": "6de2515c4b1f601086f2dcf9f07477133e9b96c8",
   "workingTreeCleanAtEntry": true,
-  "decisionAddress": "c574f5ce431873eb20e17a42b22cbc312a4e4a647093038fb50de1c19e75eafd"
+  "decisionAddress": "9b6bfd0fb36c1832d1bd887c90ef162e4614f2a91f14fd3f445d7f288092ffc5"
 }

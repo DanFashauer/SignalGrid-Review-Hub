@@ -16,16 +16,20 @@
 //   3. REDACTION    — a secret in array-valued metadata never lands in the DB.
 //   4. CONCURRENCY  — N concurrent appends produce an intact, fork-free chain
 //      (the advisory-lock critical section holds).
+//   5. TRANSACTIONS — a caller's commit/rollback covers its change and append;
+//      joined and ordinary writers serialize, and unsupported callers refuse.
 
 import { spawnSync } from "node:child_process";
 import {
   appendAuditRecord,
+  getAuditBackend,
   getAuditRecords,
   getAuditRecordsForTenant,
   verifyLedger,
   verifyLedgerFull,
   setAuditBackend,
   PostgresAuditBackend,
+  type AuditRecord,
 } from "@workspace/audit";
 import { requireDisposableCluster } from "./lib/db-guard";
 
@@ -42,6 +46,30 @@ const check = (name: string, ok: boolean) => { ok ? (passed += 1) : failures.pus
 // A deliberately fake, obviously-not-real value used ONLY to prove it gets
 // redacted before it can reach the database. Not a credential. gitleaks:allow
 const SECRET = "pg-s3cr3t-never-persisted"; // gitleaks:allow
+
+type RecordBuilder = (prevHash: string) => AuditRecord;
+
+// Reuse appendAuditRecord's normalization, redaction and record construction.
+// Capture its callback before starting any concurrent writers; the temporary
+// backend stores nothing, and the real append builds against its locked head.
+async function transactionBuilder(meta: Record<string, unknown>): Promise<RecordBuilder> {
+  const previous = getAuditBackend();
+  let captured: RecordBuilder | undefined;
+  setAuditBackend({
+    appendWithChain: async (build) => {
+      captured = build;
+      return build("");
+    },
+    getRecords: async () => [],
+  });
+  try {
+    await appendAuditRecord("admin.access", { type: "system" }, { meta });
+  } finally {
+    setAuditBackend(previous);
+  }
+  if (!captured) throw new Error("transaction proof did not capture a record builder");
+  return captured;
+}
 
 async function main() {
   const pg = await import("pg");
@@ -355,6 +383,146 @@ async function main() {
   const badScalarPg = (o: object) => appendAuditRecord("decision.evaluated", { type: "system" }, o as never).then(() => false, () => true);
   check("#229 PG: tenantId null / requestId 5 are refused and the ledger stays intact",
     (await badScalarPg({ tenantId: null })) && (await badScalarPg({ requestId: 5 })) && (await verifyLedgerFull()).ok === true);
+
+  // ── CALLER-OWNED TRANSACTIONS: synthetic changes and audit stay atomic ─────
+  const previousBackend = getAuditBackend();
+  const joinedBackend = new PostgresAuditBackend(url!);
+  setAuditBackend(joinedBackend);
+  // Finish backend initialization before a caller opens its own transaction.
+  await getAuditRecords();
+  await admin.query("TRUNCATE public.audit_ledger RESTART IDENTITY");
+  await admin.query(`
+    DROP TABLE IF EXISTS public.sg_transaction_probe;
+    CREATE TABLE public.sg_transaction_probe (id TEXT PRIMARY KEY);
+    INSERT INTO public.sg_transaction_probe (id)
+      VALUES ('commit'), ('rollback'), ('repeatable'), ('serializable');
+  `);
+  const commitBuild = await transactionBuilder({ scenario: "caller-commit" });
+  const rollbackBuild = await transactionBuilder({ scenario: "caller-rollback" });
+  const mixedBuilds: RecordBuilder[] = [];
+  for (let i = 0; i < 6; i++) mixedBuilds.push(await transactionBuilder({ scenario: "mixed", writer: i * 2 }));
+  const missingBuild = await transactionBuilder({ scenario: "missing-transaction" });
+  const isolationBuilds = [
+    await transactionBuilder({ scenario: "repeatable" }),
+    await transactionBuilder({ scenario: "serializable" }),
+  ];
+  const observed = async (subjectId: string, recordId: string) => (await admin.query(
+    `SELECT EXISTS (SELECT 1 FROM public.sg_transaction_probe WHERE id = $1) AS subject_exists,
+            EXISTS (SELECT 1 FROM ONLY public.audit_ledger WHERE id = $2) AS record_exists`,
+    [subjectId, recordId],
+  )).rows[0];
+  const caller = await admin.connect();
+  try {
+    await caller.query("BEGIN ISOLATION LEVEL READ COMMITTED");
+    const commitDelete = await caller.query("DELETE FROM public.sg_transaction_probe WHERE id = 'commit'");
+    const committed = await joinedBackend.appendInTransaction(caller, commitBuild);
+    const pendingCommit = await observed("commit", committed.id);
+    check("PG joined: neither the deletion nor append is visible before the caller commits",
+      commitDelete.rowCount === 1 && pendingCommit.subject_exists === true && pendingCommit.record_exists === false);
+    await caller.query("COMMIT");
+    const committedState = await observed("commit", committed.id);
+    check("PG joined: the caller's COMMIT persists both the synthetic deletion and its audit record",
+      committedState.subject_exists === false && committedState.record_exists === true);
+    const committedChain = await verifyLedgerFull({ batchSize: 3 });
+    check("PG joined: the committed record verifies in the full ledger",
+      committedChain.ok === true && committedChain.count === 1 && committedChain.headHash === committed.hash);
+
+    await caller.query("BEGIN ISOLATION LEVEL READ COMMITTED");
+    const rollbackDelete = await caller.query("DELETE FROM public.sg_transaction_probe WHERE id = 'rollback'");
+    const rolledBack = await joinedBackend.appendInTransaction(caller, rollbackBuild);
+    const pendingRollback = await observed("rollback", rolledBack.id);
+    const insideRollback = await caller.query("SELECT 1 FROM ONLY public.audit_ledger WHERE id = $1", [rolledBack.id]);
+    check("PG joined: an append leaves the caller's deletion and audit record pending in its transaction",
+      rollbackDelete.rowCount === 1 && insideRollback.rowCount === 1 &&
+      pendingRollback.subject_exists === true && pendingRollback.record_exists === false);
+    await caller.query("ROLLBACK");
+    const rolledBackState = await observed("rollback", rolledBack.id);
+    check("PG joined: the caller's ROLLBACK restores the synthetic row and removes its audit record",
+      rolledBackState.subject_exists === true && rolledBackState.record_exists === false);
+    const rolledBackChain = await verifyLedgerFull({ batchSize: 3 });
+    check("PG joined: rollback leaves the complete prior ledger unchanged",
+      rolledBackChain.ok === true && rolledBackChain.count === 1 && rolledBackChain.headHash === committed.hash);
+
+    await admin.query("TRUNCATE public.audit_ledger RESTART IDENTITY");
+    const mixed = await Promise.all(Array.from({ length: 12 }, async (_, i) => {
+      if (i % 2 !== 0) {
+        return appendAuditRecord("admin.access", { type: "system" }, { meta: { scenario: "mixed", writer: i } });
+      }
+      const writer = await admin.connect();
+      try {
+        await writer.query("BEGIN ISOLATION LEVEL READ COMMITTED");
+        const record = await joinedBackend.appendInTransaction(writer, mixedBuilds[i / 2]);
+        await writer.query("COMMIT");
+        return record;
+      } catch (err) {
+        await writer.query("ROLLBACK");
+        throw err;
+      } finally {
+        writer.release();
+      }
+    }));
+    const mixedChain = await verifyLedgerFull({ batchSize: 3 });
+    check("PG joined: 6 caller-owned and 6 ordinary concurrent writers produce one full intact chain",
+      mixed.length === 12 && new Set(mixed.map((record) => record.id)).size === 12 &&
+      mixedChain.ok === true && mixedChain.count === 12);
+
+    // SET LOCAL alone is insufficient as a transaction probe when the session
+    // already has row_security=off. Both session defaults must refuse BEFORE
+    // the build callback or any write, even with a fully initialized backend.
+    for (const setting of ["on", "off"] as const) {
+      const beforeMissing = await verifyLedgerFull({ batchSize: 3 });
+      await caller.query(`SET row_security = ${setting}`);
+      let built = false;
+      const missing = await joinedBackend.appendInTransaction(caller, (prevHash) => {
+        built = true;
+        return missingBuild(prevHash);
+      }).then(() => "resolved", (err: unknown) => String((err as Error)?.message ?? err));
+      check(`PG joined: no BEGIN with session row_security=${setting} refuses before building a record`,
+        missing.includes("open READ COMMITTED transaction") && !built);
+      await caller.query("ROLLBACK");
+      await caller.query("RESET row_security");
+      const afterMissing = await verifyLedgerFull({ batchSize: 3 });
+      check(`PG joined: a missing transaction with row_security=${setting} writes nothing and the whole chain verifies`,
+        afterMissing.ok === true && afterMissing.count === beforeMissing.count && afterMissing.headHash === beforeMissing.headHash);
+    }
+
+    // Establish the caller's snapshot BEFORE another ordinary writer commits.
+    // Refusal alone is not enough: the callback must remain uncalled, and the
+    // caller's deletion must stay pending until its own ROLLBACK. Removing the
+    // admission guard lets the stale caller build. If it wrongly succeeds,
+    // commit that attempt so the full verifier also observes the broken chain.
+    const isolations = ["REPEATABLE READ", "SERIALIZABLE"] as const;
+    const subjects = ["repeatable", "serializable"] as const;
+    for (let i = 0; i < isolations.length; i++) {
+      const beforeIsolation = await verifyLedgerFull({ batchSize: 3 });
+      await caller.query(`BEGIN ISOLATION LEVEL ${isolations[i]}`);
+      await caller.query("SELECT count(*) FROM ONLY public.audit_ledger");
+      const outside = await appendAuditRecord("admin.access", { type: "system" }, { meta: { scenario: "outside-snapshot", isolation: isolations[i] } });
+      const isolationDelete = await caller.query("DELETE FROM public.sg_transaction_probe WHERE id = $1", [subjects[i]]);
+      let built = false;
+      const refused = await joinedBackend.appendInTransaction(caller, (prevHash) => {
+        built = true;
+        return isolationBuilds[i](prevHash);
+      }).then(() => "resolved", (err: unknown) => String((err as Error)?.message ?? err));
+      check(`PG joined: ${isolations[i]} with a snapshot older than another writer refuses before building`,
+        refused.includes("open READ COMMITTED transaction") && !built);
+      const pendingDeletion = await caller.query("SELECT 1 FROM public.sg_transaction_probe WHERE id = $1", [subjects[i]]);
+      check(`PG joined: ${isolations[i]} refusal leaves rollback to the caller`,
+        isolationDelete.rowCount === 1 && pendingDeletion.rowCount === 0);
+      await caller.query(refused === "resolved" ? "COMMIT" : "ROLLBACK");
+      const afterIsolation = await verifyLedgerFull({ batchSize: 3 });
+      const restored = await observed(subjects[i], outside.id);
+      check(`PG joined: ${isolations[i]} caller rollback restores its row; only the other writer remains in the full verified chain`,
+        restored.subject_exists === true && restored.record_exists === true && afterIsolation.ok === true &&
+        afterIsolation.count === beforeIsolation.count + 1 && afterIsolation.headHash === outside.hash);
+    }
+  } finally {
+    await caller.query("ROLLBACK");
+    caller.release();
+    await admin.query("DROP TABLE IF EXISTS public.sg_transaction_probe");
+    setAuditBackend(previousBackend);
+    await joinedBackend.close();
+  }
 
   await admin.end();
   await b.close?.();

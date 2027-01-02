@@ -128,6 +128,11 @@ export function runShiftSync(
   return run;
 }
 
+/** The source id under which `declareNoLaborSource` writes: a declaration, not a connector. */
+export function noLaborSourceId(tenantId: string): string {
+  return `declaration:${tenantId}:shift-context-source`;
+}
+
 /**
  * A tenant's EXPLICIT declaration that it has no labor source (row 17c): one
  * `shift_context = not_applicable` signal per device, stamped fresh at the injected
@@ -144,7 +149,7 @@ export function declareNoLaborSource(
 ): void {
   // Its own source id, NOT a posture connector's: a posture refresh retracts every signal its
   // connector no longer reports (DR-059), and a declaration is configuration, not a posture fact.
-  const connectorId = `declaration:${tenantId}:shift-context-source`;
+  const connectorId = noLaborSourceId(tenantId);
   const observedAt = clock.now().toISOString();
   for (const deviceRef of deviceRefs) {
     const device = store.findDeviceByRef(tenantId, deviceRef);

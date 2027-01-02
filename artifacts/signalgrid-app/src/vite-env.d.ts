@@ -1,6 +1,15 @@
 /// <reference types="vite/client" />
 
+/** Set by vite.config.ts from VITE_SIGNALGRID_PRODUCT_PROFILE; read in src/lib/v1.ts. */
+declare const __REVIEW_DEMO_BUILD__: boolean | undefined;
+
 interface ImportMetaEnv {
+  /**
+   * The console's profile, fixed at build time. Unset is `review-demo`. Any other
+   * value builds the console that opens on "Connect to your server" and holds no
+   * demo keys.
+   */
+  readonly VITE_SIGNALGRID_PRODUCT_PROFILE?: string;
   /**
    * Optional api-server origin for hosted / static builds
    * (e.g. `https://signalgrid-api.example.com`). Leave unset in local dev —

@@ -1,3 +1,4 @@
+import { trimTrailingSlashes } from "../../utils/trimTrailingSlashes";
 import {
   OtPostureConnector,
   type OtConnectorConfig,
@@ -47,7 +48,7 @@ export function resolveOtPostureConnector(
 
 /** Build a live bridge transport bound to a specific base URL (honors config). */
 export function makeDefaultOtTransport(baseUrl: string): OtReportTransport {
-  const root = baseUrl.replace(/\/+$/, "");
+  const root = trimTrailingSlashes(baseUrl);
   return async ({ deviceId, token }) => {
     const res = await fetch(`${root}/${encodeURIComponent(deviceId)}`, {
       method: "GET",

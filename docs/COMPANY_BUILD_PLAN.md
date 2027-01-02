@@ -4852,11 +4852,11 @@ TIERED READ-LIST — SignalGrid-Review-Hub (all listed files verified UNREAD aga
 == TIER 1 — 25 files, ~7,900 lines. An unread defect here costs the most. Target: 25/25 at depth >= audited within 5 shift-days. ==
 
 Decision core (the verdict mechanism):
-1. lib/signalgrid-core/src/engine.ts (849) — SignalGridCore itself; every /v1 decision flows through it via api-server lib/core.ts.
+1. lib/signalgrid-core/src/engine.ts (908) — SignalGridCore itself; every /v1 decision flows through it via api-server lib/core.ts.
 2. lib/signalgrid-core/src/decision.ts (216) — where allow/step_up/restrict/deny is actually computed.
 3. lib/signalgrid-core/src/policy.ts (1097) — policy resolution feeding the verdict; the largest logic file in the core.
 4. lib/signalgrid-core/src/resolution.ts (618) — signal-to-assurance resolution; the file where 'unknown raises assurance, never lowers it' must hold.
-5. lib/signalgrid-core/src/evidence.ts (1588) — mints the WHY behind /v1/decisions/{id}/evidence; the product's entire claim is that its answers are explainable.
+5. lib/signalgrid-core/src/evidence.ts (1686) — mints the WHY behind /v1/decisions/{id}/evidence; the product's entire claim is that its answers are explainable.
 6. lib/signalgrid-core/src/store.ts (636) — in-memory store semantics behind every tenant-scoped read; a cross-tenant leak would live here.
 7. lib/signalgrid-simulator/src/decisionEngine.ts (363) — parity source the iOS port is byte-faithful to; a defect here ships on two platforms at once.
 8. lib/posture-composition/src/compose.ts (80) — composes signal kinds into posture; tiny, but every launch signal passes through it.
@@ -4868,13 +4868,13 @@ Auth chain (bearer token to tenant principal):
 12. lib/enterprise-auth/src/claims.ts (99) — claims-to-principal mapping; tenant derivation lives here.
 13. lib/enterprise-auth/src/jwks.ts (168) — key fetch/cache; wrong caching means accepting rotated-out keys.
 14. artifacts/api-server/src/lib/profile.ts (217) — the review-demo vs shared-device-gateway fence; a classification bug mounts demo surfaces in production.
-15. artifacts/api-server/src/lib/core.ts (378) — the seam where HTTP hands to the decision core.
+15. artifacts/api-server/src/lib/core.ts (447) — the seam where HTTP hands to the decision core.
 16. artifacts/api-server/src/middlewares/idempotency.ts (109) — durable-write dedupe on the decision path.
 
 Served surface and durable path:
 17. artifacts/api-server/src/routes/v1.ts (1372) — every served /v1 route including evaluate and the release-path re-evaluation; the spec was audited, the implementation was not.
-18. lib/audit/src/backend.ts (430) — the Postgres ledger WRITE path; the audited verify path is provably blind to tail truncation, so append guarantees live only here.
-19. lib/persistence/src/decision-store.ts (352) — durable decision writes.
+18. lib/audit/src/backend.ts (468) — the Postgres ledger WRITE path; the audited verify path is provably blind to tail truncation, so append guarantees live only here.
+19. lib/persistence/src/decision-store.ts (394) — durable decision writes.
 20. lib/persistence/src/session-store.ts (388) — durable session writes and tenant scoping.
 
 Meta-gates (what green means) and launch connectors:

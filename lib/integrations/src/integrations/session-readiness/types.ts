@@ -144,6 +144,7 @@ export type SessionReadinessReasonCode =
   | "READINESS_BUDGET_UNPOSED"
   | "READINESS_BUDGET_UNREADABLE"
   | "SESSION_RECONNECTED_UNVERIFIED"
+  | "SESSION_ORIGIN_UNKNOWN"
   | "REPORT_MALFORMED";
 
 export interface SessionReadinessVerdict {

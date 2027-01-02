@@ -1,3 +1,4 @@
+import { trimTrailingSlashes } from "../../utils/trimTrailingSlashes";
 import {
   TaskExceptionConnector,
   type TaskExceptionConnectorConfig,
@@ -56,7 +57,7 @@ export function resolveTaskExceptionConnector(
 
 /** Build a live bridge transport bound to a specific base URL (honors config). */
 export function makeDefaultTaskExceptionTransport(baseUrl: string): TaskExceptionTransport {
-  const root = baseUrl.replace(/\/+$/, "");
+  const root = trimTrailingSlashes(baseUrl);
   return async ({ deviceId, token }) => {
     const res = await fetch(`${root}/${encodeURIComponent(deviceId)}`, {
       method: "GET",

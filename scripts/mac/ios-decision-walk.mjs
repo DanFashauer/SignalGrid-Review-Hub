@@ -504,7 +504,7 @@ export function pretendPhone(lie, dir) {
         if (me === 9 && lie === "asks again too early") { d = early; return emit("applied", d); }
         if (lie !== "acts on the old answer") { d = await authorize(); emit("host_app", d); }
         if (d.outcome === "allow") emit("applied", d);
-      })();
+      })().catch(() => {}); // an answer that came too late: the walk sees what is missing; uncaught, it would end the process before the second try
     },
     async sawLockScreen() { await sleep(20); return text.some((l) => l.includes("lock_screen_presented")); },
     async leftBehind(words) { return scan(dir, words); },

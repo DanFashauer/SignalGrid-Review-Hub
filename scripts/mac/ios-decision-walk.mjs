@@ -484,8 +484,8 @@ export function pretendPhone(lie, dir) {
         emit("session_start", { outcome: s.decision.outcome, id: s.decision.decisionId, reasons: s.decision.reasonCodes });
         if (s.decision.outcome !== "allow" && lie !== "opens after a refusal") return;
         fs.writeFileSync(path.join(dir, "audit_logs.json"), JSON.stringify(lie === "keeps the name" ? ["sessionStarted", PERSON] : lie === "writes no log" ? [] : ["sessionStarted"]));
-        if (has("-DemoAutoEnd")) { if (lie !== "leaves the session open") await post(`sessions/${s.session.id}/end`); return; }
-        const replays = me === 9 && lie === "acts on the numbers of earlier starts";
+        if (has("-DemoAutoEnd")) { if (lie !== "leaves the session open") await post(`sessions/${s.session.id}/end`).catch(() => null); return; }
+        const replays = me === 9 && lie === "acts on the numbers of earlier starts" && earlier.length > 1; // without two earlier answers it is honest, and the self-check says so
         let d = replays ? earlier[0] : await authorize();
         emit("host_app", d);
         if (!has("-DemoTapAfter")) return;

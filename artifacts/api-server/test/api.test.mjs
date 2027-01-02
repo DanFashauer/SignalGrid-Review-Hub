@@ -2370,6 +2370,45 @@ async function run() {
     }
   }
 
+  // ── evaluate names the RECORDED subject, not the requested one ─────────────
+  // Every ref the fixtures hold resolves to an identity with that same ref, so the
+  // check on the main server cannot tell a subject read back from the decision from
+  // one copied out of the request. This server's directory also answers to an alias:
+  // a preload makes the core's identity lookup of `alias.nurse` find nurse.compliant.
+  // The real route and the real core run; only the lookup key is changed.
+  {
+    const PORT6B = await freePort();
+    const BASE6B = `http://localhost:${PORT6B}/api`;
+    const aliasDirectory = `
+      const get = Map.prototype.get;
+      Map.prototype.get = function (key) {
+        return get.call(this, key === "tenant_northwind|alias.nurse" ? "tenant_northwind|nurse.compliant" : key);
+      };`;
+    const server6b = spawn("node", ["--import", `data:text/javascript,${encodeURIComponent(aliasDirectory)}`, serverEntry], {
+      env: { ...process.env, PORT: String(PORT6B), NODE_ENV: "production", LOG_LEVEL: "silent" },
+      stdio: ["ignore", "ignore", "inherit"],
+    });
+    try {
+      let ready6b = false;
+      const start6b = Date.now();
+      while (Date.now() - start6b < 15000) {
+        try { if ((await fetch(`${BASE6B}/healthz`)).ok) { ready6b = true; break; } } catch { /* not up yet */ }
+        await new Promise((r) => setTimeout(r, 250));
+      }
+      check("recorded subject: the server whose directory knows an alias becomes ready", ready6b === true);
+      const aliased = await fetch(`${BASE6B}/v1/decisions/evaluate`, {
+        method: "POST",
+        headers: { authorization: `Bearer ${KEYS.operator}`, "content-type": "application/json" },
+        body: JSON.stringify({ identityRef: "alias.nurse", deviceRef: "ipad-ward-01", workflowKey: "clinical-session" }),
+      });
+      const aliasedBody = await aliased.json().catch(() => null);
+      check("recorded subject: asked about an alias, evaluate names the identity the decision was recorded for",
+        aliased.status === 200 && aliasedBody?.decision?.subjectId === "nurse.compliant");
+    } finally {
+      server6b.kill("SIGTERM");
+    }
+  }
+
   // ── durable GET /v1/audit verifies the WHOLE chain (DR-025 item 3) ─────────
   // The route's durable branch used verifyLedger()'s capped first-10,000-row
   // read, so on a longer ledger chain.count froze at 10,000, chain.truncated
@@ -2619,8 +2658,8 @@ async function run() {
       const startRow = (auditFBody?.events ?? []).find((e) => e.type === "session.start" && e.subject === startedFBody?.session?.id);
       check("session start audit: the durable server starts a session and serves its session.start row",
         bootedF.up === true && startedF.status === 200 && typeof startedFBody?.session?.id === "string" && startRow !== undefined);
-      // workflowKey is not asserted: the ledger's redactor matches any meta key containing
-      // "key", so the row stores it as "[REDACTED]" (reported on #154, not changed here).
+      // The exact workflowKey field is public routing metadata; the outcome matrix
+      // below checks that the durable ledger keeps it readable (#2098).
       check("session start audit: the row keeps deviceRef and outcome",
         startRow?.ledgerRecord?.meta?.deviceRef === "ipad-ward-01" &&
         startRow?.ledgerRecord?.meta?.outcome === startedFBody?.decision?.outcome);
@@ -2629,6 +2668,34 @@ async function run() {
         JSON.stringify(startRow?.ledgerRecord?.meta?.reasonCodes) === JSON.stringify(startedFBody.decision.reasonCodes) &&
         typeof startedFBody?.decision?.evidenceSnapshotId === "string" &&
         startRow?.ledgerRecord?.meta?.evidenceSnapshotId === startedFBody.decision.evidenceSnapshotId);
+
+      for (const [identityRef, deviceRef, outcome] of [
+        ["nurse.compliant", "ipad-ward-01", "allow"],
+        ["nurse.stale", "ipad-ward-03", "step_up"],
+        ["nurse.noncompliant", "ipad-ward-02", "restrict"],
+        ["nurse.badge_forced", "ipad-badge-02", "deny"],
+      ]) {
+        const response = await fetch(`http://localhost:${PORT7F}/api/v1/sessions/start`, {
+          method: "POST",
+          headers: { authorization: `Bearer ${KEYS.operator}`, "content-type": "application/json" },
+          body: JSON.stringify({ identityRef, deviceRef, workflowKey: "clinical-session", ttlSeconds: 600 }),
+        });
+        const body = await response.json().catch(() => null);
+        const decisionId = body?.decision?.decisionId;
+        check(`session start audit (${outcome}): the fixture returns its expected outcome and a nonempty decision id`,
+          response.status === 200 && body?.decision?.outcome === outcome &&
+          typeof decisionId === "string" && decisionId.trim() !== "");
+        const audit = await getAudit(PORT7F);
+        const auditBody = await audit.json().catch(() => null);
+        const row = (auditBody?.events ?? []).find((event) =>
+          event.type === "session.start" && event.ledgerRecord?.meta?.decisionId === decisionId);
+        check(`session start audit (${outcome}): the decision locates a row with readable workflowKey and the session subject`,
+          audit.status === 200 && typeof decisionId === "string" && decisionId.trim() !== "" &&
+          row?.ledgerRecord?.meta?.workflowKey === "clinical-session" &&
+          typeof body?.session?.id === "string" && body.session.id.trim() !== "" &&
+          row?.subject === body.session.id);
+      }
+
       // SESSION START SAVES ITS GATING DECISION (#155): on the durable server the
       // session's decisionId must resolve at GET /v1/decisions/:id and /evidence in its
       // own tenant (the real-Postgres twin lives in proof:decision-store-pg).

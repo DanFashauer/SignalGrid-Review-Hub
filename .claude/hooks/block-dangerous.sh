@@ -43,8 +43,15 @@
 # let it through). `git fetch --unshallow` (the repair) is allowed, and so is
 # `git clone --depth`: a shallow clone into a brand-new directory (e.g. the
 # ponytail installer) never shallows a repo anyone else shares.
+# ONE MORE CLOSED 2026-12-25 (GitLab #1033, each form tried and found to pass):
+# the list matched the exact words, so `rm -fr`, `rm -r -f`, `git push origin
+# HEAD --force`, `git push origin +HEAD:main`, `--force-with-lease`, `git commit
+# -n` and every `git -C <dir> push --force|stash|reset --hard` were allowed.
+# The FORMS below match the command and the flag wherever it stands, inside ONE
+# command: a line break now ends a command, as `;` does.
 # Still NOT caught, said plainly: a pattern assembled from a variable
-# (`F=--force; git push $F`) or split across a here-doc, and any command a
+# (`F=--force; git push $F`), from `eval "…"`, backticks or `git -C $(…)`, a quoted
+# `"+HEAD:main"`, `git push --mirror` or `--delete`, `git -C r stash>log`, or split across a here-doc, and any command a
 # SCRIPT runs — this hook sees the Bash line, not what `pnpm run x` spawns.
 # (scripts/src/phase-pr-report.ts fetched `--depth=1` whenever PHASE_BASE_REF
 # was set, so a local run in the shared checkout repeated L10; it is now
@@ -55,12 +62,31 @@ deny() {
   jq -nc --arg r "$1" '{hookSpecificOutput:{hookEventName:"PreToolUse", permissionDecision:"deny", permissionDecisionReason:$r}}'
 }
 
+# git with any global options before the subcommand; any words of the same command
+G='(^|[^A-Za-z0-9_-])git( +-[Cc] +[^ ;&|-][^ ;&|]*| +--?[A-Za-z][A-Za-z0-9-]*(=[^ ;&|]*)?)* +'
+A='( +[^ ;&|]+)*'
+E='([ =;&|)]|$)'
+RM='(^|[^A-Za-z0-9_-])rm'
+R='(-[A-Za-z]*[rR][A-Za-z]*|--recursive)'
+F='(-[A-Za-z]*f[A-Za-z]*|--force)'
+FORMS="rm -rf	${RM}${A} +(-[A-Za-z]*([rR][A-Za-z]*f|f[A-Za-z]*[rR])[A-Za-z]*|${R}${A} +${F}|${F}${A} +${R})${E}
+git push --force	${G}push${A} +(--force(-with-lease|-if-includes)?|-[A-Za-z]*f[A-Za-z]*|[+][^ ;&|]+)${E}
+--no-verify	${G}commit${A} +-[aqsve]*n[aqsvem]*${E}
+git stash	${G}stash${E}
+git reset --hard	${G}reset${A} +--hard${E}
+git branch -D	${G}branch${A} +(-[A-Za-z]*D[A-Za-z]*|-[A-Za-z]*(d[A-Za-z]*f|f[A-Za-z]*d)[A-Za-z]*|(-d|--delete)${A} +(-f|--force)|(-f|--force)${A} +(-d|--delete))${E}"
+
+ANY_FORM=""  # built by the shell itself: this runs before the check that external commands can be found
+while IFS='	' read -r _ form; do ANY_FORM="${ANY_FORM:+$ANY_FORM|}$form"; done <<FORMS_END
+$FORMS
+FORMS_END
 SHALLOW_PATTERN='git fetch/pull --depth|--deepen|--shallow-*'
 
 # Print the first forbidden pattern found in $1, or nothing (exit 1) if none.
 judge() {
   cmd=$1
-  norm=$(printf '%s' "$cmd" | tr '\n\t' '  ' | sed -E 's/ +/ /g')
+  # A line break ends a command like `;` does; a backslash before it joins the lines.
+  norm=$(printf '%s' "$cmd" | tr '\n\t' '\001 ' | sed -E "s/\\\\$(printf '\001')/ /g; s/$(printf '\001')/ ; /g; s/ +/ /g")
   unwrapped=$norm
   i=0
   while [ "$i" -lt 4 ]; do
@@ -72,7 +98,7 @@ judge() {
     # backtracks on BSD sed (Mac) for a long flag run with no closing quote — GNU sed's DFA
     # hides it, so only the Mac hung. Matches the SAME language (proven by differential test
     # old≡new over a wrapped/pathological corpus); only the backtracking cost changed.
-    next=$(printf '%s' "$unwrapped" | sed -E "s/(^| )(sh|bash|zsh|dash) -([A-Za-z]+ -)*[A-Za-z]*c '([^']*)'/\1\2 -c \4/g; s/(^| )(sh|bash|zsh|dash) -([A-Za-z]+ -)*[A-Za-z]*c \"([^\"]*)\"/\1\2 -c \4/g")
+    next=$(printf '%s' "$unwrapped" | sed -E "s/(^|[^A-Za-z0-9_-])(sh|bash|zsh|dash) -([A-Za-z]+ -)*[A-Za-z]*c '([^']*)'/\1\2 -c \4/g; s/(^|[^A-Za-z0-9_-])(sh|bash|zsh|dash) -([A-Za-z]+ -)*[A-Za-z]*c \"([^\"]*)\"/\1\2 -c \4/g")
     [ "$next" = "$unwrapped" ] && break
     unwrapped=$next
     i=$((i + 1))
@@ -81,16 +107,29 @@ judge() {
   # commit message or doc text that NAMES a forbidden command does not trip the
   # guard. (The first version blocked its own installing commit — the message
   # quoted the pattern it denies.)
+  # The old list sees the text without the quoted parts, as before, so `git stash""` stays refused; the FORMS see a Q
+  # in their place, so that `git -C "a b" push` keeps its folder.
   stripped=$(printf '%s' "$unwrapped" | sed "s/'[^']*'//g; s/\"[^\"]*\"//g")
+  marked=$(printf '%s' "$unwrapped" | sed "s/'[^']*'/Q/g; s/\"[^\"]*\"/Q/g")
   # Whole-token matches: `git stash` must not fire on `git stash-list-helper`,
   # so each pattern is bounded by non-word characters (or the ends of the line).
   # Case-SENSITIVE: `git branch -d` (safe, merged-only) is not `git branch -D`.
+  printf '%s' "$stripped" | grep -qE -- 'rm -rf|git push -|--no-verify|git stash|git reset --hard|git branch -D|sudo' &&
   for p in "rm -rf" "git push --force" "git push -f" "--no-verify" "git stash" "git reset --hard" "git branch -D" "sudo"; do
     if printf '%s' "$stripped" | grep -qE -- "(^|[^A-Za-z0-9_-])${p}([^A-Za-z0-9_-]|$)"; then
       printf '%s' "$p"
       return 0
     fi
   done
+  # One question for all forms first: almost every command ends here, and the self-test stays quick.
+  printf '%s' "$marked" | grep -qE -- "$ANY_FORM" && while IFS='	' read -r p form; do
+    if printf '%s' "$marked" | grep -qE -- "$form"; then
+      printf '%s' "$p"
+      return 0
+    fi
+  done <<FORMS_END
+$FORMS
+FORMS_END
   # L10: a shallowing flag anywhere in a fetch/pull, after any `-C <dir>`/`-c k=v`/
   # `--opt[=v]` global options, never across `;`, `&` or `|` (so `git fetch origin &&
   # git clone --depth 1 x` stays allowed). The `-C`/`-c` value may not start with `-`,
@@ -150,6 +189,27 @@ if [ "${1:-}" = "--self-test" ]; then
   expect_allow "git fetch origin"
   expect_allow "git fetch origin && git clone --depth 1 x"
   expect_allow "git fetch --unshallow origin"
+  # 2026-12-25 (#1033): the same commands in another spelling, and what must stay allowed.
+  for c in "rm -fr /x" "rm -r -f /x" "rm -f -R /x" "rm -rfv /x" "rm --recursive --force /x" "rm /x -r -f" "(rm -fr x)" \
+    "git push origin HEAD --force" "git push origin HEAD -f" "git push -uf origin x" "git push origin +HEAD:main" \
+    "git push --force-with-lease origin x" "git push --force-with-lease=a:b origin x" "git -C /r push --force" \
+    "git -C \"/a b\" push origin x --force" "git -c a=b -C /r push -f" "git --no-pager push --force" \
+    "git -C /r stash" "git -C /r stash pop" "git -C /r reset --hard HEAD~1" "git reset -q --hard" "git -C /r branch -D x" \
+    "git branch -d -f x" "git branch --delete --force x" "git commit -n -m x" "git commit -anm x" "bash -c 'rm -fr /x'" \
+    'git stash""' 'sudo"" x' 'git push --force"" x' '/bin/bash -c "rm -rf /x"' '/bin/zsh -lc "git stash"' '(bash -c "git push -f")' 'x;bash -c "sudo x"' \
+    "ls
+git -C /r push origin x \\
+  --force"; do
+    expect_deny "$c"
+  done
+  for c in "rm -r build" "rm -f a.txt" "rm a-rf.txt" "rm -r a && cp -f b c" "git push origin main" "git push -u origin fix-f" \
+    "git push -n origin x" "git push origin x
+grep -f words y" "git push origin x; ls --force" "git reset --soft HEAD~1" "git branch -d x" "git branch --show-current" \
+    "git commit -m x" "git commit -am x" "git commit -uno -m x" "git -C /r commit -F msg.txt" "git log -n 3" "git -C /r status" \
+    "git worktree remove --force /x" "git clean -n" "podman rm -f x" "git push origin a+b" "rg 'git stash' docs" \
+    "git -C /r log --grep=stash" "npm install --force"; do
+    expect_allow "$c"
+  done
   # ReDoS regression (Mac lane, 2026-09-13): a long flag run with no closing quote
   # and no forbidden pattern must judge quickly and ALLOW. The old adjacent-ambiguous
   # unwrap quantifiers hung BSD sed here; the linear form returns instantly. On a

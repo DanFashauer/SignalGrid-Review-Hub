@@ -108,10 +108,10 @@ export function DecisionDetail() {
             </CardHeader>
             <CardContent className="space-y-3">
               {d.matchedRules.map((r) => (
-                <div key={r.ruleId} className="flex items-center justify-between border border-border rounded p-3 bg-card/50">
+                <div key={r.ruleId} className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 border border-border rounded p-3 bg-card/50">
                   <div className="flex items-center gap-3 min-w-0">
                     <OutcomeBadge outcome={r.outcome} />
-                    <span className="font-mono text-sm truncate">{r.reasonCode}</span>
+                    <span className="font-mono text-sm break-all">{r.reasonCode}</span>
                   </div>
                   <span className="font-mono text-xs text-muted-foreground">{r.ruleId} · {r.severity}</span>
                 </div>
@@ -165,7 +165,7 @@ export function DecisionDetail() {
                   <div className="grid grid-cols-2 md:grid-cols-3 gap-2">
                     {Object.entries(ev.evidence.evidence ?? {}).map(([k, v]) => (
                       <div key={k} className="border border-border rounded p-2 bg-card/50">
-                        <div className="text-[10px] text-muted-foreground font-mono uppercase">{k}</div>
+                        <div className="text-[10px] text-muted-foreground font-mono uppercase break-all">{k}</div>
                         <div className="font-mono text-xs break-all">{typeof v === "object" ? JSON.stringify(v) : String(v)}</div>
                       </div>
                     ))}

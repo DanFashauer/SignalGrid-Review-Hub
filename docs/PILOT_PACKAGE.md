@@ -20,9 +20,9 @@ At the end you have data nobody's console gives you today:
 | How fast can an operator understand WHY a verdict changed? | Evidence beats dashboards |
 | After a fix, could recovery be verified automatically? | Trust restored is trust proven |
 
-**Success measure zero, always on: unknown-to-trusted escapes = 0.** No
-device earns trust it didn't prove. That property is machine-checked in our
-public repository on every commit.
+**Success measure zero, always on: unknown-to-trusted escapes = 0.** An
+unknown or stale device reading never improves an answer. That property is
+machine-checked in our public repository on every commit.
 
 ## What it costs you
 

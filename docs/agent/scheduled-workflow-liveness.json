@@ -15,8 +15,8 @@
       "cron": "17 7 * * 1 (weekly)",
       "watcher": {
         "kind": "exempt",
-        "reason": "Also triggers on every push to SignalGrid_Alpha and every pull_request, so the scan keeps running on activity even if the weekly cron is dropped; the schedule only adds an idle-week rescan for newly published queries. A red run is read by check-mainline-workflow-streaks.mjs (CodeQL is in WATCHED). Silence of the weekly leg alone is acceptable: the push leg is the dependable one.",
-        "reviewedAt": "2026-10-08"
+        "reason": "NOT covered against silence: no probe reads it. The workflow is switched off on GitHub (disabled_manually since 2026-12-30, state read 2027-01-02), so neither its push and pull_request runs nor this weekly cron run there, and check-mainline-workflow-streaks.mjs (CodeQL is in WATCHED), which reads only this file's runs, sees no new ones. Acceptable for now because GitHub's own default code scanning setup scans in its place, on activity and weekly: JavaScript/TypeScript, Python, GitHub Actions, Rust and Swift. Residual risks: no Kotlin scan runs, and no check in scripts/ reads a red or a stopped default scan on SignalGrid_Alpha. Re-read this entry when this workflow is switched on again.",
+        "reviewedAt": "2027-01-02"
       }
     },
     {

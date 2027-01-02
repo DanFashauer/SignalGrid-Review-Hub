@@ -1,0 +1,16 @@
+{
+  "id": "2027-01-02-pr-3327-waits-for-the-owner",
+  "raisedAt": "2027-01-02T12:53:14.989Z",
+  "origin": "cloud",
+  "doing": "Landing pull request #3327",
+  "blockedBy": "A change to how the timed-job check reads the Mac's sign of life waits for the owner's release.",
+  "need": "The owner's release of pull request #3327",
+  "whoCanUnblock": "owner",
+  "domain": "",
+  "status": "open",
+  "routedTo": null,
+  "where": "PR #3327",
+  "covers": [
+    "pr-idle:3327"
+  ]
+}

@@ -1,0 +1,16 @@
+{
+  "id": "2027-01-02-pr-3567-waits-for-the-owner",
+  "raisedAt": "2027-01-02T12:53:15.317Z",
+  "origin": "cloud",
+  "doing": "Landing pull request #3567",
+  "blockedBy": "A library update for the test and build tools changes the package list and waits for the owner's release.",
+  "need": "The owner's release of pull request #3567",
+  "whoCanUnblock": "owner",
+  "domain": "",
+  "status": "open",
+  "routedTo": null,
+  "where": "PR #3567",
+  "covers": [
+    "pr-idle:3567"
+  ]
+}

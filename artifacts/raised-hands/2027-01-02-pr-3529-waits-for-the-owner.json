@@ -1,0 +1,16 @@
+{
+  "id": "2027-01-02-pr-3529-waits-for-the-owner",
+  "raisedAt": "2027-01-02T12:53:15.264Z",
+  "origin": "cloud",
+  "doing": "Landing pull request #3529",
+  "blockedBy": "Ending the earlier session on a device after an allowed sign-in waits for the owner's release.",
+  "need": "The owner's release of pull request #3529",
+  "whoCanUnblock": "owner",
+  "domain": "",
+  "status": "open",
+  "routedTo": null,
+  "where": "PR #3529",
+  "covers": [
+    "pr-idle:3529"
+  ]
+}

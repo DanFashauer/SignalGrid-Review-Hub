@@ -57,11 +57,11 @@ export function Status() {
             <CardContent className="space-y-3 font-mono text-sm">
               <Row label="PROFILE" value={a.profile} />
               <Row label="TIER" value={a.tier} />
-              <div className="flex items-center justify-between">
+              <div className="flex items-center justify-between gap-4">
                 <span className="text-xs text-muted-foreground">SIGNAL SOURCE</span>
                 <Badge
                   variant="outline"
-                  className={`font-mono uppercase border-transparent ${a.signalSource === "fixtures" ? "bg-signal-unknown" : "bg-signal-nominal"}`}
+                  className={`font-mono uppercase whitespace-normal text-right border-transparent ${a.signalSource === "fixtures" ? "bg-signal-unknown" : "bg-signal-nominal"}`}
                 >
                   {a.signalSource === "fixtures" ? "fixtures — no live vendor call possible here" : "live signals"}
                 </Badge>
@@ -120,7 +120,7 @@ function Row({ label, value }: { label: string; value: string }) {
   return (
     <div className="flex items-center justify-between gap-4">
       <span className="text-xs text-muted-foreground">{label}</span>
-      <span className="text-right break-all">{value}</span>
+      <span className="text-right min-w-0 break-words">{value}</span>
     </div>
   );
 }

@@ -57,7 +57,7 @@ export function PolicyDetail() {
         </p>
       </div>
 
-      <div className="grid grid-cols-1 md:grid-cols-4 gap-6">
+      <div className="grid grid-cols-1 xl:grid-cols-4 gap-6">
         <Card className="border-border md:col-span-1">
           <CardHeader>
             <CardTitle className="text-sm font-mono uppercase tracking-wider text-muted-foreground">Versions</CardTitle>
@@ -86,7 +86,7 @@ export function PolicyDetail() {
           </CardContent>
         </Card>
 
-        <div className="md:col-span-3 space-y-6">
+        <div className="xl:col-span-3 space-y-6">
           <Card className="border-border">
             <CardHeader>
               <CardTitle className="text-sm font-mono uppercase tracking-wider text-muted-foreground">

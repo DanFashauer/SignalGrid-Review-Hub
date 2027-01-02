@@ -3574,7 +3574,8 @@ async function run() {
       const connector = (await read("/v1/connectors"))?.connectors?.[0];
       const runs = (await read(`/v1/connectors/${connector?.id}/sync-runs`))?.syncRuns;
       const audit = JSON.stringify((await read("/v1/audit")) ?? null);
-      return { status: connector?.status, at: connector?.lastSyncAt, runs: runs?.length, missed: audit.split("Estate posture NOT refreshed").length - 1, leaks: audit.includes("the-source-said-this") };
+      const landedAt = (runs ?? []).filter((run) => run.status === "success").map((run) => run.completedAt).sort().at(-1);
+      return { status: connector?.status, at: connector?.lastSyncAt, landedAt, runs: runs?.length, missed: audit.split("Estate posture NOT refreshed").length - 1, leaks: audit.includes("the-source-said-this") };
     };
     const doorRun = (async () => {
       const up = await waitReady(PORT15);
@@ -3696,8 +3697,12 @@ async function run() {
       doorSaw.last?.assist === "allow" && doorSaw.last?.basis === "unknown");
     // No check counts on how soon this process looks: on a busy computer more refreshes can pass unseen.
     const { before: readOnce, shut: refused, after: readAgain, openedAt, good } = doorSaw;
+    // The time has to be that of the last read that landed, to the millisecond: an attempt starts before the source refuses it, so "earlier than the refusal" proves nothing.
+    const refusalShown = (seen) => seen.status === "degraded" && Boolean(seen.at) && seen.at === seen.landedAt && seen.at >= readOnce.at && seen.at < refusedAt && seen.runs >= readOnce.runs && seen.runs <= good;
     check(`estate outage: a refused read shows on the connector, its last real read time and its runs as they were (${JSON.stringify([readOnce, refused, refusedAt, good])})`,
-      readOnce.status === "healthy" && refused.status === "degraded" && Boolean(readOnce.at) && refused.at >= readOnce.at && refused.at < refusedAt && readOnce.runs > 0 && refused.runs >= readOnce.runs && refused.runs <= good);
+      readOnce.status === "healthy" && Boolean(readOnce.at) && readOnce.runs > 0 && refusalShown(refused));
+    check("estate outage: a read time that is the start of the refused attempt, or a run more than the source let in, does not pass",
+      !refusalShown({ ...refused, at: new Date(Date.parse(refusedAt) - 1).toISOString() }) && !refusalShown({ ...refused, runs: good + 1 }));
     check("estate outage: the audit log tells it once, without the source's own words",
       readOnce.missed === 0 && refused.missed === 1 && readAgain.missed === 1 && !refused.leaks && !readAgain.leaks);
     const healedBy = (seen) => seen.status === "healthy" && seen.at >= openedAt && seen.runs > refused.runs && seen.runs <= seen.reads;

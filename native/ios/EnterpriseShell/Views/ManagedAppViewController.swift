@@ -11,24 +11,20 @@ import WebKit
 final class ManagedAppViewController: UIViewController {
     private let app: EnterpriseApp
     private let url: URL
-    /// Persona-scoped host allowlist for this contained browser. `nil`/empty means
-    /// the persona set no web restriction (navigation is unrestricted, as before).
+    /// Persona-scoped host allowlist for this contained browser. `nil`/empty adds no
+    /// host: the browser then keeps to the site it was opened with (`permittedHosts`).
     private let allowedDomains: [String]?
     /// Persona copy/paste policy. When false, selection + copy are disabled inside
     /// the managed page (review finding): wiping the pasteboard at teardown does not
     /// enforce the advertised IN-SESSION restriction — a holder could copy web-app
     /// content and paste it into another permitted app before logout.
     private let allowCopyPaste: Bool
-    private let webView: WKWebView = {
-        let cfg = WKWebViewConfiguration()
-        // Per-session isolation on a SHARED device: an ephemeral (non-persistent)
-        // website data store keeps cookies, localStorage, IndexedDB and cache in
-        // memory only, so nothing a web app writes survives to the next badge
-        // holder. Tearing down this VC drops the store entirely — the previous
-        // holder's authenticated web session cannot be reopened.
-        cfg.websiteDataStore = .nonPersistent()
-        return WKWebView(frame: .zero, configuration: cfg)
-    }()
+    /// Per-session isolation on a SHARED device: `webView()` makes one with an ephemeral
+    /// (non-persistent) website data store, which keeps cookies, localStorage and cache in
+    /// memory only, so nothing a web app writes survives to the next badge holder. Tearing
+    /// down this VC drops the store entirely — the previous holder's authenticated web
+    /// session cannot be reopened.
+    private let webView = ManagedAppContainment.webView()
     private let progress = UIActivityIndicatorView(style: .medium)
 
     /// `allowCopyPaste` defaults to FALSE. It was `true`, so any call site that simply did not
@@ -141,6 +137,13 @@ final class ManagedAppViewController: UIViewController {
         loadWithDomainContainment()
     }
 
+    override func viewDidAppear(_ animated: Bool) {
+        super.viewDidAppear(animated)
+        if !ManagedAppContainment.isLockedDown(webView.configuration), presentedViewController == nil {
+            refuseToOpen("managed_app_lockdown_unavailable")
+        }
+    }
+
     /// The hosts this managed app may reach: ALWAYS its own launch origin, plus any
     /// persona `allowedDomains`. FAIL CLOSED (golden rule 2): an absent or empty
     /// allowlist does NOT mean "roam anywhere" — it yields just the launch origin, so an
@@ -159,6 +162,7 @@ final class ManagedAppViewController: UIViewController {
     /// allowlist); nothing loads until the rules are compiled and attached, and if
     /// compilation fails the page is not loaded at all rather than loaded unrestricted.
     private func loadWithDomainContainment() {
+        guard ManagedAppContainment.isLockedDown(webView.configuration) else { return } // said in viewDidAppear
         let rules = ManagedAppContainment.contentRules(permitted: permittedHosts())
         WKContentRuleListStore.default().compileContentRuleList(
             forIdentifier: "managed-app-domain-allowlist-\(app.appId)",
@@ -167,23 +171,24 @@ final class ManagedAppViewController: UIViewController {
             guard let self = self else { return }
             DispatchQueue.main.async {
                 guard let list = list, error == nil else {
-                    self.progress.stopAnimating()
-                    AuditLogger.shared.log(event: .error, metadata: [
-                        "error": "managed_app_content_rules_failed",
-                        "app": self.app.appId
-                    ])
-                    let alert = UIAlertController(
-                        title: "App unavailable",
-                        message: "The web containment policy for this app could not be applied, so the app was not opened (fail closed).",
-                        preferredStyle: .alert)
-                    alert.addAction(UIAlertAction(title: "OK", style: .default) { _ in self.dismiss(animated: true) })
-                    self.present(alert, animated: true)
+                    self.refuseToOpen("managed_app_content_rules_failed")
                     return
                 }
                 self.webView.configuration.userContentController.add(list)
                 self.webView.load(URLRequest(url: self.url))
             }
         }
+    }
+
+    private func refuseToOpen(_ error: String) {
+        progress.stopAnimating()
+        AuditLogger.shared.log(event: .error, metadata: ["error": error, "app": app.appId])
+        let alert = UIAlertController(
+            title: "App unavailable",
+            message: "The web containment policy for this app could not be applied, so the app was not opened (fail closed).",
+            preferredStyle: .alert)
+        alert.addAction(UIAlertAction(title: "OK", style: .default) { [weak self] _ in self?.dismiss(animated: true) })
+        present(alert, animated: true)
     }
 
     @objc private func close() {

@@ -64,52 +64,7 @@ func testLockoutTriggersAfterRateLimit() {
 }
 ```
 
-### 1.3 Request Signing
-
-```swift
-// Test: Request is properly signed
-func testRequestSigning() {
-    var request = URLRequest(url: URL(string: "https://api.example.com/session/start")!)
-    request.httpMethod = "POST"
-    request.httpBody = "{\"badge\":{\"raw\":\"A1234567\"}}".data(using: .utf8)
-    
-    SecurityManager.shared.signRequest(&request)
-    
-    XCTAssertNotNil(request.value(forHTTPHeaderField: "X-Request-Timestamp"))
-    XCTAssertNotNil(request.value(forHTTPHeaderField: "X-Request-Nonce"))
-    XCTAssertNotNil(request.value(forHTTPHeaderField: "X-Request-Signature"))
-    XCTAssertNotNil(request.value(forHTTPHeaderField: "X-Device-Binding"))
-}
-
-// Test: Signature verification succeeds with correct key
-func testSignatureVerificationSucceeds() {
-    let result = SecurityManager.shared.verifySignature(
-        signature: "abc123...", // valid signature
-        timestamp: String(Int(Date().timeIntervalSince1970)),
-        nonce: UUID().uuidString,
-        method: "POST",
-        url: "https://api.example.com/session/start",
-        body: "{\"badge\":{\"raw\":\"A1234567\"}}".data(using: .utf8)
-    )
-    XCTAssertTrue(result)
-}
-
-// Test: Signature verification fails with wrong key
-func testSignatureVerificationFailsWithWrongKey() {
-    // Use a different signing secret
-    let result = SecurityManager.shared.verifySignature(
-        signature: "wrong_signature",
-        timestamp: String(Int(Date().timeIntervalSince1970)),
-        nonce: UUID().uuidString,
-        method: "POST",
-        url: "https://api.example.com/session/start",
-        body: "{\"badge\":{\"raw\":\"A1234567\"}}".data(using: .utf8)
-    )
-    XCTAssertFalse(result)
-}
-```
-
-### 1.4 BLE Provider
+### 1.3 BLE Provider
 
 ```swift
 // Test: BLE provider initializes correctly
@@ -334,8 +289,8 @@ function computeValidSignature(): string {
 2. BLEBadgeReaderProvider receives badge payload
 3. SecurityManager.validateBadgeId() validates format
 4. SecurityManager.isBadgeScanAllowed() checks rate limit
-5. BackendService.startSession() sends signed request
-6. Backend validates signature, timestamp, nonce
+5. BackendService.startSession() sends the request with the sign-in token
+6. Backend validates the sign-in token
 7. Backend returns session with persona
 8. App launches persona apps
 ```
@@ -442,7 +397,6 @@ bun test
 |------|----------|
 | Badge Validation | Valid badges accepted, invalid rejected |
 | Rate Limiting | 5 attempts/min, then lockout |
-| Request Signing | HMAC-SHA256 with timing-safe comparison |
 | Timestamp Window | ±5 minutes accepted |
 | Replay Prevention | Nonces stored for 10 minutes |
 | Masked Badge | Format: prefix2 + "****" + suffix2 |

@@ -42,6 +42,7 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     }
     
     func sceneDidBecomeActive(_ scene: UIScene) {
+        coverSessionLeftTooLong()
         // Re-assert the kiosk lock on activation ONLY while idle / pre-auth. During an
         // authenticated session the device stays unlocked for normal use.
         if SessionStateManager.shared.currentState == .lockedIdle {
@@ -59,6 +60,7 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     }
     
     func sceneWillEnterForeground(_ scene: UIScene) {
+        coverSessionLeftTooLong()
         // Check session validity on foreground
         Task {
             await SessionStateManager.shared.validateActiveSession()
@@ -73,6 +75,13 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     }
     
     // MARK: - Private Methods
+
+    /// A phone that slept past the time limit: the session ends, and its screen is replaced
+    /// at once. The state change that follows cross-fades, which would show it once more.
+    private func coverSessionLeftTooLong() {
+        guard SessionStateManager.shared.endIfLeftTooLong() else { return }
+        window?.rootViewController = TerminatingView.hostingController()
+    }
     
     private func observeSessionStateChanges() {
         NotificationCenter.default.addObserver(

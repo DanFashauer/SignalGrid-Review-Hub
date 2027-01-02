@@ -37,17 +37,17 @@ function fakeNet(script) {
 test.afterEach(() => mock.restoreAll());
 
 test("an explicit port that is not bound is never handed to a missing variable", async () => {
-  const made = fakeNet([12345, 20001, 20002, 20003, 20004, 20005]);
+  const made = fakeNet([12345, 20001, 20002, 20003, 20004, 20005, 20006, 20007]);
   const got = await freeE2ePorts({ E2E_API_PORT: "12345" });
   const ports = Object.values(got).map(Number);
   assert.ok(!ports.includes(12345));
-  assert.deepEqual(ports, [20001, 20002, 20003, 20004, 20005]);
+  assert.deepEqual(ports, [20001, 20002, 20003, 20004, 20005, 20006, 20007]);
   assert.ok(made.every((s) => s.closes === 1));
 });
 
 test("equivalent numeric spellings of an explicit port also collide", async () => {
   for (const spelling of ["012345", " 12345 ", "1.2345e4", "12345.0"]) {
-    fakeNet([12345, 20001, 20002, 20003, 20004, 20005]);
+    fakeNet([12345, 20001, 20002, 20003, 20004, 20005, 20006, 20007]);
     const got = await freeE2ePorts({ E2E_WEB_PORT: spelling });
     assert.ok(!Object.values(got).map(Number).includes(12345), `spelling ${JSON.stringify(spelling)}`);
     assert.ok(!("E2E_WEB_PORT" in got));
@@ -56,7 +56,7 @@ test("equivalent numeric spellings of an explicit port also collide", async () =
 });
 
 test("returned ports are distinct even when the OS repeats one", async () => {
-  fakeNet([20001, 20001, 20002, 20003, 20004, 20005, 20006]);
+  fakeNet([20001, 20001, 20002, 20003, 20004, 20005, 20006, 20007, 20008]);
   const ports = Object.values(await freeE2ePorts({})).map(Number);
   assert.equal(ports.length, E2E_PORT_VARS.length);
   assert.equal(new Set(ports).size, ports.length);
@@ -64,17 +64,17 @@ test("returned ports are distinct even when the OS repeats one", async () => {
 
 test("explicit values stay unchanged and absent from the returned map", async () => {
   const env = { E2E_REVIEW_PORT: "4611", E2E_API_PORT: "12345" };
-  fakeNet([12345, 20001, 20002, 20003, 20004]);
+  fakeNet([12345, 20001, 20002, 20003, 20004, 20005, 20006]);
   const got = await freeE2ePorts(env);
-  assert.deepEqual(Object.keys(got), ["E2E_WEB_PORT", "E2E_ADMIN_PORT", "E2E_DESKTOP_PORT", "E2E_PWA_PORT"]);
+  assert.deepEqual(Object.keys(got), ["E2E_WEB_PORT", "E2E_ADMIN_PORT", "E2E_DESKTOP_PORT", "E2E_PWA_PORT", "E2E_ESTATE_API_PORT", "E2E_GATEWAY_PORT"]);
   assert.deepEqual(env, { E2E_REVIEW_PORT: "4611", E2E_API_PORT: "12345" });
 });
 
-test("all-missing: six variables, in the exported order, distinct ports", async () => {
-  const made = fakeNet([20001, 20002, 20003, 20004, 20005, 20006]);
+test("all-missing: every variable, in the exported order, distinct ports", async () => {
+  const made = fakeNet([20001, 20002, 20003, 20004, 20005, 20006, 20007, 20008]);
   const got = await freeE2ePorts({});
   assert.deepEqual(Object.keys(got), E2E_PORT_VARS);
-  assert.deepEqual(Object.values(got), ["20001", "20002", "20003", "20004", "20005", "20006"]);
+  assert.deepEqual(Object.values(got), ["20001", "20002", "20003", "20004", "20005", "20006", "20007", "20008"]);
   assert.ok(made.every((s) => s.closes === 1));
 });
 
@@ -96,7 +96,8 @@ test("an allocation failure closes every socket this call created, once", async 
 test("repeated collision is bounded, rejects, and closes every socket once", async () => {
   const made = fakeNet(Array.from({ length: 1000 }, () => 12345));
   await assert.rejects(freeE2ePorts({ E2E_API_PORT: "12345" }));
-  // The allocator's own bound is missing.length * 8 + 8; with six variables that is 56.
-  assert.ok(made.length <= 56, `allocation attempts must be bounded at 56, made ${made.length}`);
+  // The allocator's own bound is missing.length * 8 + 8, and no more than every variable is missing.
+  const bound = E2E_PORT_VARS.length * 8 + 8;
+  assert.ok(made.length <= bound, `allocation attempts must be bounded at ${bound}, made ${made.length}`);
   assert.ok(made.every((s) => s.closes === 1));
 });

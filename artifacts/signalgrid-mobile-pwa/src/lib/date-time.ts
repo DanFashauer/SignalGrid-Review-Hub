@@ -17,3 +17,9 @@ export function formatDateTime(value: unknown): string {
   if (Number.isNaN(parsed.getTime())) return "unknown";
   return parsed.toLocaleString();
 }
+
+/** The same check for a clock time alone: "unknown" for anything `formatDateTime` refuses. */
+export function formatClockTime(value: unknown): string {
+  if (typeof value !== "string" || formatDateTime(value) === "unknown") return "unknown";
+  return new Date(value).toLocaleTimeString();
+}

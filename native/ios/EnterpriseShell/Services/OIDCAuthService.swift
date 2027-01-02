@@ -152,9 +152,6 @@ final class OIDCAuthService: NSObject {
         
         request.httpBody = try JSONSerialization.data(withJSONObject: body)
         
-        // SECURITY: Sign the request
-        SecurityManager.shared.signRequest(&request, body: request.httpBody)
-        
         let (data, response) = try await secureSession.data(for: request)
         
         guard let httpResponse = response as? HTTPURLResponse else {
@@ -217,7 +214,7 @@ final class OIDCAuthService: NSObject {
             .joined(separator: "&")
             .data(using: .utf8)
         
-        // SECURITY: Add device binding header
+        // The device's own name for itself. It is not a proof of which device this is.
         request.setValue(DeviceInfo.identifier, forHTTPHeaderField: "X-Device-ID")
         
         let (data, response) = try await secureSession.data(for: request)

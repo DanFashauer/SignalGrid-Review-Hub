@@ -46,7 +46,7 @@ export function Status() {
         </Card>
       ) : !a ? (
         <Card className="border-border">
-          <CardContent className="py-8 text-center text-muted-foreground">Loading…</CardContent>
+          <CardContent className="py-8 text-center text-muted-foreground">{ctx.isPaused ? "Not read. This browser may be offline." : "Loading…"}</CardContent>
         </Card>
       ) : (
         <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
@@ -77,10 +77,17 @@ export function Status() {
             </CardHeader>
             <CardContent className="space-y-3 font-mono text-sm">
               {metrics.isError && !metrics.data && <p className="text-xs text-muted-foreground">Decision metrics could not be read.</p>}
-              <Row label="DECISIONS MINTED" value={metrics.data ? String(metrics.data.totalDecisions) : metrics.isError ? "unknown" : "…"} />
-              <Row label="WITH EVIDENCE SNAPSHOT" value={metrics.data ? String(metrics.data.decisionsWithEvidence) : metrics.isError ? "unknown" : "…"} />
-              <Row label="P95 LATENCY" value={metrics.data ? formatLatency(metrics.data.p95LatencyMs) : metrics.isError ? "unknown" : "…"} />
-              <Row label="CORE NORMALIZATION" value={coreNorm !== undefined ? `v${coreNorm} (stamped on the ledger's own records)` : decisions.isError ? "unknown (the ledger could not be read)" : decisions.data ? "unstamped" : "…"} />
+              {metrics.isPaused && (
+                <p className="text-xs text-muted-foreground">
+                  {metrics.data
+                    ? "Decision metrics not re-read; values are from the last read. This browser may be offline."
+                    : "Decision metrics not read. This browser may be offline."}
+                </p>
+              )}
+              <Row label="DECISIONS MINTED" value={metrics.data ? String(metrics.data.totalDecisions) : metrics.isError || metrics.isPaused ? "unknown" : "…"} />
+              <Row label="WITH EVIDENCE SNAPSHOT" value={metrics.data ? String(metrics.data.decisionsWithEvidence) : metrics.isError || metrics.isPaused ? "unknown" : "…"} />
+              <Row label="P95 LATENCY" value={metrics.data ? formatLatency(metrics.data.p95LatencyMs) : metrics.isError || metrics.isPaused ? "unknown" : "…"} />
+              <Row label="CORE NORMALIZATION" value={coreNorm !== undefined ? `v${coreNorm} (stamped on the ledger's own records)` : decisions.isError ? "unknown (the ledger could not be read)" : decisions.data ? "unstamped" : decisions.isPaused ? "unknown" : "…"} />
             </CardContent>
           </Card>
         </div>

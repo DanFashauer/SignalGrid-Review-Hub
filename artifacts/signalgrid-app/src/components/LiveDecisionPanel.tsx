@@ -1,5 +1,7 @@
 import React, { useState } from "react";
+import { Link } from "wouter";
 import { Card, CardHeader, CardTitle, CardContent } from "@/components/ui/card";
+import { LiveRegion } from "@/components/LiveRegion";
 import { evaluateV1, type V1Decision, type V1EvaluateRequest } from "@/lib/v1";
 import { outcomeTone } from "@/lib/outcomeTone";
 
@@ -62,6 +64,10 @@ export function LiveDecisionPanel() {
         </span>
       </CardHeader>
       <CardContent>
+        <LiveRegion
+          message={decision && tone && !loading ? `${tone.label}. ${decision.explanation}` : ""}
+          alert={error ?? ""}
+        />
         <div className="flex flex-wrap gap-2 mb-4">
           {PRESETS.map((p, i) => (
             <button
@@ -123,7 +129,7 @@ export function LiveDecisionPanel() {
             )}
 
             <div className="mt-3 pt-2 border-t border-border/50 flex flex-wrap gap-x-4 gap-y-1 text-[0.62rem] font-mono text-muted-foreground">
-              <span>decision {decision.decisionId}</span>
+              <Link href={`/decisions/${decision.decisionId}`} className="text-primary underline">decision {decision.decisionId}</Link>
               <span>evidence {decision.evidenceSnapshotId}</span>
               <span>policy {decision.policyId} v{decision.policyVersion}</span>
             </div>

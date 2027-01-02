@@ -9,6 +9,7 @@
 // provenance. SignalGrid launches no scan, re-grades no rule, reads no benchmark
 // content, and claims no CIS certification, conformance, or partnership.
 
+import { trimTrailingSlashes } from "../../utils/trimTrailingSlashes";
 import {
   BenchmarkSelectionConnector,
   type BenchmarkSelectionConnectorConfig,
@@ -71,7 +72,7 @@ export function resolveBenchmarkSelectionConnector(
 
 /** Build a live assessor transport bound to a specific base URL (honors config). */
 export function makeDefaultBenchmarkSelectionTransport(baseUrl: string): BenchmarkSelectionTransport {
-  const root = baseUrl.replace(/\/+$/, "");
+  const root = trimTrailingSlashes(baseUrl);
   return async ({ deviceRef, token }) => {
     const res = await fetch(`${root}/${encodeURIComponent(deviceRef)}`, {
       method: "GET",

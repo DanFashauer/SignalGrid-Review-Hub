@@ -64,8 +64,8 @@ Trust→Action `assist` outcome).
 that badge-checks-out a shared iPad (badge → OIDC session → run host apps → teardown).
 It is a different surface from this package's Operator/Wardlink apps. Its service
 layer already calls the `/v1` contract (`api/v1/context`, `api/v1/sessions/start`,
-`…/refresh`, `…/end`, `api/v1/app-workflows/evaluate` — `DecisionServiceTests` pins
-the path); an earlier version of this paragraph said it "currently talks to an older
+`…/refresh`, `…/end`, `api/v1/authorize` — `DecisionServiceTests` pins
+the last path); an earlier version of this paragraph said it "currently talks to an older
 `/api/sessions/*` endpoint", which the tree refuted (the only `api/sessions` strings in
 `BackendService.swift` are comments saying the server does NOT serve them). The
 convergence target that remains is for `EnterpriseShell` to consume

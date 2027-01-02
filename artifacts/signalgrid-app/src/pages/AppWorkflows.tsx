@@ -4,6 +4,7 @@ import { Card, CardHeader, CardTitle, CardContent } from "@/components/ui/card";
 import {
   listAppWorkflowIntegrations,
   evaluateAppWorkflow,
+  REVIEW_DEMO_BUILD,
   type AppVertical,
   type V1AppIntegration,
   type V1AppActionPlan,
@@ -21,7 +22,7 @@ const VERTICAL_LABEL: Record<AppVertical, string> = {
 };
 
 // A compliant demo actor + token per live-evaluable vertical (public-safe fixtures).
-const DEMO_ACTOR: Partial<Record<AppVertical, { token: string; identityRef: string; deviceRef: string }>> = {
+const DEMO_ACTOR: Partial<Record<AppVertical, { token: string; identityRef: string; deviceRef: string }>> = !REVIEW_DEMO_BUILD ? {} : {
   healthcare: { token: "sgk_demo_northwind_operator", identityRef: "nurse.compliant", deviceRef: "ipad-ward-01" },
   warehouse: { token: "sgk_demo_atlas_owner", identityRef: "picker.compliant", deviceRef: "handheld-01" },
   global_fleet: { token: "sgk_demo_meridian_owner", identityRef: "driver.compliant", deviceRef: "vehicle-mount-01" },
@@ -167,8 +168,8 @@ export function AppWorkflows() {
                   {plan.data?.plan.actions.map((a) => (
                     <div key={a.key} className="flex items-center justify-between gap-3 text-xs font-mono py-1.5 border-b border-border/30 last:border-0">
                       <div className="min-w-0">
-                        <div className="truncate">{a.label}{a.sensitive ? <span className="text-amber-400"> · sensitive</span> : null}</div>
-                        <div className="text-[0.66rem] text-muted-foreground truncate">{a.reason}</div>
+                        <div>{a.label}{a.sensitive ? <span className="text-amber-400"> · sensitive</span> : null}</div>
+                        <div className="text-[0.66rem] text-muted-foreground">{a.reason}</div>
                       </div>
                       <span className={`shrink-0 px-1.5 py-0.5 rounded border uppercase ${DISP_STYLE[a.disposition]}`}>{a.disposition.replace("_", "-")}</span>
                     </div>

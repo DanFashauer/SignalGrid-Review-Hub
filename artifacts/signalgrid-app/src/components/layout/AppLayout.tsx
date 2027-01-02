@@ -28,6 +28,8 @@ import {
 } from "@/components/ui/sidebar";
 import { useQueryClient } from "@tanstack/react-query";
 import { useHealthCheck } from "@workspace/api-client-react";
+import { ConnectionFooter } from "@/components/ConnectionGate";
+import { REVIEW_DEMO_BUILD } from "@/lib/v1";
 
 /**
  * The console IA (P0 #239): the sidebar states which surfaces ARE the launch
@@ -141,7 +143,8 @@ export function AppLayout({ children }: { children: React.ReactNode }) {
           <SidebarHeader className="p-4 flex items-center gap-2">
             <Grid className="w-6 h-6 text-primary" />
             <span className="font-bold text-lg tracking-tight font-mono">SIGNALGRID</span>
-            <span className="text-[9px] font-mono px-1.5 py-0.5 rounded border border-amber-400/30 bg-amber-400/5 text-amber-400/90 ml-auto">FIXTURE</span>
+            {/* A gateway build reads a real server; the badge beside each verdict says what its signals are. */}
+            {REVIEW_DEMO_BUILD && <span className="text-[9px] font-mono px-1.5 py-0.5 rounded border border-amber-400/30 bg-amber-400/5 text-amber-400/90 ml-auto">FIXTURE</span>}
           </SidebarHeader>
           <SidebarContent>
             <SectionLabel>Launch console · /v1</SectionLabel>
@@ -152,6 +155,7 @@ export function AppLayout({ children }: { children: React.ReactNode }) {
             <NavSection entries={GRID_NAV} location={location} />
           </SidebarContent>
           <SidebarFooter className="p-4 border-t border-border">
+            {!REVIEW_DEMO_BUILD && <ConnectionFooter />}
             <div className="flex items-center gap-2 text-xs font-mono">
               <div className={`w-2 h-2 rounded-full ${healthUnreachable ? 'bg-red-500' : !health ? 'bg-muted-foreground' : isHealthy ? 'bg-green-500' : 'bg-red-500'}`} />
               <span className="text-muted-foreground">API: {healthUnreachable ? 'Unreachable' : !health ? 'Checking…' : isHealthy ? 'Operational' : 'Degraded'}</span>
@@ -184,7 +188,9 @@ function useRefreshFailed(): boolean {
 // One current entry across all three lists: of those that match, the longest
 // href, so /policies/new marks "New policy" and not also "Policies".
 function currentHref(location: string): string | undefined {
+  // "/" and the older decisions addresses show the sessions pages (see App.tsx).
+  const path = location === "/" || location === "/decisions" || location.startsWith("/decisions/") ? "/sessions" : location;
   return [...LAUNCH_NAV, ...PREVIEW_NAV, ...GRID_NAV]
-    .filter((e) => (e.match ? location.startsWith(e.match) : location === e.href))
+    .filter((e) => (e.match ? path.startsWith(e.match) : path === e.href))
     .sort((a, b) => b.href.length - a.href.length)[0]?.href;
 }

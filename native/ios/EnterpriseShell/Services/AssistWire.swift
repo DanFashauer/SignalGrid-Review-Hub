@@ -6,12 +6,8 @@ import CoreFoundation // Darwin's Foundation re-exports this; swift-corelibs-fou
 // Transcribed 2026-09-26 from `native/android/core/src/main/kotlin/com/signalgrid/assist/
 // core/AssistOutcome.kt` and `AssistWire.kt` (the Rust twin is `native/desktop/core`), and
 // held to the SAME shared cases as both: `native/shared/assist-wire-conformance.json`,
-// replayed by `EnterpriseShellTests/AssistWireConformanceTests.swift`. Until then iOS was
-// carved out of those vectors (BUILD_BACKLOG / plan row 48) because the shell ports the
-// decision engine instead of consuming `/v1/authorize`. It still does not CALL that route
-// — its live wire is `POST /v1/app-workflows/evaluate` (`DecisionService.swift`) — so this
-// is a conformant client with no caller yet; wiring the shell to the Assist wire is a
-// product change (DR-007 / DR-023 territory), stated here rather than implied done.
+// replayed by `EnterpriseShellTests/AssistWireConformanceTests.swift`. Its caller is
+// `RemoteDecisionService` in `DecisionService.swift`, which posts to `/api/v1/authorize`.
 //
 // THIS FILE DOES NOT DECIDE ANYTHING. It parses a decision the server already made and
 // shapes it for display. The failure that matters is not a crash — a crash is loud and
@@ -80,6 +76,10 @@ struct AssistDecision: Equatable {
     var obligations: [String] = []
     /// The server's identifier, for correlating with the audit ledger.
     var decisionId: String? = nil
+    /// True only when the server said, in exactly the word `live`, that the device facts under
+    /// this answer were read from the customer's own source. `sample`, `unknown`, any other
+    /// word, another type and no word at all are false. It permits nothing.
+    var restsOnLiveRead = false
 
     /// The single line a host app should show when it blocks or limits someone. When
     /// the gate gave reasons, they are shown; when it gave none, THAT is stated plainly
@@ -175,7 +175,10 @@ enum AssistWire {
                                   reasons: ["the Assist gate's response carried no usable \"decisionId\" (the contract requires a non-blank string)"])
         }
 
-        return AssistDecision(assist: parsed, reasons: reasons, obligations: obligations, decisionId: decisionId)
+        // Not a reason to refuse whatever it holds: `basis` carries no permission, and a server
+        // from before it existed sends none.
+        return AssistDecision(assist: parsed, reasons: reasons, obligations: obligations, decisionId: decisionId,
+                              restsOnLiveRead: (root["basis"] as? String) == "live")
     }
 
     /// The textual content of a JSON primitive, the way the Kotlin twin reads

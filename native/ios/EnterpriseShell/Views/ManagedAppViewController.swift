@@ -89,11 +89,11 @@ final class ManagedAppViewController: UIViewController {
         view.addSubview(webView)
         view.addSubview(progress)
 
+        NSLayoutConstraint.activate(CompactBarLayout.heightConstraints(for: bar, minimum: 48))
         NSLayoutConstraint.activate([
             bar.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor),
             bar.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             bar.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-            bar.heightAnchor.constraint(greaterThanOrEqualToConstant: 48),
 
             title.centerXAnchor.constraint(equalTo: bar.centerXAnchor),
             title.centerYAnchor.constraint(equalTo: bar.centerYAnchor),
@@ -101,6 +101,8 @@ final class ManagedAppViewController: UIViewController {
             title.bottomAnchor.constraint(lessThanOrEqualTo: bar.bottomAnchor, constant: -6),
             title.leadingAnchor.constraint(greaterThanOrEqualTo: bar.leadingAnchor, constant: 16),
             title.trailingAnchor.constraint(lessThanOrEqualTo: done.leadingAnchor, constant: -8),
+            done.widthAnchor.constraint(greaterThanOrEqualToConstant: 44),
+            done.heightAnchor.constraint(greaterThanOrEqualToConstant: 44),
             done.trailingAnchor.constraint(equalTo: bar.trailingAnchor, constant: -16),
             done.centerYAnchor.constraint(equalTo: bar.centerYAnchor),
             done.topAnchor.constraint(greaterThanOrEqualTo: bar.topAnchor, constant: 4),
@@ -132,6 +134,9 @@ final class ManagedAppViewController: UIViewController {
                 WKUserScript(source: js, injectionTime: .atDocumentStart, forMainFrameOnly: false))
         }
 
+        #if SCREEN_LAYOUT_TESTS && targetEnvironment(simulator)
+        if ScreenLayoutTestHost.isEnabled { return }
+        #endif
         progress.startAnimating()
         loadWithDomainContainment()
     }
@@ -149,18 +154,12 @@ final class ManagedAppViewController: UIViewController {
     /// Enforce `permittedHosts()` on ALL web traffic, not just top-level navigation
     /// (review finding): `decidePolicyFor` governs navigations only, so a script on an
     /// allowed page could still fetch/XHR/beacon session data to any origin. A
-    /// WKContentRuleList blocks every request whose domain is not permitted at the
+    /// WKContentRuleList blocks every request whose own address is not permitted at the
     /// resource layer. FAIL CLOSED: containment is ALWAYS applied (launch origin + any
     /// allowlist); nothing loads until the rules are compiled and attached, and if
     /// compilation fails the page is not loaded at all rather than loaded unrestricted.
     private func loadWithDomainContainment() {
-        let permitted = permittedHosts().map { "*\($0)" }
-        let rules = """
-        [
-          {"trigger": {"url-filter": ".*"}, "action": {"type": "block"}},
-          {"trigger": {"url-filter": ".*", "if-domain": \(jsonStringArray(permitted))}, "action": {"type": "ignore-previous-rules"}}
-        ]
-        """
+        let rules = ManagedAppContainment.contentRules(permitted: permittedHosts())
         WKContentRuleListStore.default().compileContentRuleList(
             forIdentifier: "managed-app-domain-allowlist-\(app.appId)",
             encodedContentRuleList: rules
@@ -185,13 +184,6 @@ final class ManagedAppViewController: UIViewController {
                 self.webView.load(URLRequest(url: self.url))
             }
         }
-    }
-
-    /// Minimal JSON encoding for the rule list's domain array (hosts are validated
-    /// config values, but encode defensively anyway).
-    private func jsonStringArray(_ values: [String]) -> String {
-        let data = (try? JSONSerialization.data(withJSONObject: values)) ?? Data("[]".utf8)
-        return String(data: data, encoding: .utf8) ?? "[]"
     }
 
     @objc private func close() {

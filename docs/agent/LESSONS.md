@@ -639,7 +639,7 @@ block; a stage run on the wrong tier is a lesson here.
 - **dept:** operations
 - **incident:** Two lanes opened fixes for the same SBOM red (#376): !280 and !283. !283 landed; !280 is now left in conflict and needs closing by its lane.
 - **evidence:** [!280](https://gitlab.com/DanFashauer/signalgrid-review-hub/-/merge_requests/280) "CI fix: record four linux-arm64-gnu licences … (#376)" shows conflict; [!283](https://gitlab.com/DanFashauer/signalgrid-review-hub/-/merge_requests/283) merged as 82c43bbd5b with the same fix.
-- **landing:** `scripts/lib/commander-core.mjs:344` (`workStreams`, !279, merge 1d3488ccbb) treats an open MR naming an issue as taken; rule — before opening a fix MR for a mainline red, search open MRs for the issue number and review that one instead.
+- **landing:** the board script of that time (commander-core `workStreams`, !279, merge 1d3488ccbb; removed 2026-12-29, ticket #1456) treated an open MR naming an issue as taken; rule — before opening a fix MR for a mainline red, search open MRs for the issue number and review that one instead.
 - **status:** landed
 
 ## 2026-12-17 — what landed and what failed

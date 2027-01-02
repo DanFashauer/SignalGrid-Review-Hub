@@ -71,10 +71,11 @@ final class AppWorkflowsParityTests: XCTestCase {
                   let outcome = AppWorkflows.DecisionOutcome(rawValue: c["outcome"] as? String ?? "") else {
                 XCTFail("\(id): unknown integration or outcome"); continue
             }
-            let input = AppWorkflows.AppPlanInput(
+            var input = AppWorkflows.AppPlanInput(
                 integration: integration, outcome: outcome,
                 reasonCodes: c["reasonCodes"] as? [String] ?? [],
                 confirmedActionKeys: c["confirmedActionKeys"] as? [String] ?? [])
+            input.stepUpSatisfiedActionKeys = c["stepUpSatisfiedActionKeys"] as? [String] ?? []
             let expect = c["expect"] as? [String: Any] ?? [:]
 
             switch c["fn"] as? String {

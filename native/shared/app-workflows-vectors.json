@@ -11,7 +11,7 @@
   ],
   "requires": {
     "$comment": "Non-vacuity floor, asserted by each client before the cases run.",
-    "minCases": 280,
+    "minCases": 357,
     "outcomesPresent": [
       "allow",
       "step_up",
@@ -757,6 +757,50 @@
           "gatedByStepUp": true
         }
       ]
+    },
+    {
+      "id": "synthetic-unlisted-vertical",
+      "name": "EMR / chart",
+      "category": "Clinical record",
+      "vertical": "unlisted",
+      "workflowKey": "clinical-session",
+      "actions": [
+        {
+          "key": "chart.open",
+          "label": "Open patient chart",
+          "riskTier": "elevated",
+          "sensitive": false,
+          "gatedByStepUp": true
+        },
+        {
+          "key": "results.view",
+          "label": "View lab / imaging results",
+          "riskTier": "elevated",
+          "sensitive": false,
+          "gatedByStepUp": true
+        },
+        {
+          "key": "note.document",
+          "label": "Document a note",
+          "riskTier": "standard",
+          "sensitive": false,
+          "gatedByStepUp": false
+        },
+        {
+          "key": "order.place",
+          "label": "Place / verify a medication order",
+          "riskTier": "critical",
+          "sensitive": true,
+          "gatedByStepUp": true
+        },
+        {
+          "key": "discharge.release",
+          "label": "Release discharge",
+          "riskTier": "critical",
+          "sensitive": true,
+          "gatedByStepUp": true
+        }
+      ]
     }
   ],
   "cases": [
@@ -1190,6 +1234,159 @@
         "RISK_ELEVATED"
       ],
       "confirmedActionKeys": [],
+      "expect": {
+        "mode": "assist",
+        "summary": "EMR / chart: available after step-up; sensitive actions await clinician confirmation.",
+        "actions": [
+          [
+            "chart.open",
+            "auto",
+            false,
+            "Released after step-up"
+          ],
+          [
+            "results.view",
+            "auto",
+            false,
+            "Released after step-up"
+          ],
+          [
+            "note.document",
+            "auto",
+            false,
+            "Released after step-up"
+          ],
+          [
+            "order.place",
+            "assist",
+            true,
+            "Prepared — requires clinician confirmation (sensitive)"
+          ],
+          [
+            "discharge.release",
+            "assist",
+            true,
+            "Prepared — requires clinician confirmation (sensitive)"
+          ]
+        ]
+      }
+    },
+    {
+      "id": "emr-chart/stepup/scoped/one",
+      "why": "a gesture bound to one held action releases that action and no other",
+      "fn": "planAppSession",
+      "integrationId": "emr-chart",
+      "outcome": "step_up",
+      "reasonCodes": [
+        "RISK_ELEVATED"
+      ],
+      "confirmedActionKeys": [],
+      "stepUpSatisfiedActionKeys": [
+        "chart.open"
+      ],
+      "expect": {
+        "mode": "step_up",
+        "summary": "EMR / chart: high-assurance actions held pending a step-up (badge tap / biometric).",
+        "actions": [
+          [
+            "chart.open",
+            "auto",
+            false,
+            "Released after step-up"
+          ],
+          [
+            "results.view",
+            "step_up",
+            true,
+            "Held for step-up — RISK_ELEVATED"
+          ],
+          [
+            "note.document",
+            "auto",
+            false,
+            "Low-risk action permitted pending step-up"
+          ],
+          [
+            "order.place",
+            "step_up",
+            true,
+            "Held for step-up — RISK_ELEVATED"
+          ],
+          [
+            "discharge.release",
+            "step_up",
+            true,
+            "Held for step-up — RISK_ELEVATED"
+          ]
+        ]
+      }
+    },
+    {
+      "id": "emr-chart/stepup/scoped/wrong",
+      "why": "a key the integration does not have releases nothing",
+      "fn": "planAppSession",
+      "integrationId": "emr-chart",
+      "outcome": "step_up",
+      "reasonCodes": [
+        "RISK_ELEVATED"
+      ],
+      "confirmedActionKeys": [],
+      "stepUpSatisfiedActionKeys": [
+        "no.such.action"
+      ],
+      "expect": {
+        "mode": "step_up",
+        "summary": "EMR / chart: high-assurance actions held pending a step-up (badge tap / biometric).",
+        "actions": [
+          [
+            "chart.open",
+            "step_up",
+            true,
+            "Held for step-up — RISK_ELEVATED"
+          ],
+          [
+            "results.view",
+            "step_up",
+            true,
+            "Held for step-up — RISK_ELEVATED"
+          ],
+          [
+            "note.document",
+            "auto",
+            false,
+            "Low-risk action permitted pending step-up"
+          ],
+          [
+            "order.place",
+            "step_up",
+            true,
+            "Held for step-up — RISK_ELEVATED"
+          ],
+          [
+            "discharge.release",
+            "step_up",
+            true,
+            "Held for step-up — RISK_ELEVATED"
+          ]
+        ]
+      }
+    },
+    {
+      "id": "emr-chart/stepup/scoped/all",
+      "why": "keys covering every held action are the same as a full release",
+      "fn": "planAppSession",
+      "integrationId": "emr-chart",
+      "outcome": "step_up",
+      "reasonCodes": [
+        "RISK_ELEVATED"
+      ],
+      "confirmedActionKeys": [],
+      "stepUpSatisfiedActionKeys": [
+        "chart.open",
+        "results.view",
+        "order.place",
+        "discharge.release"
+      ],
       "expect": {
         "mode": "assist",
         "summary": "EMR / chart: available after step-up; sensitive actions await clinician confirmation.",
@@ -1776,6 +1973,159 @@
       }
     },
     {
+      "id": "bcma/stepup/scoped/one",
+      "why": "a gesture bound to one held action releases that action and no other",
+      "fn": "planAppSession",
+      "integrationId": "bcma",
+      "outcome": "step_up",
+      "reasonCodes": [
+        "RISK_ELEVATED"
+      ],
+      "confirmedActionKeys": [],
+      "stepUpSatisfiedActionKeys": [
+        "med.scan"
+      ],
+      "expect": {
+        "mode": "step_up",
+        "summary": "BCMA (barcode med admin): high-assurance actions held pending a step-up (badge tap / biometric).",
+        "actions": [
+          [
+            "patient.scan",
+            "auto",
+            false,
+            "Low-risk action permitted pending step-up"
+          ],
+          [
+            "med.scan",
+            "auto",
+            false,
+            "Released after step-up"
+          ],
+          [
+            "controlled.administer",
+            "step_up",
+            true,
+            "Held for step-up — RISK_ELEVATED"
+          ],
+          [
+            "dose.override",
+            "step_up",
+            true,
+            "Held for step-up — RISK_ELEVATED"
+          ],
+          [
+            "witness.cosign",
+            "step_up",
+            true,
+            "Held for step-up — RISK_ELEVATED"
+          ]
+        ]
+      }
+    },
+    {
+      "id": "bcma/stepup/scoped/wrong",
+      "why": "a key the integration does not have releases nothing",
+      "fn": "planAppSession",
+      "integrationId": "bcma",
+      "outcome": "step_up",
+      "reasonCodes": [
+        "RISK_ELEVATED"
+      ],
+      "confirmedActionKeys": [],
+      "stepUpSatisfiedActionKeys": [
+        "no.such.action"
+      ],
+      "expect": {
+        "mode": "step_up",
+        "summary": "BCMA (barcode med admin): high-assurance actions held pending a step-up (badge tap / biometric).",
+        "actions": [
+          [
+            "patient.scan",
+            "auto",
+            false,
+            "Low-risk action permitted pending step-up"
+          ],
+          [
+            "med.scan",
+            "step_up",
+            true,
+            "Held for step-up — RISK_ELEVATED"
+          ],
+          [
+            "controlled.administer",
+            "step_up",
+            true,
+            "Held for step-up — RISK_ELEVATED"
+          ],
+          [
+            "dose.override",
+            "step_up",
+            true,
+            "Held for step-up — RISK_ELEVATED"
+          ],
+          [
+            "witness.cosign",
+            "step_up",
+            true,
+            "Held for step-up — RISK_ELEVATED"
+          ]
+        ]
+      }
+    },
+    {
+      "id": "bcma/stepup/scoped/all",
+      "why": "keys covering every held action are the same as a full release",
+      "fn": "planAppSession",
+      "integrationId": "bcma",
+      "outcome": "step_up",
+      "reasonCodes": [
+        "RISK_ELEVATED"
+      ],
+      "confirmedActionKeys": [],
+      "stepUpSatisfiedActionKeys": [
+        "med.scan",
+        "controlled.administer",
+        "dose.override",
+        "witness.cosign"
+      ],
+      "expect": {
+        "mode": "assist",
+        "summary": "BCMA (barcode med admin): available after step-up; sensitive actions await clinician confirmation.",
+        "actions": [
+          [
+            "patient.scan",
+            "auto",
+            false,
+            "Released after step-up"
+          ],
+          [
+            "med.scan",
+            "auto",
+            false,
+            "Released after step-up"
+          ],
+          [
+            "controlled.administer",
+            "assist",
+            true,
+            "Prepared — requires clinician confirmation (sensitive)"
+          ],
+          [
+            "dose.override",
+            "assist",
+            true,
+            "Prepared — requires clinician confirmation (sensitive)"
+          ],
+          [
+            "witness.cosign",
+            "assist",
+            true,
+            "Prepared — requires clinician confirmation (sensitive)"
+          ]
+        ]
+      }
+    },
+    {
       "id": "bcma/gate/step_up/held",
       "why": "gating the single gated or sensitive action med.scan under step_up",
       "fn": "gateAppAction",
@@ -2262,6 +2612,139 @@
       }
     },
     {
+      "id": "secure-messaging/stepup/scoped/one",
+      "why": "a gesture bound to one held action releases that action and no other",
+      "fn": "planAppSession",
+      "integrationId": "secure-messaging",
+      "outcome": "step_up",
+      "reasonCodes": [
+        "RISK_ELEVATED"
+      ],
+      "confirmedActionKeys": [],
+      "stepUpSatisfiedActionKeys": [
+        "physician.escalate"
+      ],
+      "expect": {
+        "mode": "step_up",
+        "summary": "Secure clinical messaging: high-assurance actions held pending a step-up (badge tap / biometric).",
+        "actions": [
+          [
+            "message.send",
+            "auto",
+            false,
+            "Low-risk action permitted pending step-up"
+          ],
+          [
+            "message.ack",
+            "auto",
+            false,
+            "Low-risk action permitted pending step-up"
+          ],
+          [
+            "physician.escalate",
+            "auto",
+            false,
+            "Released after step-up"
+          ],
+          [
+            "code.broadcast",
+            "step_up",
+            true,
+            "Held for step-up — RISK_ELEVATED"
+          ]
+        ]
+      }
+    },
+    {
+      "id": "secure-messaging/stepup/scoped/wrong",
+      "why": "a key the integration does not have releases nothing",
+      "fn": "planAppSession",
+      "integrationId": "secure-messaging",
+      "outcome": "step_up",
+      "reasonCodes": [
+        "RISK_ELEVATED"
+      ],
+      "confirmedActionKeys": [],
+      "stepUpSatisfiedActionKeys": [
+        "no.such.action"
+      ],
+      "expect": {
+        "mode": "step_up",
+        "summary": "Secure clinical messaging: high-assurance actions held pending a step-up (badge tap / biometric).",
+        "actions": [
+          [
+            "message.send",
+            "auto",
+            false,
+            "Low-risk action permitted pending step-up"
+          ],
+          [
+            "message.ack",
+            "auto",
+            false,
+            "Low-risk action permitted pending step-up"
+          ],
+          [
+            "physician.escalate",
+            "step_up",
+            true,
+            "Held for step-up — RISK_ELEVATED"
+          ],
+          [
+            "code.broadcast",
+            "step_up",
+            true,
+            "Held for step-up — RISK_ELEVATED"
+          ]
+        ]
+      }
+    },
+    {
+      "id": "secure-messaging/stepup/scoped/all",
+      "why": "keys covering every held action are the same as a full release",
+      "fn": "planAppSession",
+      "integrationId": "secure-messaging",
+      "outcome": "step_up",
+      "reasonCodes": [
+        "RISK_ELEVATED"
+      ],
+      "confirmedActionKeys": [],
+      "stepUpSatisfiedActionKeys": [
+        "physician.escalate",
+        "code.broadcast"
+      ],
+      "expect": {
+        "mode": "assist",
+        "summary": "Secure clinical messaging: available after step-up; sensitive actions await clinician confirmation.",
+        "actions": [
+          [
+            "message.send",
+            "auto",
+            false,
+            "Released after step-up"
+          ],
+          [
+            "message.ack",
+            "auto",
+            false,
+            "Released after step-up"
+          ],
+          [
+            "physician.escalate",
+            "auto",
+            false,
+            "Released after step-up"
+          ],
+          [
+            "code.broadcast",
+            "assist",
+            true,
+            "Prepared — requires clinician confirmation (sensitive)"
+          ]
+        ]
+      }
+    },
+    {
       "id": "secure-messaging/gate/step_up/held",
       "why": "gating the single gated or sensitive action physician.escalate under step_up",
       "fn": "gateAppAction",
@@ -2662,6 +3145,121 @@
         "RISK_ELEVATED"
       ],
       "confirmedActionKeys": [],
+      "expect": {
+        "mode": "assist",
+        "summary": "Alarms / middleware: available after step-up; sensitive actions await clinician confirmation.",
+        "actions": [
+          [
+            "alarm.route",
+            "auto",
+            false,
+            "Released after step-up"
+          ],
+          [
+            "alarm.ack",
+            "auto",
+            false,
+            "Released after step-up"
+          ],
+          [
+            "alarm.silence",
+            "assist",
+            true,
+            "Prepared — requires clinician confirmation (sensitive)"
+          ]
+        ]
+      }
+    },
+    {
+      "id": "alarms/stepup/scoped/one",
+      "why": "a gesture bound to one held action releases that action and no other",
+      "fn": "planAppSession",
+      "integrationId": "alarms",
+      "outcome": "step_up",
+      "reasonCodes": [
+        "RISK_ELEVATED"
+      ],
+      "confirmedActionKeys": [],
+      "stepUpSatisfiedActionKeys": [
+        "alarm.ack"
+      ],
+      "expect": {
+        "mode": "step_up",
+        "summary": "Alarms / middleware: high-assurance actions held pending a step-up (badge tap / biometric).",
+        "actions": [
+          [
+            "alarm.route",
+            "auto",
+            false,
+            "Low-risk action permitted pending step-up"
+          ],
+          [
+            "alarm.ack",
+            "auto",
+            false,
+            "Released after step-up"
+          ],
+          [
+            "alarm.silence",
+            "step_up",
+            true,
+            "Held for step-up — RISK_ELEVATED"
+          ]
+        ]
+      }
+    },
+    {
+      "id": "alarms/stepup/scoped/wrong",
+      "why": "a key the integration does not have releases nothing",
+      "fn": "planAppSession",
+      "integrationId": "alarms",
+      "outcome": "step_up",
+      "reasonCodes": [
+        "RISK_ELEVATED"
+      ],
+      "confirmedActionKeys": [],
+      "stepUpSatisfiedActionKeys": [
+        "no.such.action"
+      ],
+      "expect": {
+        "mode": "step_up",
+        "summary": "Alarms / middleware: high-assurance actions held pending a step-up (badge tap / biometric).",
+        "actions": [
+          [
+            "alarm.route",
+            "auto",
+            false,
+            "Low-risk action permitted pending step-up"
+          ],
+          [
+            "alarm.ack",
+            "step_up",
+            true,
+            "Held for step-up — RISK_ELEVATED"
+          ],
+          [
+            "alarm.silence",
+            "step_up",
+            true,
+            "Held for step-up — RISK_ELEVATED"
+          ]
+        ]
+      }
+    },
+    {
+      "id": "alarms/stepup/scoped/all",
+      "why": "keys covering every held action are the same as a full release",
+      "fn": "planAppSession",
+      "integrationId": "alarms",
+      "outcome": "step_up",
+      "reasonCodes": [
+        "RISK_ELEVATED"
+      ],
+      "confirmedActionKeys": [],
+      "stepUpSatisfiedActionKeys": [
+        "alarm.ack",
+        "alarm.silence"
+      ],
       "expect": {
         "mode": "assist",
         "summary": "Alarms / middleware: available after step-up; sensitive actions await clinician confirmation.",
@@ -3174,6 +3772,139 @@
       }
     },
     {
+      "id": "wms/stepup/scoped/one",
+      "why": "a gesture bound to one held action releases that action and no other",
+      "fn": "planAppSession",
+      "integrationId": "wms",
+      "outcome": "step_up",
+      "reasonCodes": [
+        "RISK_ELEVATED"
+      ],
+      "confirmedActionKeys": [],
+      "stepUpSatisfiedActionKeys": [
+        "inventory.adjust"
+      ],
+      "expect": {
+        "mode": "step_up",
+        "summary": "WMS / WES: high-assurance actions held pending a step-up (badge tap / biometric).",
+        "actions": [
+          [
+            "task.accept",
+            "auto",
+            false,
+            "Low-risk action permitted pending step-up"
+          ],
+          [
+            "pick.confirm",
+            "auto",
+            false,
+            "Low-risk action permitted pending step-up"
+          ],
+          [
+            "inventory.adjust",
+            "auto",
+            false,
+            "Released after step-up"
+          ],
+          [
+            "highvalue.release",
+            "step_up",
+            true,
+            "Held for step-up — RISK_ELEVATED"
+          ]
+        ]
+      }
+    },
+    {
+      "id": "wms/stepup/scoped/wrong",
+      "why": "a key the integration does not have releases nothing",
+      "fn": "planAppSession",
+      "integrationId": "wms",
+      "outcome": "step_up",
+      "reasonCodes": [
+        "RISK_ELEVATED"
+      ],
+      "confirmedActionKeys": [],
+      "stepUpSatisfiedActionKeys": [
+        "no.such.action"
+      ],
+      "expect": {
+        "mode": "step_up",
+        "summary": "WMS / WES: high-assurance actions held pending a step-up (badge tap / biometric).",
+        "actions": [
+          [
+            "task.accept",
+            "auto",
+            false,
+            "Low-risk action permitted pending step-up"
+          ],
+          [
+            "pick.confirm",
+            "auto",
+            false,
+            "Low-risk action permitted pending step-up"
+          ],
+          [
+            "inventory.adjust",
+            "step_up",
+            true,
+            "Held for step-up — RISK_ELEVATED"
+          ],
+          [
+            "highvalue.release",
+            "step_up",
+            true,
+            "Held for step-up — RISK_ELEVATED"
+          ]
+        ]
+      }
+    },
+    {
+      "id": "wms/stepup/scoped/all",
+      "why": "keys covering every held action are the same as a full release",
+      "fn": "planAppSession",
+      "integrationId": "wms",
+      "outcome": "step_up",
+      "reasonCodes": [
+        "RISK_ELEVATED"
+      ],
+      "confirmedActionKeys": [],
+      "stepUpSatisfiedActionKeys": [
+        "inventory.adjust",
+        "highvalue.release"
+      ],
+      "expect": {
+        "mode": "assist",
+        "summary": "WMS / WES: available after step-up; sensitive actions await supervisor confirmation.",
+        "actions": [
+          [
+            "task.accept",
+            "auto",
+            false,
+            "Released after step-up"
+          ],
+          [
+            "pick.confirm",
+            "auto",
+            false,
+            "Released after step-up"
+          ],
+          [
+            "inventory.adjust",
+            "auto",
+            false,
+            "Released after step-up"
+          ],
+          [
+            "highvalue.release",
+            "assist",
+            true,
+            "Prepared — requires supervisor confirmation (sensitive)"
+          ]
+        ]
+      }
+    },
+    {
       "id": "wms/gate/step_up/held",
       "why": "gating the single gated or sensitive action inventory.adjust under step_up",
       "fn": "gateAppAction",
@@ -3574,6 +4305,120 @@
         "RISK_ELEVATED"
       ],
       "confirmedActionKeys": [],
+      "expect": {
+        "mode": "assist",
+        "summary": "Labor / task: available after step-up; sensitive actions await supervisor confirmation.",
+        "actions": [
+          [
+            "task.clockin",
+            "auto",
+            false,
+            "Released after step-up"
+          ],
+          [
+            "assignment.accept",
+            "auto",
+            false,
+            "Released after step-up"
+          ],
+          [
+            "safetyhold.override",
+            "assist",
+            true,
+            "Prepared — requires supervisor confirmation (sensitive)"
+          ]
+        ]
+      }
+    },
+    {
+      "id": "labor-task/stepup/scoped/one",
+      "why": "a gesture bound to one held action releases that action and no other",
+      "fn": "planAppSession",
+      "integrationId": "labor-task",
+      "outcome": "step_up",
+      "reasonCodes": [
+        "RISK_ELEVATED"
+      ],
+      "confirmedActionKeys": [],
+      "stepUpSatisfiedActionKeys": [
+        "safetyhold.override"
+      ],
+      "expect": {
+        "mode": "assist",
+        "summary": "Labor / task: available after step-up; sensitive actions await supervisor confirmation.",
+        "actions": [
+          [
+            "task.clockin",
+            "auto",
+            false,
+            "Released after step-up"
+          ],
+          [
+            "assignment.accept",
+            "auto",
+            false,
+            "Released after step-up"
+          ],
+          [
+            "safetyhold.override",
+            "assist",
+            true,
+            "Prepared — requires supervisor confirmation (sensitive)"
+          ]
+        ]
+      }
+    },
+    {
+      "id": "labor-task/stepup/scoped/wrong",
+      "why": "a key the integration does not have releases nothing",
+      "fn": "planAppSession",
+      "integrationId": "labor-task",
+      "outcome": "step_up",
+      "reasonCodes": [
+        "RISK_ELEVATED"
+      ],
+      "confirmedActionKeys": [],
+      "stepUpSatisfiedActionKeys": [
+        "no.such.action"
+      ],
+      "expect": {
+        "mode": "step_up",
+        "summary": "Labor / task: high-assurance actions held pending a step-up (badge tap / biometric).",
+        "actions": [
+          [
+            "task.clockin",
+            "auto",
+            false,
+            "Low-risk action permitted pending step-up"
+          ],
+          [
+            "assignment.accept",
+            "auto",
+            false,
+            "Low-risk action permitted pending step-up"
+          ],
+          [
+            "safetyhold.override",
+            "step_up",
+            true,
+            "Held for step-up — RISK_ELEVATED"
+          ]
+        ]
+      }
+    },
+    {
+      "id": "labor-task/stepup/scoped/all",
+      "why": "keys covering every held action are the same as a full release",
+      "fn": "planAppSession",
+      "integrationId": "labor-task",
+      "outcome": "step_up",
+      "reasonCodes": [
+        "RISK_ELEVATED"
+      ],
+      "confirmedActionKeys": [],
+      "stepUpSatisfiedActionKeys": [
+        "safetyhold.override"
+      ],
       "expect": {
         "mode": "assist",
         "summary": "Labor / task: available after step-up; sensitive actions await supervisor confirmation.",
@@ -4148,6 +4993,158 @@
       }
     },
     {
+      "id": "mes-scada/stepup/scoped/one",
+      "why": "a gesture bound to one held action releases that action and no other",
+      "fn": "planAppSession",
+      "integrationId": "mes-scada",
+      "outcome": "step_up",
+      "reasonCodes": [
+        "RISK_ELEVATED"
+      ],
+      "confirmedActionKeys": [],
+      "stepUpSatisfiedActionKeys": [
+        "setpoint.change"
+      ],
+      "expect": {
+        "mode": "step_up",
+        "summary": "MES / SCADA-HMI: high-assurance actions held pending a step-up (badge tap / biometric).",
+        "actions": [
+          [
+            "line.status",
+            "auto",
+            false,
+            "Low-risk action permitted pending step-up"
+          ],
+          [
+            "event.ack",
+            "auto",
+            false,
+            "Low-risk action permitted pending step-up"
+          ],
+          [
+            "setpoint.change",
+            "assist",
+            true,
+            "Prepared — requires supervisor confirmation (sensitive)"
+          ],
+          [
+            "line.startstop",
+            "step_up",
+            true,
+            "Held for step-up — RISK_ELEVATED"
+          ],
+          [
+            "interlock.bypass",
+            "step_up",
+            true,
+            "Held for step-up — RISK_ELEVATED"
+          ]
+        ]
+      }
+    },
+    {
+      "id": "mes-scada/stepup/scoped/wrong",
+      "why": "a key the integration does not have releases nothing",
+      "fn": "planAppSession",
+      "integrationId": "mes-scada",
+      "outcome": "step_up",
+      "reasonCodes": [
+        "RISK_ELEVATED"
+      ],
+      "confirmedActionKeys": [],
+      "stepUpSatisfiedActionKeys": [
+        "no.such.action"
+      ],
+      "expect": {
+        "mode": "step_up",
+        "summary": "MES / SCADA-HMI: high-assurance actions held pending a step-up (badge tap / biometric).",
+        "actions": [
+          [
+            "line.status",
+            "auto",
+            false,
+            "Low-risk action permitted pending step-up"
+          ],
+          [
+            "event.ack",
+            "auto",
+            false,
+            "Low-risk action permitted pending step-up"
+          ],
+          [
+            "setpoint.change",
+            "step_up",
+            true,
+            "Held for step-up — RISK_ELEVATED"
+          ],
+          [
+            "line.startstop",
+            "step_up",
+            true,
+            "Held for step-up — RISK_ELEVATED"
+          ],
+          [
+            "interlock.bypass",
+            "step_up",
+            true,
+            "Held for step-up — RISK_ELEVATED"
+          ]
+        ]
+      }
+    },
+    {
+      "id": "mes-scada/stepup/scoped/all",
+      "why": "keys covering every held action are the same as a full release",
+      "fn": "planAppSession",
+      "integrationId": "mes-scada",
+      "outcome": "step_up",
+      "reasonCodes": [
+        "RISK_ELEVATED"
+      ],
+      "confirmedActionKeys": [],
+      "stepUpSatisfiedActionKeys": [
+        "setpoint.change",
+        "line.startstop",
+        "interlock.bypass"
+      ],
+      "expect": {
+        "mode": "assist",
+        "summary": "MES / SCADA-HMI: available after step-up; sensitive actions await supervisor confirmation.",
+        "actions": [
+          [
+            "line.status",
+            "auto",
+            false,
+            "Released after step-up"
+          ],
+          [
+            "event.ack",
+            "auto",
+            false,
+            "Released after step-up"
+          ],
+          [
+            "setpoint.change",
+            "assist",
+            true,
+            "Prepared — requires supervisor confirmation (sensitive)"
+          ],
+          [
+            "line.startstop",
+            "assist",
+            true,
+            "Prepared — requires supervisor confirmation (sensitive)"
+          ],
+          [
+            "interlock.bypass",
+            "assist",
+            true,
+            "Prepared — requires supervisor confirmation (sensitive)"
+          ]
+        ]
+      }
+    },
+    {
       "id": "mes-scada/gate/step_up/held",
       "why": "gating the single gated or sensitive action setpoint.change under step_up",
       "fn": "gateAppAction",
@@ -4634,6 +5631,139 @@
       }
     },
     {
+      "id": "tms-dispatch/stepup/scoped/one",
+      "why": "a gesture bound to one held action releases that action and no other",
+      "fn": "planAppSession",
+      "integrationId": "tms-dispatch",
+      "outcome": "step_up",
+      "reasonCodes": [
+        "RISK_ELEVATED"
+      ],
+      "confirmedActionKeys": [],
+      "stepUpSatisfiedActionKeys": [
+        "load.reassign"
+      ],
+      "expect": {
+        "mode": "step_up",
+        "summary": "TMS / dispatch: high-assurance actions held pending a step-up (badge tap / biometric).",
+        "actions": [
+          [
+            "manifest.view",
+            "auto",
+            false,
+            "Low-risk action permitted pending step-up"
+          ],
+          [
+            "load.accept",
+            "auto",
+            false,
+            "Low-risk action permitted pending step-up"
+          ],
+          [
+            "load.reassign",
+            "auto",
+            false,
+            "Released after step-up"
+          ],
+          [
+            "crossregion.checkout",
+            "step_up",
+            true,
+            "Held for step-up — RISK_ELEVATED"
+          ]
+        ]
+      }
+    },
+    {
+      "id": "tms-dispatch/stepup/scoped/wrong",
+      "why": "a key the integration does not have releases nothing",
+      "fn": "planAppSession",
+      "integrationId": "tms-dispatch",
+      "outcome": "step_up",
+      "reasonCodes": [
+        "RISK_ELEVATED"
+      ],
+      "confirmedActionKeys": [],
+      "stepUpSatisfiedActionKeys": [
+        "no.such.action"
+      ],
+      "expect": {
+        "mode": "step_up",
+        "summary": "TMS / dispatch: high-assurance actions held pending a step-up (badge tap / biometric).",
+        "actions": [
+          [
+            "manifest.view",
+            "auto",
+            false,
+            "Low-risk action permitted pending step-up"
+          ],
+          [
+            "load.accept",
+            "auto",
+            false,
+            "Low-risk action permitted pending step-up"
+          ],
+          [
+            "load.reassign",
+            "step_up",
+            true,
+            "Held for step-up — RISK_ELEVATED"
+          ],
+          [
+            "crossregion.checkout",
+            "step_up",
+            true,
+            "Held for step-up — RISK_ELEVATED"
+          ]
+        ]
+      }
+    },
+    {
+      "id": "tms-dispatch/stepup/scoped/all",
+      "why": "keys covering every held action are the same as a full release",
+      "fn": "planAppSession",
+      "integrationId": "tms-dispatch",
+      "outcome": "step_up",
+      "reasonCodes": [
+        "RISK_ELEVATED"
+      ],
+      "confirmedActionKeys": [],
+      "stepUpSatisfiedActionKeys": [
+        "load.reassign",
+        "crossregion.checkout"
+      ],
+      "expect": {
+        "mode": "assist",
+        "summary": "TMS / dispatch: available after step-up; sensitive actions await dispatcher confirmation.",
+        "actions": [
+          [
+            "manifest.view",
+            "auto",
+            false,
+            "Released after step-up"
+          ],
+          [
+            "load.accept",
+            "auto",
+            false,
+            "Released after step-up"
+          ],
+          [
+            "load.reassign",
+            "auto",
+            false,
+            "Released after step-up"
+          ],
+          [
+            "crossregion.checkout",
+            "assist",
+            true,
+            "Prepared — requires dispatcher confirmation (sensitive)"
+          ]
+        ]
+      }
+    },
+    {
       "id": "tms-dispatch/gate/step_up/held",
       "why": "gating the single gated or sensitive action load.reassign under step_up",
       "fn": "gateAppAction",
@@ -5061,6 +6191,121 @@
       }
     },
     {
+      "id": "eld-hos/stepup/scoped/one",
+      "why": "a gesture bound to one held action releases that action and no other",
+      "fn": "planAppSession",
+      "integrationId": "eld-hos",
+      "outcome": "step_up",
+      "reasonCodes": [
+        "RISK_ELEVATED"
+      ],
+      "confirmedActionKeys": [],
+      "stepUpSatisfiedActionKeys": [
+        "log.edit"
+      ],
+      "expect": {
+        "mode": "step_up",
+        "summary": "ELD / hours-of-service: high-assurance actions held pending a step-up (badge tap / biometric).",
+        "actions": [
+          [
+            "duty.start",
+            "auto",
+            false,
+            "Low-risk action permitted pending step-up"
+          ],
+          [
+            "log.edit",
+            "assist",
+            true,
+            "Prepared — requires dispatcher confirmation (sensitive)"
+          ],
+          [
+            "pc.override",
+            "step_up",
+            true,
+            "Held for step-up — RISK_ELEVATED"
+          ]
+        ]
+      }
+    },
+    {
+      "id": "eld-hos/stepup/scoped/wrong",
+      "why": "a key the integration does not have releases nothing",
+      "fn": "planAppSession",
+      "integrationId": "eld-hos",
+      "outcome": "step_up",
+      "reasonCodes": [
+        "RISK_ELEVATED"
+      ],
+      "confirmedActionKeys": [],
+      "stepUpSatisfiedActionKeys": [
+        "no.such.action"
+      ],
+      "expect": {
+        "mode": "step_up",
+        "summary": "ELD / hours-of-service: high-assurance actions held pending a step-up (badge tap / biometric).",
+        "actions": [
+          [
+            "duty.start",
+            "auto",
+            false,
+            "Low-risk action permitted pending step-up"
+          ],
+          [
+            "log.edit",
+            "step_up",
+            true,
+            "Held for step-up — RISK_ELEVATED"
+          ],
+          [
+            "pc.override",
+            "step_up",
+            true,
+            "Held for step-up — RISK_ELEVATED"
+          ]
+        ]
+      }
+    },
+    {
+      "id": "eld-hos/stepup/scoped/all",
+      "why": "keys covering every held action are the same as a full release",
+      "fn": "planAppSession",
+      "integrationId": "eld-hos",
+      "outcome": "step_up",
+      "reasonCodes": [
+        "RISK_ELEVATED"
+      ],
+      "confirmedActionKeys": [],
+      "stepUpSatisfiedActionKeys": [
+        "log.edit",
+        "pc.override"
+      ],
+      "expect": {
+        "mode": "assist",
+        "summary": "ELD / hours-of-service: available after step-up; sensitive actions await dispatcher confirmation.",
+        "actions": [
+          [
+            "duty.start",
+            "auto",
+            false,
+            "Released after step-up"
+          ],
+          [
+            "log.edit",
+            "assist",
+            true,
+            "Prepared — requires dispatcher confirmation (sensitive)"
+          ],
+          [
+            "pc.override",
+            "assist",
+            true,
+            "Prepared — requires dispatcher confirmation (sensitive)"
+          ]
+        ]
+      }
+    },
+    {
       "id": "eld-hos/gate/step_up/held",
       "why": "gating the single gated or sensitive action log.edit under step_up",
       "fn": "gateAppAction",
@@ -5407,6 +6652,102 @@
         "RISK_ELEVATED"
       ],
       "confirmedActionKeys": [],
+      "expect": {
+        "mode": "assist",
+        "summary": "Telematics: available after step-up; sensitive actions await dispatcher confirmation.",
+        "actions": [
+          [
+            "vehicle.status",
+            "auto",
+            false,
+            "Released after step-up"
+          ],
+          [
+            "immobilizer.release",
+            "assist",
+            true,
+            "Prepared — requires dispatcher confirmation (sensitive)"
+          ]
+        ]
+      }
+    },
+    {
+      "id": "telematics/stepup/scoped/one",
+      "why": "a gesture bound to one held action releases that action and no other",
+      "fn": "planAppSession",
+      "integrationId": "telematics",
+      "outcome": "step_up",
+      "reasonCodes": [
+        "RISK_ELEVATED"
+      ],
+      "confirmedActionKeys": [],
+      "stepUpSatisfiedActionKeys": [
+        "immobilizer.release"
+      ],
+      "expect": {
+        "mode": "assist",
+        "summary": "Telematics: available after step-up; sensitive actions await dispatcher confirmation.",
+        "actions": [
+          [
+            "vehicle.status",
+            "auto",
+            false,
+            "Released after step-up"
+          ],
+          [
+            "immobilizer.release",
+            "assist",
+            true,
+            "Prepared — requires dispatcher confirmation (sensitive)"
+          ]
+        ]
+      }
+    },
+    {
+      "id": "telematics/stepup/scoped/wrong",
+      "why": "a key the integration does not have releases nothing",
+      "fn": "planAppSession",
+      "integrationId": "telematics",
+      "outcome": "step_up",
+      "reasonCodes": [
+        "RISK_ELEVATED"
+      ],
+      "confirmedActionKeys": [],
+      "stepUpSatisfiedActionKeys": [
+        "no.such.action"
+      ],
+      "expect": {
+        "mode": "step_up",
+        "summary": "Telematics: high-assurance actions held pending a step-up (badge tap / biometric).",
+        "actions": [
+          [
+            "vehicle.status",
+            "auto",
+            false,
+            "Low-risk action permitted pending step-up"
+          ],
+          [
+            "immobilizer.release",
+            "step_up",
+            true,
+            "Held for step-up — RISK_ELEVATED"
+          ]
+        ]
+      }
+    },
+    {
+      "id": "telematics/stepup/scoped/all",
+      "why": "keys covering every held action are the same as a full release",
+      "fn": "planAppSession",
+      "integrationId": "telematics",
+      "outcome": "step_up",
+      "reasonCodes": [
+        "RISK_ELEVATED"
+      ],
+      "confirmedActionKeys": [],
+      "stepUpSatisfiedActionKeys": [
+        "immobilizer.release"
+      ],
       "expect": {
         "mode": "assist",
         "summary": "Telematics: available after step-up; sensitive actions await dispatcher confirmation.",
@@ -5914,6 +7255,139 @@
       }
     },
     {
+      "id": "pos/stepup/scoped/one",
+      "why": "a gesture bound to one held action releases that action and no other",
+      "fn": "planAppSession",
+      "integrationId": "pos",
+      "outcome": "step_up",
+      "reasonCodes": [
+        "RISK_ELEVATED"
+      ],
+      "confirmedActionKeys": [],
+      "stepUpSatisfiedActionKeys": [
+        "drawer.nosale"
+      ],
+      "expect": {
+        "mode": "step_up",
+        "summary": "POS: high-assurance actions held pending a step-up (badge tap / biometric).",
+        "actions": [
+          [
+            "price.lookup",
+            "auto",
+            false,
+            "Low-risk action permitted pending step-up"
+          ],
+          [
+            "sale.ring",
+            "auto",
+            false,
+            "Low-risk action permitted pending step-up"
+          ],
+          [
+            "drawer.nosale",
+            "assist",
+            true,
+            "Prepared — requires manager confirmation (sensitive)"
+          ],
+          [
+            "refund.void",
+            "step_up",
+            true,
+            "Held for step-up — RISK_ELEVATED"
+          ]
+        ]
+      }
+    },
+    {
+      "id": "pos/stepup/scoped/wrong",
+      "why": "a key the integration does not have releases nothing",
+      "fn": "planAppSession",
+      "integrationId": "pos",
+      "outcome": "step_up",
+      "reasonCodes": [
+        "RISK_ELEVATED"
+      ],
+      "confirmedActionKeys": [],
+      "stepUpSatisfiedActionKeys": [
+        "no.such.action"
+      ],
+      "expect": {
+        "mode": "step_up",
+        "summary": "POS: high-assurance actions held pending a step-up (badge tap / biometric).",
+        "actions": [
+          [
+            "price.lookup",
+            "auto",
+            false,
+            "Low-risk action permitted pending step-up"
+          ],
+          [
+            "sale.ring",
+            "auto",
+            false,
+            "Low-risk action permitted pending step-up"
+          ],
+          [
+            "drawer.nosale",
+            "step_up",
+            true,
+            "Held for step-up — RISK_ELEVATED"
+          ],
+          [
+            "refund.void",
+            "step_up",
+            true,
+            "Held for step-up — RISK_ELEVATED"
+          ]
+        ]
+      }
+    },
+    {
+      "id": "pos/stepup/scoped/all",
+      "why": "keys covering every held action are the same as a full release",
+      "fn": "planAppSession",
+      "integrationId": "pos",
+      "outcome": "step_up",
+      "reasonCodes": [
+        "RISK_ELEVATED"
+      ],
+      "confirmedActionKeys": [],
+      "stepUpSatisfiedActionKeys": [
+        "drawer.nosale",
+        "refund.void"
+      ],
+      "expect": {
+        "mode": "assist",
+        "summary": "POS: available after step-up; sensitive actions await manager confirmation.",
+        "actions": [
+          [
+            "price.lookup",
+            "auto",
+            false,
+            "Released after step-up"
+          ],
+          [
+            "sale.ring",
+            "auto",
+            false,
+            "Released after step-up"
+          ],
+          [
+            "drawer.nosale",
+            "assist",
+            true,
+            "Prepared — requires manager confirmation (sensitive)"
+          ],
+          [
+            "refund.void",
+            "assist",
+            true,
+            "Prepared — requires manager confirmation (sensitive)"
+          ]
+        ]
+      }
+    },
+    {
       "id": "pos/gate/step_up/held",
       "why": "gating the single gated or sensitive action drawer.nosale under step_up",
       "fn": "gateAppAction",
@@ -6315,6 +7789,121 @@
         "RISK_ELEVATED"
       ],
       "confirmedActionKeys": [],
+      "expect": {
+        "mode": "assist",
+        "summary": "Age / rx-restricted: available after step-up; sensitive actions await manager confirmation.",
+        "actions": [
+          [
+            "item.scan",
+            "auto",
+            false,
+            "Released after step-up"
+          ],
+          [
+            "agerestricted.approve",
+            "assist",
+            true,
+            "Prepared — requires manager confirmation (sensitive)"
+          ],
+          [
+            "pharmacy.approve",
+            "assist",
+            true,
+            "Prepared — requires manager confirmation (sensitive)"
+          ]
+        ]
+      }
+    },
+    {
+      "id": "restricted-sale/stepup/scoped/one",
+      "why": "a gesture bound to one held action releases that action and no other",
+      "fn": "planAppSession",
+      "integrationId": "restricted-sale",
+      "outcome": "step_up",
+      "reasonCodes": [
+        "RISK_ELEVATED"
+      ],
+      "confirmedActionKeys": [],
+      "stepUpSatisfiedActionKeys": [
+        "agerestricted.approve"
+      ],
+      "expect": {
+        "mode": "step_up",
+        "summary": "Age / rx-restricted: high-assurance actions held pending a step-up (badge tap / biometric).",
+        "actions": [
+          [
+            "item.scan",
+            "auto",
+            false,
+            "Low-risk action permitted pending step-up"
+          ],
+          [
+            "agerestricted.approve",
+            "assist",
+            true,
+            "Prepared — requires manager confirmation (sensitive)"
+          ],
+          [
+            "pharmacy.approve",
+            "step_up",
+            true,
+            "Held for step-up — RISK_ELEVATED"
+          ]
+        ]
+      }
+    },
+    {
+      "id": "restricted-sale/stepup/scoped/wrong",
+      "why": "a key the integration does not have releases nothing",
+      "fn": "planAppSession",
+      "integrationId": "restricted-sale",
+      "outcome": "step_up",
+      "reasonCodes": [
+        "RISK_ELEVATED"
+      ],
+      "confirmedActionKeys": [],
+      "stepUpSatisfiedActionKeys": [
+        "no.such.action"
+      ],
+      "expect": {
+        "mode": "step_up",
+        "summary": "Age / rx-restricted: high-assurance actions held pending a step-up (badge tap / biometric).",
+        "actions": [
+          [
+            "item.scan",
+            "auto",
+            false,
+            "Low-risk action permitted pending step-up"
+          ],
+          [
+            "agerestricted.approve",
+            "step_up",
+            true,
+            "Held for step-up — RISK_ELEVATED"
+          ],
+          [
+            "pharmacy.approve",
+            "step_up",
+            true,
+            "Held for step-up — RISK_ELEVATED"
+          ]
+        ]
+      }
+    },
+    {
+      "id": "restricted-sale/stepup/scoped/all",
+      "why": "keys covering every held action are the same as a full release",
+      "fn": "planAppSession",
+      "integrationId": "restricted-sale",
+      "outcome": "step_up",
+      "reasonCodes": [
+        "RISK_ELEVATED"
+      ],
+      "confirmedActionKeys": [],
+      "stepUpSatisfiedActionKeys": [
+        "agerestricted.approve",
+        "pharmacy.approve"
+      ],
       "expect": {
         "mode": "assist",
         "summary": "Age / rx-restricted: available after step-up; sensitive actions await manager confirmation.",
@@ -6796,6 +8385,140 @@
         "RISK_ELEVATED"
       ],
       "confirmedActionKeys": [],
+      "expect": {
+        "mode": "assist",
+        "summary": "DCIM / change mgmt: available after step-up; sensitive actions await shift lead confirmation.",
+        "actions": [
+          [
+            "topology.view",
+            "auto",
+            false,
+            "Released after step-up"
+          ],
+          [
+            "change.open",
+            "auto",
+            false,
+            "Released after step-up"
+          ],
+          [
+            "change.execute",
+            "assist",
+            true,
+            "Prepared — requires shift lead confirmation (sensitive)"
+          ],
+          [
+            "freeze.bypass",
+            "assist",
+            true,
+            "Prepared — requires shift lead confirmation (sensitive)"
+          ]
+        ]
+      }
+    },
+    {
+      "id": "dcim-change/stepup/scoped/one",
+      "why": "a gesture bound to one held action releases that action and no other",
+      "fn": "planAppSession",
+      "integrationId": "dcim-change",
+      "outcome": "step_up",
+      "reasonCodes": [
+        "RISK_ELEVATED"
+      ],
+      "confirmedActionKeys": [],
+      "stepUpSatisfiedActionKeys": [
+        "change.open"
+      ],
+      "expect": {
+        "mode": "step_up",
+        "summary": "DCIM / change mgmt: high-assurance actions held pending a step-up (badge tap / biometric).",
+        "actions": [
+          [
+            "topology.view",
+            "auto",
+            false,
+            "Low-risk action permitted pending step-up"
+          ],
+          [
+            "change.open",
+            "auto",
+            false,
+            "Released after step-up"
+          ],
+          [
+            "change.execute",
+            "step_up",
+            true,
+            "Held for step-up — RISK_ELEVATED"
+          ],
+          [
+            "freeze.bypass",
+            "step_up",
+            true,
+            "Held for step-up — RISK_ELEVATED"
+          ]
+        ]
+      }
+    },
+    {
+      "id": "dcim-change/stepup/scoped/wrong",
+      "why": "a key the integration does not have releases nothing",
+      "fn": "planAppSession",
+      "integrationId": "dcim-change",
+      "outcome": "step_up",
+      "reasonCodes": [
+        "RISK_ELEVATED"
+      ],
+      "confirmedActionKeys": [],
+      "stepUpSatisfiedActionKeys": [
+        "no.such.action"
+      ],
+      "expect": {
+        "mode": "step_up",
+        "summary": "DCIM / change mgmt: high-assurance actions held pending a step-up (badge tap / biometric).",
+        "actions": [
+          [
+            "topology.view",
+            "auto",
+            false,
+            "Low-risk action permitted pending step-up"
+          ],
+          [
+            "change.open",
+            "step_up",
+            true,
+            "Held for step-up — RISK_ELEVATED"
+          ],
+          [
+            "change.execute",
+            "step_up",
+            true,
+            "Held for step-up — RISK_ELEVATED"
+          ],
+          [
+            "freeze.bypass",
+            "step_up",
+            true,
+            "Held for step-up — RISK_ELEVATED"
+          ]
+        ]
+      }
+    },
+    {
+      "id": "dcim-change/stepup/scoped/all",
+      "why": "keys covering every held action are the same as a full release",
+      "fn": "planAppSession",
+      "integrationId": "dcim-change",
+      "outcome": "step_up",
+      "reasonCodes": [
+        "RISK_ELEVATED"
+      ],
+      "confirmedActionKeys": [],
+      "stepUpSatisfiedActionKeys": [
+        "change.open",
+        "change.execute",
+        "freeze.bypass"
+      ],
       "expect": {
         "mode": "assist",
         "summary": "DCIM / change mgmt: available after step-up; sensitive actions await shift lead confirmation.",
@@ -7315,6 +9038,140 @@
       }
     },
     {
+      "id": "network-config/stepup/scoped/one",
+      "why": "a gesture bound to one held action releases that action and no other",
+      "fn": "planAppSession",
+      "integrationId": "network-config",
+      "outcome": "step_up",
+      "reasonCodes": [
+        "RISK_ELEVATED"
+      ],
+      "confirmedActionKeys": [],
+      "stepUpSatisfiedActionKeys": [
+        "diff.stage"
+      ],
+      "expect": {
+        "mode": "step_up",
+        "summary": "Network config: high-assurance actions held pending a step-up (badge tap / biometric).",
+        "actions": [
+          [
+            "config.view",
+            "auto",
+            false,
+            "Low-risk action permitted pending step-up"
+          ],
+          [
+            "diff.stage",
+            "auto",
+            false,
+            "Released after step-up"
+          ],
+          [
+            "config.push",
+            "step_up",
+            true,
+            "Held for step-up — RISK_ELEVATED"
+          ],
+          [
+            "acl.change",
+            "step_up",
+            true,
+            "Held for step-up — RISK_ELEVATED"
+          ]
+        ]
+      }
+    },
+    {
+      "id": "network-config/stepup/scoped/wrong",
+      "why": "a key the integration does not have releases nothing",
+      "fn": "planAppSession",
+      "integrationId": "network-config",
+      "outcome": "step_up",
+      "reasonCodes": [
+        "RISK_ELEVATED"
+      ],
+      "confirmedActionKeys": [],
+      "stepUpSatisfiedActionKeys": [
+        "no.such.action"
+      ],
+      "expect": {
+        "mode": "step_up",
+        "summary": "Network config: high-assurance actions held pending a step-up (badge tap / biometric).",
+        "actions": [
+          [
+            "config.view",
+            "auto",
+            false,
+            "Low-risk action permitted pending step-up"
+          ],
+          [
+            "diff.stage",
+            "step_up",
+            true,
+            "Held for step-up — RISK_ELEVATED"
+          ],
+          [
+            "config.push",
+            "step_up",
+            true,
+            "Held for step-up — RISK_ELEVATED"
+          ],
+          [
+            "acl.change",
+            "step_up",
+            true,
+            "Held for step-up — RISK_ELEVATED"
+          ]
+        ]
+      }
+    },
+    {
+      "id": "network-config/stepup/scoped/all",
+      "why": "keys covering every held action are the same as a full release",
+      "fn": "planAppSession",
+      "integrationId": "network-config",
+      "outcome": "step_up",
+      "reasonCodes": [
+        "RISK_ELEVATED"
+      ],
+      "confirmedActionKeys": [],
+      "stepUpSatisfiedActionKeys": [
+        "diff.stage",
+        "config.push",
+        "acl.change"
+      ],
+      "expect": {
+        "mode": "assist",
+        "summary": "Network config: available after step-up; sensitive actions await shift lead confirmation.",
+        "actions": [
+          [
+            "config.view",
+            "auto",
+            false,
+            "Released after step-up"
+          ],
+          [
+            "diff.stage",
+            "auto",
+            false,
+            "Released after step-up"
+          ],
+          [
+            "config.push",
+            "assist",
+            true,
+            "Prepared — requires shift lead confirmation (sensitive)"
+          ],
+          [
+            "acl.change",
+            "assist",
+            true,
+            "Prepared — requires shift lead confirmation (sensitive)"
+          ]
+        ]
+      }
+    },
+    {
       "id": "network-config/gate/step_up/held",
       "why": "gating the single gated or sensitive action diff.stage under step_up",
       "fn": "gateAppAction",
@@ -7716,6 +9573,121 @@
         "RISK_ELEVATED"
       ],
       "confirmedActionKeys": [],
+      "expect": {
+        "mode": "assist",
+        "summary": "Power / PDU: available after step-up; sensitive actions await shift lead confirmation.",
+        "actions": [
+          [
+            "draw.read",
+            "auto",
+            false,
+            "Released after step-up"
+          ],
+          [
+            "rack.powercycle",
+            "assist",
+            true,
+            "Prepared — requires shift lead confirmation (sensitive)"
+          ],
+          [
+            "load.shed",
+            "assist",
+            true,
+            "Prepared — requires shift lead confirmation (sensitive)"
+          ]
+        ]
+      }
+    },
+    {
+      "id": "power-pdu/stepup/scoped/one",
+      "why": "a gesture bound to one held action releases that action and no other",
+      "fn": "planAppSession",
+      "integrationId": "power-pdu",
+      "outcome": "step_up",
+      "reasonCodes": [
+        "RISK_ELEVATED"
+      ],
+      "confirmedActionKeys": [],
+      "stepUpSatisfiedActionKeys": [
+        "rack.powercycle"
+      ],
+      "expect": {
+        "mode": "step_up",
+        "summary": "Power / PDU: high-assurance actions held pending a step-up (badge tap / biometric).",
+        "actions": [
+          [
+            "draw.read",
+            "auto",
+            false,
+            "Low-risk action permitted pending step-up"
+          ],
+          [
+            "rack.powercycle",
+            "assist",
+            true,
+            "Prepared — requires shift lead confirmation (sensitive)"
+          ],
+          [
+            "load.shed",
+            "step_up",
+            true,
+            "Held for step-up — RISK_ELEVATED"
+          ]
+        ]
+      }
+    },
+    {
+      "id": "power-pdu/stepup/scoped/wrong",
+      "why": "a key the integration does not have releases nothing",
+      "fn": "planAppSession",
+      "integrationId": "power-pdu",
+      "outcome": "step_up",
+      "reasonCodes": [
+        "RISK_ELEVATED"
+      ],
+      "confirmedActionKeys": [],
+      "stepUpSatisfiedActionKeys": [
+        "no.such.action"
+      ],
+      "expect": {
+        "mode": "step_up",
+        "summary": "Power / PDU: high-assurance actions held pending a step-up (badge tap / biometric).",
+        "actions": [
+          [
+            "draw.read",
+            "auto",
+            false,
+            "Low-risk action permitted pending step-up"
+          ],
+          [
+            "rack.powercycle",
+            "step_up",
+            true,
+            "Held for step-up — RISK_ELEVATED"
+          ],
+          [
+            "load.shed",
+            "step_up",
+            true,
+            "Held for step-up — RISK_ELEVATED"
+          ]
+        ]
+      }
+    },
+    {
+      "id": "power-pdu/stepup/scoped/all",
+      "why": "keys covering every held action are the same as a full release",
+      "fn": "planAppSession",
+      "integrationId": "power-pdu",
+      "outcome": "step_up",
+      "reasonCodes": [
+        "RISK_ELEVATED"
+      ],
+      "confirmedActionKeys": [],
+      "stepUpSatisfiedActionKeys": [
+        "rack.powercycle",
+        "load.shed"
+      ],
       "expect": {
         "mode": "assist",
         "summary": "Power / PDU: available after step-up; sensitive actions await shift lead confirmation.",
@@ -8197,6 +10169,139 @@
         "RISK_ELEVATED"
       ],
       "confirmedActionKeys": [],
+      "expect": {
+        "mode": "assist",
+        "summary": "ITSM / incident: available after step-up; sensitive actions await shift lead confirmation.",
+        "actions": [
+          [
+            "ticket.view",
+            "auto",
+            false,
+            "Released after step-up"
+          ],
+          [
+            "status.update",
+            "auto",
+            false,
+            "Released after step-up"
+          ],
+          [
+            "sev1.declare",
+            "assist",
+            true,
+            "Prepared — requires shift lead confirmation (sensitive)"
+          ],
+          [
+            "execbridge.page",
+            "assist",
+            true,
+            "Prepared — requires shift lead confirmation (sensitive)"
+          ]
+        ]
+      }
+    },
+    {
+      "id": "itsm-incident/stepup/scoped/one",
+      "why": "a gesture bound to one held action releases that action and no other",
+      "fn": "planAppSession",
+      "integrationId": "itsm-incident",
+      "outcome": "step_up",
+      "reasonCodes": [
+        "RISK_ELEVATED"
+      ],
+      "confirmedActionKeys": [],
+      "stepUpSatisfiedActionKeys": [
+        "sev1.declare"
+      ],
+      "expect": {
+        "mode": "step_up",
+        "summary": "ITSM / incident: high-assurance actions held pending a step-up (badge tap / biometric).",
+        "actions": [
+          [
+            "ticket.view",
+            "auto",
+            false,
+            "Low-risk action permitted pending step-up"
+          ],
+          [
+            "status.update",
+            "auto",
+            false,
+            "Low-risk action permitted pending step-up"
+          ],
+          [
+            "sev1.declare",
+            "assist",
+            true,
+            "Prepared — requires shift lead confirmation (sensitive)"
+          ],
+          [
+            "execbridge.page",
+            "step_up",
+            true,
+            "Held for step-up — RISK_ELEVATED"
+          ]
+        ]
+      }
+    },
+    {
+      "id": "itsm-incident/stepup/scoped/wrong",
+      "why": "a key the integration does not have releases nothing",
+      "fn": "planAppSession",
+      "integrationId": "itsm-incident",
+      "outcome": "step_up",
+      "reasonCodes": [
+        "RISK_ELEVATED"
+      ],
+      "confirmedActionKeys": [],
+      "stepUpSatisfiedActionKeys": [
+        "no.such.action"
+      ],
+      "expect": {
+        "mode": "step_up",
+        "summary": "ITSM / incident: high-assurance actions held pending a step-up (badge tap / biometric).",
+        "actions": [
+          [
+            "ticket.view",
+            "auto",
+            false,
+            "Low-risk action permitted pending step-up"
+          ],
+          [
+            "status.update",
+            "auto",
+            false,
+            "Low-risk action permitted pending step-up"
+          ],
+          [
+            "sev1.declare",
+            "step_up",
+            true,
+            "Held for step-up — RISK_ELEVATED"
+          ],
+          [
+            "execbridge.page",
+            "step_up",
+            true,
+            "Held for step-up — RISK_ELEVATED"
+          ]
+        ]
+      }
+    },
+    {
+      "id": "itsm-incident/stepup/scoped/all",
+      "why": "keys covering every held action are the same as a full release",
+      "fn": "planAppSession",
+      "integrationId": "itsm-incident",
+      "outcome": "step_up",
+      "reasonCodes": [
+        "RISK_ELEVATED"
+      ],
+      "confirmedActionKeys": [],
+      "stepUpSatisfiedActionKeys": [
+        "sev1.declare",
+        "execbridge.page"
+      ],
       "expect": {
         "mode": "assist",
         "summary": "ITSM / incident: available after step-up; sensitive actions await shift lead confirmation.",
@@ -8716,6 +10821,139 @@
       }
     },
     {
+      "id": "cooling-bms/stepup/scoped/one",
+      "why": "a gesture bound to one held action releases that action and no other",
+      "fn": "planAppSession",
+      "integrationId": "cooling-bms",
+      "outcome": "step_up",
+      "reasonCodes": [
+        "RISK_ELEVATED"
+      ],
+      "confirmedActionKeys": [],
+      "stepUpSatisfiedActionKeys": [
+        "setpoint.change"
+      ],
+      "expect": {
+        "mode": "step_up",
+        "summary": "Cooling / BMS: high-assurance actions held pending a step-up (badge tap / biometric).",
+        "actions": [
+          [
+            "sensor.read",
+            "auto",
+            false,
+            "Low-risk action permitted pending step-up"
+          ],
+          [
+            "bms.ack",
+            "auto",
+            false,
+            "Low-risk action permitted pending step-up"
+          ],
+          [
+            "setpoint.change",
+            "assist",
+            true,
+            "Prepared — requires shift lead confirmation (sensitive)"
+          ],
+          [
+            "interlock.override",
+            "step_up",
+            true,
+            "Held for step-up — RISK_ELEVATED"
+          ]
+        ]
+      }
+    },
+    {
+      "id": "cooling-bms/stepup/scoped/wrong",
+      "why": "a key the integration does not have releases nothing",
+      "fn": "planAppSession",
+      "integrationId": "cooling-bms",
+      "outcome": "step_up",
+      "reasonCodes": [
+        "RISK_ELEVATED"
+      ],
+      "confirmedActionKeys": [],
+      "stepUpSatisfiedActionKeys": [
+        "no.such.action"
+      ],
+      "expect": {
+        "mode": "step_up",
+        "summary": "Cooling / BMS: high-assurance actions held pending a step-up (badge tap / biometric).",
+        "actions": [
+          [
+            "sensor.read",
+            "auto",
+            false,
+            "Low-risk action permitted pending step-up"
+          ],
+          [
+            "bms.ack",
+            "auto",
+            false,
+            "Low-risk action permitted pending step-up"
+          ],
+          [
+            "setpoint.change",
+            "step_up",
+            true,
+            "Held for step-up — RISK_ELEVATED"
+          ],
+          [
+            "interlock.override",
+            "step_up",
+            true,
+            "Held for step-up — RISK_ELEVATED"
+          ]
+        ]
+      }
+    },
+    {
+      "id": "cooling-bms/stepup/scoped/all",
+      "why": "keys covering every held action are the same as a full release",
+      "fn": "planAppSession",
+      "integrationId": "cooling-bms",
+      "outcome": "step_up",
+      "reasonCodes": [
+        "RISK_ELEVATED"
+      ],
+      "confirmedActionKeys": [],
+      "stepUpSatisfiedActionKeys": [
+        "setpoint.change",
+        "interlock.override"
+      ],
+      "expect": {
+        "mode": "assist",
+        "summary": "Cooling / BMS: available after step-up; sensitive actions await shift lead confirmation.",
+        "actions": [
+          [
+            "sensor.read",
+            "auto",
+            false,
+            "Released after step-up"
+          ],
+          [
+            "bms.ack",
+            "auto",
+            false,
+            "Released after step-up"
+          ],
+          [
+            "setpoint.change",
+            "assist",
+            true,
+            "Prepared — requires shift lead confirmation (sensitive)"
+          ],
+          [
+            "interlock.override",
+            "assist",
+            true,
+            "Prepared — requires shift lead confirmation (sensitive)"
+          ]
+        ]
+      }
+    },
+    {
       "id": "cooling-bms/gate/step_up/held",
       "why": "gating the single gated or sensitive action setpoint.change under step_up",
       "fn": "gateAppAction",
@@ -9172,6 +11410,140 @@
         "RISK_ELEVATED"
       ],
       "confirmedActionKeys": [],
+      "expect": {
+        "mode": "assist",
+        "summary": "Compute / orchestration: available after step-up; sensitive actions await shift lead confirmation.",
+        "actions": [
+          [
+            "node.view",
+            "auto",
+            false,
+            "Released after step-up"
+          ],
+          [
+            "node.drain",
+            "assist",
+            true,
+            "Prepared — requires shift lead confirmation (sensitive)"
+          ],
+          [
+            "failover.trigger",
+            "assist",
+            true,
+            "Prepared — requires shift lead confirmation (sensitive)"
+          ],
+          [
+            "cluster.cordon",
+            "assist",
+            true,
+            "Prepared — requires shift lead confirmation (sensitive)"
+          ]
+        ]
+      }
+    },
+    {
+      "id": "compute-orchestration/stepup/scoped/one",
+      "why": "a gesture bound to one held action releases that action and no other",
+      "fn": "planAppSession",
+      "integrationId": "compute-orchestration",
+      "outcome": "step_up",
+      "reasonCodes": [
+        "RISK_ELEVATED"
+      ],
+      "confirmedActionKeys": [],
+      "stepUpSatisfiedActionKeys": [
+        "node.drain"
+      ],
+      "expect": {
+        "mode": "step_up",
+        "summary": "Compute / orchestration: high-assurance actions held pending a step-up (badge tap / biometric).",
+        "actions": [
+          [
+            "node.view",
+            "auto",
+            false,
+            "Low-risk action permitted pending step-up"
+          ],
+          [
+            "node.drain",
+            "assist",
+            true,
+            "Prepared — requires shift lead confirmation (sensitive)"
+          ],
+          [
+            "failover.trigger",
+            "step_up",
+            true,
+            "Held for step-up — RISK_ELEVATED"
+          ],
+          [
+            "cluster.cordon",
+            "step_up",
+            true,
+            "Held for step-up — RISK_ELEVATED"
+          ]
+        ]
+      }
+    },
+    {
+      "id": "compute-orchestration/stepup/scoped/wrong",
+      "why": "a key the integration does not have releases nothing",
+      "fn": "planAppSession",
+      "integrationId": "compute-orchestration",
+      "outcome": "step_up",
+      "reasonCodes": [
+        "RISK_ELEVATED"
+      ],
+      "confirmedActionKeys": [],
+      "stepUpSatisfiedActionKeys": [
+        "no.such.action"
+      ],
+      "expect": {
+        "mode": "step_up",
+        "summary": "Compute / orchestration: high-assurance actions held pending a step-up (badge tap / biometric).",
+        "actions": [
+          [
+            "node.view",
+            "auto",
+            false,
+            "Low-risk action permitted pending step-up"
+          ],
+          [
+            "node.drain",
+            "step_up",
+            true,
+            "Held for step-up — RISK_ELEVATED"
+          ],
+          [
+            "failover.trigger",
+            "step_up",
+            true,
+            "Held for step-up — RISK_ELEVATED"
+          ],
+          [
+            "cluster.cordon",
+            "step_up",
+            true,
+            "Held for step-up — RISK_ELEVATED"
+          ]
+        ]
+      }
+    },
+    {
+      "id": "compute-orchestration/stepup/scoped/all",
+      "why": "keys covering every held action are the same as a full release",
+      "fn": "planAppSession",
+      "integrationId": "compute-orchestration",
+      "outcome": "step_up",
+      "reasonCodes": [
+        "RISK_ELEVATED"
+      ],
+      "confirmedActionKeys": [],
+      "stepUpSatisfiedActionKeys": [
+        "node.drain",
+        "failover.trigger",
+        "cluster.cordon"
+      ],
       "expect": {
         "mode": "assist",
         "summary": "Compute / orchestration: available after step-up; sensitive actions await shift lead confirmation.",
@@ -9751,6 +12123,159 @@
       }
     },
     {
+      "id": "case-management/stepup/scoped/one",
+      "why": "a gesture bound to one held action releases that action and no other",
+      "fn": "planAppSession",
+      "integrationId": "case-management",
+      "outcome": "step_up",
+      "reasonCodes": [
+        "RISK_ELEVATED"
+      ],
+      "confirmedActionKeys": [],
+      "stepUpSatisfiedActionKeys": [
+        "case.open"
+      ],
+      "expect": {
+        "mode": "step_up",
+        "summary": "Benefits / case management: high-assurance actions held pending a step-up (badge tap / biometric).",
+        "actions": [
+          [
+            "case.open",
+            "auto",
+            false,
+            "Released after step-up"
+          ],
+          [
+            "record.view",
+            "step_up",
+            true,
+            "Held for step-up — RISK_ELEVATED"
+          ],
+          [
+            "note.document",
+            "auto",
+            false,
+            "Low-risk action permitted pending step-up"
+          ],
+          [
+            "eligibility.adjudicate",
+            "step_up",
+            true,
+            "Held for step-up — RISK_ELEVATED"
+          ],
+          [
+            "payment.release",
+            "step_up",
+            true,
+            "Held for step-up — RISK_ELEVATED"
+          ]
+        ]
+      }
+    },
+    {
+      "id": "case-management/stepup/scoped/wrong",
+      "why": "a key the integration does not have releases nothing",
+      "fn": "planAppSession",
+      "integrationId": "case-management",
+      "outcome": "step_up",
+      "reasonCodes": [
+        "RISK_ELEVATED"
+      ],
+      "confirmedActionKeys": [],
+      "stepUpSatisfiedActionKeys": [
+        "no.such.action"
+      ],
+      "expect": {
+        "mode": "step_up",
+        "summary": "Benefits / case management: high-assurance actions held pending a step-up (badge tap / biometric).",
+        "actions": [
+          [
+            "case.open",
+            "step_up",
+            true,
+            "Held for step-up — RISK_ELEVATED"
+          ],
+          [
+            "record.view",
+            "step_up",
+            true,
+            "Held for step-up — RISK_ELEVATED"
+          ],
+          [
+            "note.document",
+            "auto",
+            false,
+            "Low-risk action permitted pending step-up"
+          ],
+          [
+            "eligibility.adjudicate",
+            "step_up",
+            true,
+            "Held for step-up — RISK_ELEVATED"
+          ],
+          [
+            "payment.release",
+            "step_up",
+            true,
+            "Held for step-up — RISK_ELEVATED"
+          ]
+        ]
+      }
+    },
+    {
+      "id": "case-management/stepup/scoped/all",
+      "why": "keys covering every held action are the same as a full release",
+      "fn": "planAppSession",
+      "integrationId": "case-management",
+      "outcome": "step_up",
+      "reasonCodes": [
+        "RISK_ELEVATED"
+      ],
+      "confirmedActionKeys": [],
+      "stepUpSatisfiedActionKeys": [
+        "case.open",
+        "record.view",
+        "eligibility.adjudicate",
+        "payment.release"
+      ],
+      "expect": {
+        "mode": "assist",
+        "summary": "Benefits / case management: available after step-up; sensitive actions await authorizing officer confirmation.",
+        "actions": [
+          [
+            "case.open",
+            "auto",
+            false,
+            "Released after step-up"
+          ],
+          [
+            "record.view",
+            "auto",
+            false,
+            "Released after step-up"
+          ],
+          [
+            "note.document",
+            "auto",
+            false,
+            "Released after step-up"
+          ],
+          [
+            "eligibility.adjudicate",
+            "assist",
+            true,
+            "Prepared — requires authorizing officer confirmation (sensitive)"
+          ],
+          [
+            "payment.release",
+            "assist",
+            true,
+            "Prepared — requires authorizing officer confirmation (sensitive)"
+          ]
+        ]
+      }
+    },
+    {
       "id": "case-management/gate/step_up/held",
       "why": "gating the single gated or sensitive action case.open under step_up",
       "fn": "gateAppAction",
@@ -10238,6 +12763,140 @@
       }
     },
     {
+      "id": "secure-facility/stepup/scoped/one",
+      "why": "a gesture bound to one held action releases that action and no other",
+      "fn": "planAppSession",
+      "integrationId": "secure-facility",
+      "outcome": "step_up",
+      "reasonCodes": [
+        "RISK_ELEVATED"
+      ],
+      "confirmedActionKeys": [],
+      "stepUpSatisfiedActionKeys": [
+        "door.request"
+      ],
+      "expect": {
+        "mode": "step_up",
+        "summary": "Secure facility access: high-assurance actions held pending a step-up (badge tap / biometric).",
+        "actions": [
+          [
+            "badge.verify",
+            "auto",
+            false,
+            "Low-risk action permitted pending step-up"
+          ],
+          [
+            "door.request",
+            "auto",
+            false,
+            "Released after step-up"
+          ],
+          [
+            "restricted.enter",
+            "step_up",
+            true,
+            "Held for step-up — RISK_ELEVATED"
+          ],
+          [
+            "escort.authorize",
+            "step_up",
+            true,
+            "Held for step-up — RISK_ELEVATED"
+          ]
+        ]
+      }
+    },
+    {
+      "id": "secure-facility/stepup/scoped/wrong",
+      "why": "a key the integration does not have releases nothing",
+      "fn": "planAppSession",
+      "integrationId": "secure-facility",
+      "outcome": "step_up",
+      "reasonCodes": [
+        "RISK_ELEVATED"
+      ],
+      "confirmedActionKeys": [],
+      "stepUpSatisfiedActionKeys": [
+        "no.such.action"
+      ],
+      "expect": {
+        "mode": "step_up",
+        "summary": "Secure facility access: high-assurance actions held pending a step-up (badge tap / biometric).",
+        "actions": [
+          [
+            "badge.verify",
+            "auto",
+            false,
+            "Low-risk action permitted pending step-up"
+          ],
+          [
+            "door.request",
+            "step_up",
+            true,
+            "Held for step-up — RISK_ELEVATED"
+          ],
+          [
+            "restricted.enter",
+            "step_up",
+            true,
+            "Held for step-up — RISK_ELEVATED"
+          ],
+          [
+            "escort.authorize",
+            "step_up",
+            true,
+            "Held for step-up — RISK_ELEVATED"
+          ]
+        ]
+      }
+    },
+    {
+      "id": "secure-facility/stepup/scoped/all",
+      "why": "keys covering every held action are the same as a full release",
+      "fn": "planAppSession",
+      "integrationId": "secure-facility",
+      "outcome": "step_up",
+      "reasonCodes": [
+        "RISK_ELEVATED"
+      ],
+      "confirmedActionKeys": [],
+      "stepUpSatisfiedActionKeys": [
+        "door.request",
+        "restricted.enter",
+        "escort.authorize"
+      ],
+      "expect": {
+        "mode": "assist",
+        "summary": "Secure facility access: available after step-up; sensitive actions await authorizing officer confirmation.",
+        "actions": [
+          [
+            "badge.verify",
+            "auto",
+            false,
+            "Released after step-up"
+          ],
+          [
+            "door.request",
+            "auto",
+            false,
+            "Released after step-up"
+          ],
+          [
+            "restricted.enter",
+            "assist",
+            true,
+            "Prepared — requires authorizing officer confirmation (sensitive)"
+          ],
+          [
+            "escort.authorize",
+            "assist",
+            true,
+            "Prepared — requires authorizing officer confirmation (sensitive)"
+          ]
+        ]
+      }
+    },
+    {
       "id": "secure-facility/gate/step_up/held",
       "why": "gating the single gated or sensitive action door.request under step_up",
       "fn": "gateAppAction",
@@ -10311,6 +12970,706 @@
       "expect": {
         "action": [
           "badge.verify",
+          "auto",
+          false,
+          "Low-risk action permitted under restriction"
+        ]
+      }
+    },
+    {
+      "id": "synthetic-unlisted-vertical/plan/allow/risk",
+      "why": "allow with reason codes: the first code is quoted in the held/blocked reason",
+      "fn": "planAppSession",
+      "integrationId": "synthetic-unlisted-vertical",
+      "outcome": "allow",
+      "reasonCodes": [
+        "RISK_ELEVATED",
+        "POSTURE_UNAFFIRMED"
+      ],
+      "confirmedActionKeys": [],
+      "expect": {
+        "mode": "assist",
+        "summary": "EMR / chart: available; sensitive actions await an authorized confirmer confirmation.",
+        "actions": [
+          [
+            "chart.open",
+            "auto",
+            false,
+            "Trusted — performed automatically"
+          ],
+          [
+            "results.view",
+            "auto",
+            false,
+            "Trusted — performed automatically"
+          ],
+          [
+            "note.document",
+            "auto",
+            false,
+            "Trusted — performed automatically"
+          ],
+          [
+            "order.place",
+            "assist",
+            true,
+            "Prepared — requires an authorized confirmer confirmation (sensitive)"
+          ],
+          [
+            "discharge.release",
+            "assist",
+            true,
+            "Prepared — requires an authorized confirmer confirmation (sensitive)"
+          ]
+        ]
+      }
+    },
+    {
+      "id": "synthetic-unlisted-vertical/plan/allow/none",
+      "why": "allow with no reason codes exercises the per-disposition fallback reason text",
+      "fn": "planAppSession",
+      "integrationId": "synthetic-unlisted-vertical",
+      "outcome": "allow",
+      "reasonCodes": [],
+      "confirmedActionKeys": [],
+      "expect": {
+        "mode": "assist",
+        "summary": "EMR / chart: available; sensitive actions await an authorized confirmer confirmation.",
+        "actions": [
+          [
+            "chart.open",
+            "auto",
+            false,
+            "Trusted — performed automatically"
+          ],
+          [
+            "results.view",
+            "auto",
+            false,
+            "Trusted — performed automatically"
+          ],
+          [
+            "note.document",
+            "auto",
+            false,
+            "Trusted — performed automatically"
+          ],
+          [
+            "order.place",
+            "assist",
+            true,
+            "Prepared — requires an authorized confirmer confirmation (sensitive)"
+          ],
+          [
+            "discharge.release",
+            "assist",
+            true,
+            "Prepared — requires an authorized confirmer confirmation (sensitive)"
+          ]
+        ]
+      }
+    },
+    {
+      "id": "synthetic-unlisted-vertical/plan/step_up/risk",
+      "why": "step_up with reason codes: the first code is quoted in the held/blocked reason",
+      "fn": "planAppSession",
+      "integrationId": "synthetic-unlisted-vertical",
+      "outcome": "step_up",
+      "reasonCodes": [
+        "RISK_ELEVATED",
+        "POSTURE_UNAFFIRMED"
+      ],
+      "confirmedActionKeys": [],
+      "expect": {
+        "mode": "step_up",
+        "summary": "EMR / chart: high-assurance actions held pending a step-up (badge tap / biometric).",
+        "actions": [
+          [
+            "chart.open",
+            "step_up",
+            true,
+            "Held for step-up — RISK_ELEVATED"
+          ],
+          [
+            "results.view",
+            "step_up",
+            true,
+            "Held for step-up — RISK_ELEVATED"
+          ],
+          [
+            "note.document",
+            "auto",
+            false,
+            "Low-risk action permitted pending step-up"
+          ],
+          [
+            "order.place",
+            "step_up",
+            true,
+            "Held for step-up — RISK_ELEVATED"
+          ],
+          [
+            "discharge.release",
+            "step_up",
+            true,
+            "Held for step-up — RISK_ELEVATED"
+          ]
+        ]
+      }
+    },
+    {
+      "id": "synthetic-unlisted-vertical/plan/step_up/none",
+      "why": "step_up with no reason codes exercises the per-disposition fallback reason text",
+      "fn": "planAppSession",
+      "integrationId": "synthetic-unlisted-vertical",
+      "outcome": "step_up",
+      "reasonCodes": [],
+      "confirmedActionKeys": [],
+      "expect": {
+        "mode": "step_up",
+        "summary": "EMR / chart: high-assurance actions held pending a step-up (badge tap / biometric).",
+        "actions": [
+          [
+            "chart.open",
+            "step_up",
+            true,
+            "Held for step-up — additional verification required"
+          ],
+          [
+            "results.view",
+            "step_up",
+            true,
+            "Held for step-up — additional verification required"
+          ],
+          [
+            "note.document",
+            "auto",
+            false,
+            "Low-risk action permitted pending step-up"
+          ],
+          [
+            "order.place",
+            "step_up",
+            true,
+            "Held for step-up — additional verification required"
+          ],
+          [
+            "discharge.release",
+            "step_up",
+            true,
+            "Held for step-up — additional verification required"
+          ]
+        ]
+      }
+    },
+    {
+      "id": "synthetic-unlisted-vertical/plan/restrict/risk",
+      "why": "restrict with reason codes: the first code is quoted in the held/blocked reason",
+      "fn": "planAppSession",
+      "integrationId": "synthetic-unlisted-vertical",
+      "outcome": "restrict",
+      "reasonCodes": [
+        "RISK_ELEVATED",
+        "POSTURE_UNAFFIRMED"
+      ],
+      "confirmedActionKeys": [],
+      "expect": {
+        "mode": "hold",
+        "summary": "EMR / chart: limited — only low-risk actions permitted under restriction.",
+        "actions": [
+          [
+            "chart.open",
+            "blocked",
+            false,
+            "Restricted — RISK_ELEVATED"
+          ],
+          [
+            "results.view",
+            "blocked",
+            false,
+            "Restricted — RISK_ELEVATED"
+          ],
+          [
+            "note.document",
+            "auto",
+            false,
+            "Low-risk action permitted under restriction"
+          ],
+          [
+            "order.place",
+            "blocked",
+            false,
+            "Restricted — RISK_ELEVATED"
+          ],
+          [
+            "discharge.release",
+            "blocked",
+            false,
+            "Restricted — RISK_ELEVATED"
+          ]
+        ]
+      }
+    },
+    {
+      "id": "synthetic-unlisted-vertical/plan/restrict/none",
+      "why": "restrict with no reason codes exercises the per-disposition fallback reason text",
+      "fn": "planAppSession",
+      "integrationId": "synthetic-unlisted-vertical",
+      "outcome": "restrict",
+      "reasonCodes": [],
+      "confirmedActionKeys": [],
+      "expect": {
+        "mode": "hold",
+        "summary": "EMR / chart: limited — only low-risk actions permitted under restriction.",
+        "actions": [
+          [
+            "chart.open",
+            "blocked",
+            false,
+            "Restricted — elevated risk"
+          ],
+          [
+            "results.view",
+            "blocked",
+            false,
+            "Restricted — elevated risk"
+          ],
+          [
+            "note.document",
+            "auto",
+            false,
+            "Low-risk action permitted under restriction"
+          ],
+          [
+            "order.place",
+            "blocked",
+            false,
+            "Restricted — elevated risk"
+          ],
+          [
+            "discharge.release",
+            "blocked",
+            false,
+            "Restricted — elevated risk"
+          ]
+        ]
+      }
+    },
+    {
+      "id": "synthetic-unlisted-vertical/plan/deny/risk",
+      "why": "deny with reason codes: the first code is quoted in the held/blocked reason",
+      "fn": "planAppSession",
+      "integrationId": "synthetic-unlisted-vertical",
+      "outcome": "deny",
+      "reasonCodes": [
+        "RISK_ELEVATED",
+        "POSTURE_UNAFFIRMED"
+      ],
+      "confirmedActionKeys": [],
+      "expect": {
+        "mode": "deny",
+        "summary": "EMR / chart: denied; no action available. Recorded with reason.",
+        "actions": [
+          [
+            "chart.open",
+            "blocked",
+            false,
+            "Denied — RISK_ELEVATED"
+          ],
+          [
+            "results.view",
+            "blocked",
+            false,
+            "Denied — RISK_ELEVATED"
+          ],
+          [
+            "note.document",
+            "blocked",
+            false,
+            "Denied — RISK_ELEVATED"
+          ],
+          [
+            "order.place",
+            "blocked",
+            false,
+            "Denied — RISK_ELEVATED"
+          ],
+          [
+            "discharge.release",
+            "blocked",
+            false,
+            "Denied — RISK_ELEVATED"
+          ]
+        ]
+      }
+    },
+    {
+      "id": "synthetic-unlisted-vertical/plan/deny/none",
+      "why": "deny with no reason codes exercises the per-disposition fallback reason text",
+      "fn": "planAppSession",
+      "integrationId": "synthetic-unlisted-vertical",
+      "outcome": "deny",
+      "reasonCodes": [],
+      "confirmedActionKeys": [],
+      "expect": {
+        "mode": "deny",
+        "summary": "EMR / chart: denied; no action available. Recorded with reason.",
+        "actions": [
+          [
+            "chart.open",
+            "blocked",
+            false,
+            "Denied — trust conditions not met"
+          ],
+          [
+            "results.view",
+            "blocked",
+            false,
+            "Denied — trust conditions not met"
+          ],
+          [
+            "note.document",
+            "blocked",
+            false,
+            "Denied — trust conditions not met"
+          ],
+          [
+            "order.place",
+            "blocked",
+            false,
+            "Denied — trust conditions not met"
+          ],
+          [
+            "discharge.release",
+            "blocked",
+            false,
+            "Denied — trust conditions not met"
+          ]
+        ]
+      }
+    },
+    {
+      "id": "synthetic-unlisted-vertical/plan/allow/confirmed",
+      "why": "every sensitive action confirmed by a human on an allow becomes applied; nothing else changes",
+      "fn": "planAppSession",
+      "integrationId": "synthetic-unlisted-vertical",
+      "outcome": "allow",
+      "reasonCodes": [],
+      "confirmedActionKeys": [
+        "order.place",
+        "discharge.release"
+      ],
+      "expect": {
+        "mode": "proceed",
+        "summary": "EMR / chart: trusted — all actions available.",
+        "actions": [
+          [
+            "chart.open",
+            "auto",
+            false,
+            "Trusted — performed automatically"
+          ],
+          [
+            "results.view",
+            "auto",
+            false,
+            "Trusted — performed automatically"
+          ],
+          [
+            "note.document",
+            "auto",
+            false,
+            "Trusted — performed automatically"
+          ],
+          [
+            "order.place",
+            "applied",
+            false,
+            "Confirmed by an authorized confirmer"
+          ],
+          [
+            "discharge.release",
+            "applied",
+            false,
+            "Confirmed by an authorized confirmer"
+          ]
+        ]
+      }
+    },
+    {
+      "id": "synthetic-unlisted-vertical/stepup/complete",
+      "why": "a satisfied step-up releases every held action; the plan reads as allow and says so",
+      "fn": "completeAppStepUp",
+      "integrationId": "synthetic-unlisted-vertical",
+      "outcome": "step_up",
+      "reasonCodes": [
+        "RISK_ELEVATED"
+      ],
+      "confirmedActionKeys": [],
+      "expect": {
+        "mode": "assist",
+        "summary": "EMR / chart: available after step-up; sensitive actions await an authorized confirmer confirmation.",
+        "actions": [
+          [
+            "chart.open",
+            "auto",
+            false,
+            "Released after step-up"
+          ],
+          [
+            "results.view",
+            "auto",
+            false,
+            "Released after step-up"
+          ],
+          [
+            "note.document",
+            "auto",
+            false,
+            "Released after step-up"
+          ],
+          [
+            "order.place",
+            "assist",
+            true,
+            "Prepared — requires an authorized confirmer confirmation (sensitive)"
+          ],
+          [
+            "discharge.release",
+            "assist",
+            true,
+            "Prepared — requires an authorized confirmer confirmation (sensitive)"
+          ]
+        ]
+      }
+    },
+    {
+      "id": "synthetic-unlisted-vertical/stepup/scoped/one",
+      "why": "a gesture bound to one held action releases that action and no other",
+      "fn": "planAppSession",
+      "integrationId": "synthetic-unlisted-vertical",
+      "outcome": "step_up",
+      "reasonCodes": [
+        "RISK_ELEVATED"
+      ],
+      "confirmedActionKeys": [],
+      "stepUpSatisfiedActionKeys": [
+        "chart.open"
+      ],
+      "expect": {
+        "mode": "step_up",
+        "summary": "EMR / chart: high-assurance actions held pending a step-up (badge tap / biometric).",
+        "actions": [
+          [
+            "chart.open",
+            "auto",
+            false,
+            "Released after step-up"
+          ],
+          [
+            "results.view",
+            "step_up",
+            true,
+            "Held for step-up — RISK_ELEVATED"
+          ],
+          [
+            "note.document",
+            "auto",
+            false,
+            "Low-risk action permitted pending step-up"
+          ],
+          [
+            "order.place",
+            "step_up",
+            true,
+            "Held for step-up — RISK_ELEVATED"
+          ],
+          [
+            "discharge.release",
+            "step_up",
+            true,
+            "Held for step-up — RISK_ELEVATED"
+          ]
+        ]
+      }
+    },
+    {
+      "id": "synthetic-unlisted-vertical/stepup/scoped/wrong",
+      "why": "a key the integration does not have releases nothing",
+      "fn": "planAppSession",
+      "integrationId": "synthetic-unlisted-vertical",
+      "outcome": "step_up",
+      "reasonCodes": [
+        "RISK_ELEVATED"
+      ],
+      "confirmedActionKeys": [],
+      "stepUpSatisfiedActionKeys": [
+        "no.such.action"
+      ],
+      "expect": {
+        "mode": "step_up",
+        "summary": "EMR / chart: high-assurance actions held pending a step-up (badge tap / biometric).",
+        "actions": [
+          [
+            "chart.open",
+            "step_up",
+            true,
+            "Held for step-up — RISK_ELEVATED"
+          ],
+          [
+            "results.view",
+            "step_up",
+            true,
+            "Held for step-up — RISK_ELEVATED"
+          ],
+          [
+            "note.document",
+            "auto",
+            false,
+            "Low-risk action permitted pending step-up"
+          ],
+          [
+            "order.place",
+            "step_up",
+            true,
+            "Held for step-up — RISK_ELEVATED"
+          ],
+          [
+            "discharge.release",
+            "step_up",
+            true,
+            "Held for step-up — RISK_ELEVATED"
+          ]
+        ]
+      }
+    },
+    {
+      "id": "synthetic-unlisted-vertical/stepup/scoped/all",
+      "why": "keys covering every held action are the same as a full release",
+      "fn": "planAppSession",
+      "integrationId": "synthetic-unlisted-vertical",
+      "outcome": "step_up",
+      "reasonCodes": [
+        "RISK_ELEVATED"
+      ],
+      "confirmedActionKeys": [],
+      "stepUpSatisfiedActionKeys": [
+        "chart.open",
+        "results.view",
+        "order.place",
+        "discharge.release"
+      ],
+      "expect": {
+        "mode": "assist",
+        "summary": "EMR / chart: available after step-up; sensitive actions await an authorized confirmer confirmation.",
+        "actions": [
+          [
+            "chart.open",
+            "auto",
+            false,
+            "Released after step-up"
+          ],
+          [
+            "results.view",
+            "auto",
+            false,
+            "Released after step-up"
+          ],
+          [
+            "note.document",
+            "auto",
+            false,
+            "Released after step-up"
+          ],
+          [
+            "order.place",
+            "assist",
+            true,
+            "Prepared — requires an authorized confirmer confirmation (sensitive)"
+          ],
+          [
+            "discharge.release",
+            "assist",
+            true,
+            "Prepared — requires an authorized confirmer confirmation (sensitive)"
+          ]
+        ]
+      }
+    },
+    {
+      "id": "synthetic-unlisted-vertical/gate/step_up/held",
+      "why": "gating the single gated or sensitive action chart.open under step_up",
+      "fn": "gateAppAction",
+      "integrationId": "synthetic-unlisted-vertical",
+      "outcome": "step_up",
+      "reasonCodes": [
+        "RISK_ELEVATED"
+      ],
+      "confirmedActionKeys": [],
+      "actionKey": "chart.open",
+      "expect": {
+        "action": [
+          "chart.open",
+          "step_up",
+          true,
+          "Held for step-up — RISK_ELEVATED"
+        ]
+      }
+    },
+    {
+      "id": "synthetic-unlisted-vertical/gate/restrict/held",
+      "why": "gating the single gated or sensitive action chart.open under restrict",
+      "fn": "gateAppAction",
+      "integrationId": "synthetic-unlisted-vertical",
+      "outcome": "restrict",
+      "reasonCodes": [
+        "RISK_ELEVATED"
+      ],
+      "confirmedActionKeys": [],
+      "actionKey": "chart.open",
+      "expect": {
+        "action": [
+          "chart.open",
+          "blocked",
+          false,
+          "Restricted — RISK_ELEVATED"
+        ]
+      }
+    },
+    {
+      "id": "synthetic-unlisted-vertical/gate/step_up/open",
+      "why": "gating the single ungated low-risk action note.document under step_up",
+      "fn": "gateAppAction",
+      "integrationId": "synthetic-unlisted-vertical",
+      "outcome": "step_up",
+      "reasonCodes": [
+        "RISK_ELEVATED"
+      ],
+      "confirmedActionKeys": [],
+      "actionKey": "note.document",
+      "expect": {
+        "action": [
+          "note.document",
+          "auto",
+          false,
+          "Low-risk action permitted pending step-up"
+        ]
+      }
+    },
+    {
+      "id": "synthetic-unlisted-vertical/gate/restrict/open",
+      "why": "gating the single ungated low-risk action note.document under restrict",
+      "fn": "gateAppAction",
+      "integrationId": "synthetic-unlisted-vertical",
+      "outcome": "restrict",
+      "reasonCodes": [
+        "RISK_ELEVATED"
+      ],
+      "confirmedActionKeys": [],
+      "actionKey": "note.document",
+      "expect": {
+        "action": [
+          "note.document",
           "auto",
           false,
           "Low-risk action permitted under restriction"

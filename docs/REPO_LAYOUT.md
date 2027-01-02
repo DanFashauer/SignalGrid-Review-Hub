@@ -78,17 +78,16 @@ firmware/dock/           SmartDock firmware core
                          (promote was retired 2026-09-02 with the tier branches)
 ```
 
-## The packages — all 42, derived not curated
+## The packages — derived, not curated
 
-Counted from `lib/*/package.json` + `artifacts/*/package.json` on 2026-08-22 (the
-heading said 43 then; 42 = 35 + 7 as of 2026-09-06 —
-`ls lib/*/package.json artifacts/*/package.json | wc -l`);
-one-liners come from each package's own source header where one exists. The
-code is the truth — a one-liner that drifts gets fixed by reading the source,
-not by trusting this table. (`scripts/` is a 43rd workspace package holding
-the proof harnesses and gates.)
+Every `lib/*/package.json` and `artifacts/*/package.json` has a row below. The count
+is not written here, because a written count goes stale:
+`ls lib/*/package.json artifacts/*/package.json | wc -l` prints it. The one-liners
+come from each package's own source header where one exists. The code is the truth: a
+one-liner that drifts gets fixed by reading the source, not by trusting this table.
+(`scripts/` is a workspace package too; it holds the proof harnesses and gates.)
 
-### `lib/` — the decision fabric (35)
+### `lib/` — the decision fabric
 
 | Package | What it is |
 | --- | --- |
@@ -119,6 +118,7 @@ the proof harnesses and gates.)
 | `recommendations` | Public-safe observed-usage fixtures for the demo flows |
 | `reliability` | SLOs and error budgets for the decision plane |
 | `room-sim` | Client-side Trusted Room Entry console |
+| `secret-model` | The one place a served secret is read from the environment |
 | `self-audit` | The fail-closed self-audit checklist runner |
 | `signal-discovery` | Discovery fixtures: connected sources and raw signals |
 | `signal-radar` | "Watch the edges of the grid" — signal coverage radar |
@@ -128,13 +128,14 @@ the proof harnesses and gates.)
 | `webauthn` | FIDO2/passkey registration + authentication |
 | `work-context` | Fabric verdict summaries in, portable work context out |
 
-### `artifacts/` — runnable surfaces (7)
+### `artifacts/` — runnable surfaces
 
 | Package | What it is |
 | --- | --- |
 | `api-server` | The Node control-plane + `/v1` decision API |
 | `mcp-server` | The 16-tool MCP agent gateway |
 | `signalgrid-app` | The operator web console |
+| `signalgrid-cli` | A command line over the `/v1` API (skeleton, internal) |
 | `signalgrid-desktop` | Tauri desktop shell |
 | `signalgrid-mobile-pwa` | Mobile PWA surface |
 | `signalgrid-review` | The public review hub app |

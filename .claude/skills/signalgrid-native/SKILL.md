@@ -59,9 +59,9 @@ Simulator-only demo flags live in `EnterpriseShell/Services/DemoMode.swift`.
 
 ## macOS toolchain wrinkle
 
-`pnpm-workspace.yaml` overrides strip every native binary except linux-x64-gnu.
-So `pnpm run build` (the vite web build) **only runs on linux-x64 / in CI**.
-A web-build failure on your Mac is expected — do not try to fix it.
+`pnpm-workspace.yaml` overrides keep the build tools for Apple Silicon (darwin-arm64),
+linux-x64 and linux-arm64 and strip the rest. A web-build failure on an Apple Silicon
+Mac is a real failure. Intel Macs are not supported.
 
 ## Mac evidence cross-check
 

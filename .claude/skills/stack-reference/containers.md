@@ -26,7 +26,7 @@ OFFSET ports bound to the loopback and tear them down in an EXIT trap.
 3. **SAYS** `docker build .` with whatever base the Dockerfile names and no platform pin.
    **BREAKS** `check-container-native-base.mjs` requires every stage that runs a bundler build
    to pin `--platform` to a triple the workspace ships a COMPLETE native set for
-   (linux-x64-gnu — the overrides strip everything else).
+   (the gate accepts linux-x64-gnu and linux-arm64-gnu).
    **DO** `FROM --platform=linux/amd64 docker.io/library/node:22-bookworm-slim AS builder`
    (as `Dockerfile.api` and `Dockerfile.web` do); runtime-only stages may stay native-arch.
    Then `node scripts/check-container-native-base.mjs`.

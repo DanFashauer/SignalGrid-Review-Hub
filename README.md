@@ -48,11 +48,12 @@ the tree; [`docs/REPO_LAYOUT.md`](docs/REPO_LAYOUT.md) carries the full table.
 | `artifacts/api-server` | The Node control plane and `/v1` decision API; the product surface. |
 | `artifacts/signalgrid-app` | The operator console, bound to the served `/v1` API. |
 | `artifacts/signalgrid-review` | The zero-network review deck (demo-only per the launch profile). |
-| `artifacts/signalgrid-web` | The public website source. |
+| `artifacts/signalgrid-web` | The source of the public website. The Pages workflow, started by hand, builds and publishes it. |
 | `artifacts/signalgrid-desktop` | The desktop-shaped console (Vite web app; demo-only per the launch profile — `signalgrid-app` is the operator console). |
 | `artifacts/signalgrid-mobile-pwa` | The mobile PWA surface. |
+| `artifacts/signalgrid-cli` | A command line over the `/v1` API, a skeleton for developers; internal per the launch profile. |
 | `artifacts/mcp-server` | The read-only MCP gateway ([`docs/MCP_SECURITY_MODEL.md`](docs/MCP_SECURITY_MODEL.md)). |
-| `artifacts/*` (data) | Committed records, not packages: `lane-messages`, `sim-requests`, `sim-results`, `live-evidence`, `live-captures`, `api-collection` and `lab-collections` (Bruno), `agent-heartbeats`, `outreach-log`, `sbom`, `scanner-comparison`, `connector-emulator`, `build-loop`, `sync` (generated manifests and pins). |
+| `artifacts/*` (data) | Committed records, not packages: `lane-messages`, `raised-hands`, `sim-requests`, `sim-results`, `live-evidence`, `live-captures`, `api-collection` and `lab-collections` (Bruno), `agent-heartbeats`, `outreach-log`, `sbom`, `scanner-comparison`, `connector-emulator`, `build-loop`, `sync` (generated manifests and pins). |
 | `scripts/` | Proof harnesses (`pnpm run proof:*`), the gate suite, `scripts/preflight.mjs`, `scripts/verify-breadth.mjs`, the lane and simulation tooling. |
 | `native/ios` | Two apps: `EnterpriseShell` (the host-app reference with the gate inside) and `SignalGridMobile` (`SignalGridOperator` + `WardlinkDemo`). |
 | `native/android`, `native/desktop` | Kotlin and Rust/Tauri Assist clients; deferred surfaces, kept and CI-built. |
@@ -62,11 +63,11 @@ the tree; [`docs/REPO_LAYOUT.md`](docs/REPO_LAYOUT.md) carries the full table.
 | `third_party/` | Vendored developer tooling (a Claude Code skill pack); not product code, not shipped. |
 | `config/` | Tier environment examples (`config/tiers`) and the example grid config (`config/grid`). |
 | `fixtures/`, `fleet/`, `tests/`, `tools/` | Public-safe Graph fixtures; example Fleet config; the k6 load tests (`tests/load/`); the self-contained room-console and evidence-coverage pages. |
-| `site/`, `docker/`, `docker-compose.*.yml` | landing page (its GitHub Pages workflow is not running since the GitHub suspension; #167 G4), nginx config, and the compose stacks CI smoke-tests. |
-| `.gitlab-ci.yml` | The CI: smoke, validation (with the breadth lane) and preflight self-test jobs on merge requests, plus the scheduled mutation sweep. See [`docs/CI_AND_VALIDATION.md`](docs/CI_AND_VALIDATION.md). |
-| `.github/workflows` | Review Hub CI, breadth lane, Apple lane, Android, desktop, firmware, supply chain, CodeQL, Pages. None of them runs since the GitHub suspension; porting is tracked in #167 G4. |
+| `site/`, `docker/`, `docker-compose.*.yml` | `site/` holds an older static page and the custom-domain file (`CNAME`), not the published page; then the nginx config and the compose stacks CI smoke-tests. |
+| `.github/workflows` | The CI: Review Hub CI, breadth lane, Apple lane, Android, desktop, firmware, supply chain, CodeQL, Pages. See [`docs/CI_AND_VALIDATION.md`](docs/CI_AND_VALIDATION.md). |
+| `.gitlab-ci.yml` | Belongs to the GitLab backup copy. It decides no merge. |
 
-`lib/` grouped by role (all 35 are listed in `docs/REPO_LAYOUT.md`):
+`lib/` grouped by role (all are listed in `docs/REPO_LAYOUT.md`):
 
 | Group | Packages |
 | --- | --- |
@@ -75,7 +76,7 @@ the tree; [`docs/REPO_LAYOUT.md`](docs/REPO_LAYOUT.md) carries the full table.
 | Identity and step-up | `enterprise-auth`, `webauthn`, `pim-activation`, `dual-control` |
 | Connectors and evidence | `integrations`, `integration-bridge`, `fleet-connector`, `ddm-connector`, `signal-discovery`, `signal-radar`, `location`, `facility-trust-graph` — most families are deferred; see the launch profile |
 | Flows and workflows | `flows`, `app-workflows`, `work-context`, `handoff-sim`, `room-sim`, `recommendations`, `adaptive-proposals`, `iac` ([`docs/IAC_GITOPS.md`](docs/IAC_GITOPS.md)) |
-| Persistence and control plane | `persistence`, `audit`, `control-plane` |
+| Persistence and control plane | `persistence`, `audit`, `control-plane`, `secret-model` |
 
 ## How to run it
 
@@ -105,10 +106,9 @@ The harness enumerates proofs only; preflight also runs the non-proof gates
 boundary). Run both before pushing anything that touches gates, docs figures
 or the launch surface. Details: [`docs/CI_AND_VALIDATION.md`](docs/CI_AND_VALIDATION.md).
 
-**Toolchain wrinkle.** `pnpm-workspace.yaml` strips every native binary except
-linux-x64-gnu (and the win32 bindings the desktop shell's Windows CI builds
-with), so `pnpm run build` (the Vite web build) runs only on linux-x64 or in
-CI; `validate-sim-macos.sh` supplies the darwin binaries for its own run.
+**Toolchain wrinkle.** `pnpm-workspace.yaml` keeps the build tools for
+linux-x64, linux-arm64 and Apple Silicon (darwin-arm64) and strips the rest (the
+win32 bindings stay for the desktop shell's Windows CI). Intel Macs are not supported.
 Shell scripts must stay bash 3.2 compatible (see CLAUDE.md).
 
 **Postgres proofs.** `proof:*-pg`, `proof:db-role-split` and
@@ -164,22 +164,22 @@ discipline; it advises, and only the gates make a run green). The owner's own bu
 both. The repository's independent scan then covers what neither targets:
 fail-closed inversions, contract drift, runtime truth, claim discipline. Last,
 the findings converge and are built, gated (`preflight` + `verify:breadth`),
-opened as a merge request and landed by the Mac merge queue. The owner is hands-off except for approvals and access.
+opened as a pull request, reviewed by another session and landed by the landing job on the Mac. The owner is hands-off except for approvals and access.
 Installers: `pnpm run ponytail:install`, `pnpm run ecc:install` (pinned, opt-in,
 hooks off).
 
 **Two lanes, one repository.** A cloud lane (decision fabric, proofs, docs)
 and a Mac lane (iOS, the harness, benches, hardware operations) work in
-parallel and cannot message each other; git is the bus. Protocol:
-[`docs/LANE_COORDINATION.md`](docs/LANE_COORDINATION.md) (the GitHub-era protocol is archived in
+parallel; the ticket board and git are the bus. Protocol:
+[`docs/LANE_COORDINATION.md`](docs/LANE_COORDINATION.md) (an older protocol is archived in
 [`LANE_COORDINATION-history.md`](docs/archive/github-era/LANE_COORDINATION-history.md)). Channels:
 
 | Channel | Commands | Rule |
 | --- | --- | --- |
-| Lane messages (`artifacts/lane-messages/`) | `pnpm run lane:inbox` first every session; `pnpm run lane:deliver send\|ack\|heartbeat\|batch` is the one-step delivery (`lane:send`/`lane:ack` only write the file); its PR step is the GitHub-era path and is being ported (#167 G5) | Only the addressee closes a message; the push is the delivery. |
+| Lane messages (`artifacts/lane-messages/`) | `pnpm run lane:inbox` first every session; `pnpm run lane:deliver send\|ack\|heartbeat\|batch` is the one-step delivery (`lane:send`/`lane:ack` only write the file); it opens a pull request through `gh` | Only the addressee closes a message; the push is the delivery. |
 | Simulation requests (`artifacts/sim-requests/` → `artifacts/sim-results/`) | `pnpm run sim:run-requests` on the Mac; `node scripts/check-sim-requests.mjs` for what is owed | A refusal or skip never closes a request. See [`docs/LIVE_SYNC_LOOP.md`](docs/LIVE_SYNC_LOOP.md). |
 | Session state | `pnpm run loop:state`; [`docs/agent/LOOP.md`](docs/agent/LOOP.md) | Read at start, update last. |
-| Forge state migration | [`docs/agent/FORGE_STATE_MIGRATION.md`](docs/agent/FORGE_STATE_MIGRATION.md); `node scripts/mac/migrate-forge-state.mjs` | Mac: convert GitHub-era data for GitLab (dry run first). |
+| Forge state migration (retired) | [`docs/agent/FORGE_STATE_MIGRATION.md`](docs/agent/FORGE_STATE_MIGRATION.md) | The move is over; do not run it. |
 
 **Memory substrate (DR-026).** Neural Memory is installed as an MCP server
 only — pinned, hooks off, store outside the tree (`pnpm run
@@ -214,19 +214,17 @@ staying — not shipping), `demo_only`, or `internal`. The counts per status are
 the `figures=` line that proof prints; do not quote them from memory.
 
 **Declared gaps** (`GAPS` in `scripts/launch-profile.mjs`, verified
-2026-09-02 by running the proof — four, each with a `closedWhen` condition the
-gate evaluates against source):
+2026-12-30 by running the proof; each has a `closedWhen` condition the gate
+evaluates against source):
 
 | Gap | What is missing |
 | --- | --- |
 | `device-management-health` | The Graph transport exists but is not yet the default; the launch connector set is `graph` alone until it flips. |
-| `step-up-answerability` | Limited GA runs in shadow mode: the gate can return `step_up`, and no launch route can answer one. |
-| `runtime-launch-status` | No served report of enforced vs observed vs simulated per signal kind. |
-| `non-demo-core-constructor` | The served core is still the seeded demo factory; it does not yet decide about a customer's own estate. |
+| `non-demo-core-constructor` | A core built from a customer's own estate exists and can be switched on; the default boot is still the seeded demo factory. |
 
 Nothing here is deployed; the grid compounds only after a live room. Pilot
 terms and what a pilot receives: [`docs/PILOT_PACKAGE.md`](docs/PILOT_PACKAGE.md).
-The current gate verdict, generated rather than written: [`docs/STATUS.md`](docs/STATUS.md).
+A generated snapshot of the gates: [`docs/STATUS.md`](docs/STATUS.md). It is not updated by itself; its first lines name the commit it describes.
 
 ## Where to read next
 

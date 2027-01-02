@@ -28,12 +28,12 @@ in every `PURE_LIBS` switch. Verified 2026-09-04.
    <pkg>@<version> --filter …`; `pnpm install --lockfile-only`; commit; let
    `supply-chain.yml` confirm.
 4. **SAYS** `npm build`, `npm tsc`, `npm install typescript --save-dev`.
-   **BREAKS** `npm build` and `npm tsc` are not commands (npm 7 removed `npm build`), and
-   `pnpm run build` (vite/rolldown) runs ONLY on linux-x64 / CI — the overrides strip the
-   darwin bundler binaries on purpose.
+   **BREAKS** `npm build` and `npm tsc` are not commands (npm 7 removed `npm build`).
+   `pnpm run build` (vite/rolldown) runs on linux-x64, linux-arm64 and Apple Silicon; the
+   overrides strip every other platform's bundler binaries on purpose.
    **DO** locally: `pnpm run typecheck`, `pnpm run review:invariants`, the `proof:*` scripts,
-   `./validate-sim-macos.sh`, `node scripts/preflight.mjs`. Leave `build` to CI; do not "fix"
-   a web-build failure on the Mac.
+   `./validate-sim-macos.sh`, `node scripts/preflight.mjs`. The full `build` belongs in the cloud or in
+   CI; a failure on an Apple Silicon Mac is still a real one.
    Translation table: `npm install`/`npm ci` → `pnpm install --frozen-lockfile`; `npm run
    typecheck` → `pnpm run typecheck` (the `run` verb is the same for every script); `npx tsx
    file.ts` → `pnpm exec tsx file.ts` (`pnpm dlx` for a package not installed); `npm i -D

@@ -148,7 +148,8 @@ const PASSED = new Set(["success", "neutral", "skipped"]);
 
 /** The head's check runs, read once: the gating verdict, the names of every run not yet
  *  completed, and the names of every completed run that did not pass and that no newer run
- *  of the same name replaced. Each is null when the page could not be read in full. */
+ *  of the same name AND the same app replaced (two apps can use one name; they are separate
+ *  checks, and an unread app replaces nothing). Each is null when the page could not be read in full. */
 export function checksOf(runs) {
   if (!runs || !Array.isArray(runs.check_runs)) return { gating: null, checksPending: null, checksFailed: null };
   // A second page could hold a failing gating run, or a running one; an unread page is an
@@ -157,7 +158,7 @@ export function checksOf(runs) {
   const checksPending = runs.check_runs.filter((c) => c.status !== "completed").map((c) => String(c.name ?? "unnamed"));
   const checksFailed = runs.check_runs
     .filter((c) => c.status === "completed" && !PASSED.has(c.conclusion))
-    .filter((c) => !runs.check_runs.some((d) => d.name === c.name && d.id > c.id))
+    .filter((c) => !runs.check_runs.some((d) => d.name === c.name && Number.isSafeInteger(c.app?.id) && d.app?.id === c.app.id && d.id > c.id))
     .map((c) => String(c.name ?? "unnamed"));
   const mine = runs.check_runs.filter((c) => c.name === GATING);
   const gating = !mine.length ? "missing"
@@ -674,7 +675,7 @@ function selfTest() {
     const why = classify({ ...base, checksPending: ["CodeQL", "SBOM"] }).why;
     check("the wait names the checks that still run", why.includes("CodeQL") && why.includes("SBOM"));
     // checksOf names the completed runs that did not pass; a newer run of the same name replaces an older one.
-    const run = (id, name, status, conclusion = null) => ({ id, name, status, conclusion });
+    const run = (id, name, status, conclusion = null, app = { id: 15368 }) => ({ id, name, status, conclusion, app });
     const failedOf = (...check_runs) => checksOf({ total_count: check_runs.length, check_runs }).checksFailed;
     check("completed runs that did not pass are named; skipped and neutral pass",
       JSON.stringify(failedOf(run(1, "a", "completed", "failure"), run(2, "b", "completed", "skipped"), run(3, "c", "completed", "neutral"),
@@ -683,6 +684,12 @@ function selfTest() {
       JSON.stringify(failedOf(run(9, "a", "in_progress"), run(8, "a", "completed", "cancelled"))) === "[]");
     check("a failed run newer than the passing one stays a failure",
       JSON.stringify(failedOf(run(8, "a", "completed", "success"), run(9, "a", "completed", "failure"))) === '["a"]');
+    check("a newer run of the same name from ANOTHER app, or from an unread one, does not replace a failure",
+      JSON.stringify(failedOf(run(10, "lint", "completed", "failure", { id: 20 }), run(11, "lint", "completed", "success", { id: 21 }))) === '["lint"]'
+      && JSON.stringify(failedOf(run(10, "lint", "completed", "failure", null), run(11, "lint", "completed", "success", null))) === '["lint"]');
+    check("…so a blocked PR with that failure and a running check is a fix, not a wait", classify({ ...base, mergeableState: "blocked",
+      ...checksOf({ total_count: 4, check_runs: [run(1, GATING, "completed", "success"), run(10, "lint", "completed", "failure", { id: 20 }),
+        run(11, "lint", "completed", "success", { id: 21 }), run(12, "CodeQL", "in_progress")] }) }).action === "fix");
     check("an unread page leaves the failed list unread", checksOf(null).checksFailed === null
       && checksOf({ total_count: 2, check_runs: [run(1, "a", "completed", "success")] }).checksFailed === null);
   }

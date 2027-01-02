@@ -2370,6 +2370,45 @@ async function run() {
     }
   }
 
+  // ── evaluate names the RECORDED subject, not the requested one ─────────────
+  // Every ref the fixtures hold resolves to an identity with that same ref, so the
+  // check on the main server cannot tell a subject read back from the decision from
+  // one copied out of the request. This server's directory also answers to an alias:
+  // a preload makes the core's identity lookup of `alias.nurse` find nurse.compliant.
+  // The real route and the real core run; only the lookup key is changed.
+  {
+    const PORT6B = await freePort();
+    const BASE6B = `http://localhost:${PORT6B}/api`;
+    const aliasDirectory = `
+      const get = Map.prototype.get;
+      Map.prototype.get = function (key) {
+        return get.call(this, key === "tenant_northwind|alias.nurse" ? "tenant_northwind|nurse.compliant" : key);
+      };`;
+    const server6b = spawn("node", ["--import", `data:text/javascript,${encodeURIComponent(aliasDirectory)}`, serverEntry], {
+      env: { ...process.env, PORT: String(PORT6B), NODE_ENV: "production", LOG_LEVEL: "silent" },
+      stdio: ["ignore", "ignore", "inherit"],
+    });
+    try {
+      let ready6b = false;
+      const start6b = Date.now();
+      while (Date.now() - start6b < 15000) {
+        try { if ((await fetch(`${BASE6B}/healthz`)).ok) { ready6b = true; break; } } catch { /* not up yet */ }
+        await new Promise((r) => setTimeout(r, 250));
+      }
+      check("recorded subject: the server whose directory knows an alias becomes ready", ready6b === true);
+      const aliased = await fetch(`${BASE6B}/v1/decisions/evaluate`, {
+        method: "POST",
+        headers: { authorization: `Bearer ${KEYS.operator}`, "content-type": "application/json" },
+        body: JSON.stringify({ identityRef: "alias.nurse", deviceRef: "ipad-ward-01", workflowKey: "clinical-session" }),
+      });
+      const aliasedBody = await aliased.json().catch(() => null);
+      check("recorded subject: asked about an alias, evaluate names the identity the decision was recorded for",
+        aliased.status === 200 && aliasedBody?.decision?.subjectId === "nurse.compliant");
+    } finally {
+      server6b.kill("SIGTERM");
+    }
+  }
+
   // ── durable GET /v1/audit verifies the WHOLE chain (DR-025 item 3) ─────────
   // The route's durable branch used verifyLedger()'s capped first-10,000-row
   // read, so on a longer ledger chain.count froze at 10,000, chain.truncated

@@ -94,6 +94,24 @@ git fetch origin lane/merge-hold && git log -1 --format=%s FETCH_HEAD
 branch, reading, reviewing and commenting do not touch mainline and stay allowed in
 both windows.
 
+### Mainline when GitHub does not answer
+
+GitHub is the primary. GitLab holds an exact copy of mainline on the branch
+`standby/SignalGrid_Alpha`. A machine keeps only the checkouts it is using and
+fetches the rest:
+
+- `node scripts/mainline-source.mjs fetch` puts mainline into
+  `refs/signalgrid/mainline`. It asks GitHub first and takes the copy on GitLab
+  if GitHub fails for any reason. It says `CURRENT` only when GitHub confirmed
+  the commit, and `BACKUP` otherwise. An older backup never replaces a newer
+  mainline. When GitHub answers again, its mainline replaces the backup's.
+- `node scripts/mainline-source.mjs check` says whether the two copies are equal.
+- `node scripts/mainline-source.mjs copy` brings the copy up to GitHub. It never
+  forces, and it copies nothing unless GitHub confirmed mainline.
+
+Work from the backup may be built and tested. It lands only on GitHub, once
+GitHub answers again.
+
 ## Rules that survive from the GitHub era
 
 1. **Check before touching a shared surface.** These files serialize across lanes:

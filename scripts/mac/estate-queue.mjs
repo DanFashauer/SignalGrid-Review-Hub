@@ -2,7 +2,7 @@
 // estate-queue.mjs — the local brain's estate consumer: read every open PR, give each
 // ONE next action, and carry out only the two actions that cannot lose work.
 //
-//   node scripts/mac/estate-queue.mjs plan [--json]          # read-only; the queue
+//   node scripts/mac/estate-queue.mjs plan [--json]          # read-only on GitHub; the queue
 //   node scripts/mac/estate-queue.mjs execute [--max N] [--cursor-file F]
 //                                                            # act on at most N safe items (default 3),
 //                                                            # starting after the PR number kept in F
@@ -38,9 +38,15 @@
 //
 // Every executed action re-reads the PR first and acts only if the head sha and the
 // action are unchanged. Requires an authenticated `gh` (REST only, like gh-pr.mjs).
+//
+// THE MEMORY. One PR costs up to six calls, and GitHub's hourly limit is shared with every
+// landing. So the plan keeps what it read next to the attempt ledger (estate-memory.json).
+// Every pass asks fresh for the list, the tip of mainline and the checks of every PR, and
+// for the rest only when it can have changed (plannedPr). Only the plan uses the memory:
+// act() always reads GitHub fresh. Deleting the file is safe: the next run asks for all.
 
 import { spawnSync } from "node:child_process";
-import { readFileSync, writeFileSync, openSync, writeSync, fsyncSync, closeSync, mkdirSync, mkdtempSync, fstatSync, statSync, realpathSync, linkSync, symlinkSync } from "node:fs";
+import { readFileSync, writeFileSync, renameSync, rmSync, openSync, writeSync, fsyncSync, closeSync, mkdirSync, mkdtempSync, fstatSync, statSync, realpathSync, linkSync, symlinkSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { classifyDiff } from "../check-owner-gated-surfaces.mjs";
@@ -66,6 +72,8 @@ const NEVER_LAND = [
 /** A behind PR untouched this long is left alone: refreshing an abandoned branch every
  *  hour spends CI and never makes it landable. */
 const STALE_DAYS = 14;
+/** What was read for a PR is asked again after this long, whatever else is unchanged. */
+const MEMORY_MAX_AGE_MS = 6 * 3600 * 1000;
 
 /** One PR's facts → one action. Any missing fact is `unknown`, which never acts. */
 export function classify(pr) {
@@ -166,7 +174,7 @@ export function checksOf(runs) {
     : mine.every((c) => c.conclusion === "success") ? "success" : "failure";
   return { gating, checksPending, checksFailed };
 }
-const checksAt = (sha) => checksOf(tryGh([`repos/${REPO}/commits/${sha}/check-runs?per_page=100`]));
+const runsAt = (sha) => tryGh([`repos/${REPO}/commits/${sha}/check-runs?per_page=100`]);
 
 function unresolvedOf(number) {
   const t = tryGh([`repos/${REPO}/pulls/${number}/ccr/review_threads`]);
@@ -193,43 +201,126 @@ function workAgeDays(cmp) {
   return dates.length ? (Date.now() - Math.max(...dates)) / 86400000 : null;
 }
 
-export function readPr(number) {
+/** The facts that the list of open PRs carries too, so they are never remembered. */
+const listedFacts = (p) => ({
+  title: p.title,
+  user: p.user?.login ?? null,
+  draft: p.draft === true,
+  // REST returns auto_merge as an object when armed and null when not; a missing key is unread.
+  autoMerge: "auto_merge" in p ? p.auto_merge !== null : null,
+  labels: (p.labels ?? []).map((l) => l.name),
+  headRef: p.head.ref,
+  headSha: p.head.sha,
+});
+
+/** One PR, read from GitHub. The plan passes what it has just read or may still use for
+ *  this head (`runs`, `unresolvedThreads`, and `files` with their `mergeBase`); without it
+ *  everything is asked. The files of a PR are the difference from the merge base to the head,
+ *  so they count only while that base is the same: mainline can take in an earlier commit. */
+export function readPr(number, have = {}) {
   const p = tryGh([`repos/${REPO}/pulls/${number}`]);
   if (!p || p.state !== "open") return { number, state: p?.state ?? null };
+  if (have.headSha !== p.head.sha) have = {};
   const cmp = tryGh([`repos/${REPO}/compare/${BASE}...${p.head.sha}`]);
-  const files = tryGh([`repos/${REPO}/pulls/${number}/files?per_page=100`]);
+  const mergeBase = cmp?.merge_base_commit?.sha ?? null;
+  const keptFiles = have.files && mergeBase && have.mergeBase === mergeBase ? have.files : null;
+  const files = keptFiles ? null : tryGh([`repos/${REPO}/pulls/${number}/files?per_page=100`]);
   return {
     number,
     state: "open",
-    title: p.title,
-    user: p.user?.login ?? null,
-    draft: p.draft === true,
-    // REST returns auto_merge as an object when armed and null when not; a missing key is unread.
-    autoMerge: "auto_merge" in p ? p.auto_merge !== null : null,
-    labels: (p.labels ?? []).map((l) => l.name),
-    headRef: p.head.ref,
-    headSha: p.head.sha,
+    ...listedFacts(p),
     mergeableState: p.mergeable_state ?? null,
     compareStatus: cmp?.status ?? null,
-    ...checksAt(p.head.sha),
-    unresolvedThreads: unresolvedOf(number),
+    mergeBase,
+    ...checksOf(have.runs ?? runsAt(p.head.sha)),
+    unresolvedThreads: have.unresolvedThreads ?? unresolvedOf(number),
     ageDays: workAgeDays(cmp),
     // 100 files is the page; a PR with more is judged on the first page plus a sentinel
     // that classifyDiff treats as owner-gated, so a long diff can never read autonomous.
     // A rename is judged on BOTH paths: moving an owner-gated file away is touching it.
-    files: Array.isArray(files)
+    files: keptFiles ? keptFiles : Array.isArray(files)
       ? [...files.flatMap((f) => [f.filename, f.previous_filename].filter(Boolean)), ...(files.length >= 100 ? ["docs/DECISION_RECORDS.md"] : [])]
       : null,
   };
 }
 
+/** Every PR read before, by number. Missing, unreadable or foreign → nothing is remembered. */
+function readMemory(path) {
+  try {
+    const m = JSON.parse(readFileSync(path, "utf8"));
+    return m.memory === MEMORY_HEADER.memory && m.version === MEMORY_HEADER.version && m.repo === REPO && m.base === BASE && m.prs ? m.prs : {};
+  } catch { return {}; }
+}
+
+/** What is kept for one listed PR, or null. It counts only while the PR's `updated_at` and
+ *  head are the ones it was read under, for at most 6 hours. A part of another shape reads
+ *  as not read. */
+export function recall(kept, listed, now) {
+  try {
+    const age = now - kept.readAt;
+    if (!Number.isSafeInteger(kept.readAt) || !(age >= 0 && age <= MEMORY_MAX_AGE_MS)) return null;
+    if (!kept.updatedAt || kept.updatedAt !== listed.updated_at || kept.headSha !== listed.head.sha) return null;
+    return {
+      ...kept,
+      files: Array.isArray(kept.files) && kept.files.every((x) => typeof x === "string") ? kept.files : null,
+      unresolvedThreads: Number.isSafeInteger(kept.unresolvedThreads) && kept.unresolvedThreads >= 0 ? kept.unresolvedThreads : null,
+    };
+  } catch { return null; }
+}
+
+/** One PR for the plan: its facts and what to keep of them. Two things change without any
+ *  trace on the PR itself: mainline moves (then the comparison and mergeability are read
+ *  again, and the files if the merge base differs), and a check starts, ends or is started
+ *  again (then mergeability, which GitHub derives from the checks too, is read again). */
+function plannedPr(listed, entry, tip) {
+  const now = Date.now();
+  const number = listed.number;
+  const runs = runsAt(listed.head?.sha);
+  const checks = Array.isArray(runs?.check_runs) ? JSON.stringify(runs.check_runs.map((c) => [c.id, c.name, c.status, c.conclusion])) : null;
+  const kept = recall(entry, listed, now);
+  const same = kept && kept.files && kept.unresolvedThreads !== null && tip && kept.tip === tip && checks && kept.checks === checks
+    && typeof kept.mergeableState === "string" && kept.mergeableState !== "unknown"
+    && typeof kept.compareStatus === "string" && Number.isFinite(kept.workedAt);
+  const pr = same
+    ? { number, state: "open", ...listedFacts(listed), mergeableState: kept.mergeableState, compareStatus: kept.compareStatus, mergeBase: kept.mergeBase, ...checksOf(runs),
+      unresolvedThreads: kept.unresolvedThreads, ageDays: (now - kept.workedAt) / 86400000, files: kept.files }
+    : readPr(number, { headSha: listed.head?.sha, runs, files: kept?.files, mergeBase: kept?.mergeBase, unresolvedThreads: kept?.unresolvedThreads });
+  // The list, the tip and the checks were read first, so whatever changed since then no
+  // longer matches them in the next pass.
+  return { pr, keep: same ? entry : { updatedAt: listed.updated_at, headSha: pr.headSha, readAt: kept?.readAt ?? now, tip, checks,
+    mergeableState: pr.mergeableState, compareStatus: pr.compareStatus, mergeBase: pr.mergeBase, workedAt: Number.isFinite(pr.ageDays) ? now - pr.ageDays * 86400000 : null,
+    unresolvedThreads: pr.unresolvedThreads, files: pr.files } };
+}
+
+/** Replaced in one step, so a broken-off run leaves the old file. A failure costs only calls. */
+function writeMemory(path, prs) {
+  const tmp = `${path}.${process.pid}.tmp`;
+  try {
+    mkdirSync(dirname(path), { recursive: true });
+    writeFileSync(tmp, JSON.stringify({ ...MEMORY_HEADER, prs }) + "\n", { mode: 0o600 });
+    renameSync(tmp, path);
+  } catch (e) {
+    // `force` forgives only a missing file; no other cleanup error may cost the answer either.
+    try { rmSync(tmp, { force: true }); } catch {}
+    console.error(`WARN could not write ${path}: ${e.message}; the next run asks for every PR again`);
+  }
+}
+
 export function plan() {
   const open = gh([`repos/${REPO}/pulls?state=open&per_page=100&base=${BASE}`]);
   if (!Array.isArray(open) || open.length >= 100) throw new Error("open-PR list missing or at the 100 page cap; refusing a partial queue");
-  return open
-    .map((p) => p.number)
-    .sort((a, b) => a - b)
-    .map((n) => { const pr = readPr(n); return { ...pr, ...classify(pr) }; });
+  const tip = tryGh([`repos/${REPO}/git/ref/heads/${BASE}`])?.object?.sha ?? null;
+  const before = readMemory(MEMORY_PATH);
+  const after = {};
+  const items = open
+    .sort((a, b) => a.number - b.number)
+    .map((listed) => {
+      const { pr, keep } = plannedPr(listed, before[listed.number], tip);
+      after[listed.number] = keep;
+      return { ...pr, ...classify(pr) };
+    });
+  writeMemory(MEMORY_PATH, after);
+  return items;
 }
 
 /** The forge, as the executor sees it. Injectable so the self-test can lose responses
@@ -266,6 +357,8 @@ export const ghForge = {
  */
 export const LEDGER_PATH = process.env.SIGNALGRID_ESTATE_LEDGER
   ?? join(process.env.SIGNALGRID_STATE_DIR ?? join(homedir(), ".local", "state", "signalgrid"), "estate-attempts.jsonl");
+const MEMORY_PATH = join(dirname(LEDGER_PATH), "estate-memory.json");
+const MEMORY_HEADER = { memory: "estate-queue-facts", version: 1, repo: REPO, base: BASE };
 const LEDGER_HEADER = { ledger: "estate-queue-attempts", version: 1, repo: REPO };
 
 /** The ledger's identity: ONE file reached by ONE name. A hard link would give the same

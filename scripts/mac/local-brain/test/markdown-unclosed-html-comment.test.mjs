@@ -2157,8 +2157,9 @@ test('a long lazy title after a reference definition is judged in near-linear ti
   }
 });
 
-// The raise-hand check follows markdown-it itself, which since 14.3.3 also opens a declaration block on a small letter
-// (CommonMark 0.31.2 §4.6, type 4). maskNonProse follows GitHub's renderer, where `<!x` is prose (section 4 above).
+// markdown-it itself since 14.3.3 also opens a declaration block on a small letter (CommonMark 0.31.2 §4.6, type 4);
+// GitHub's renderer does not. The raise-hand check wants the markers shown in both readings. maskNonProse follows
+// GitHub's renderer, where `<!x` is prose (section 4 above).
 for (const [name, body, want] of [
   ['a small-letter declaration with no end hides the sentinel', `${HEADING}\n\n<!x\n\n${SENTINEL}\n`, false],
   ['a sentinel inside a small-letter declaration is hidden', `${HEADING}\n\n<!doctype\n${SENTINEL}\n>\n`, false],
@@ -2168,5 +2169,14 @@ for (const [name, body, want] of [
   test(`raise-hand check: ${name}`, () => {
     assert.equal(oracleCompliant(body, { HEADING, SENTINEL }), want, 'markdown-it itself reads it differently');
     assert.equal(isCompliant(body), want);
+  });
+}
+
+// Inside a small-letter declaration markdown-it does not read another opener; GitHub does, and hides what follows it.
+for (const [name, opener] of [['comment', '<!--'], ['script', '<script>'], ['code fence', '```']]) {
+  test(`raise-hand check: a ${name} opened inside a small-letter declaration still hides the sentinel`, () => {
+    const body = `${HEADING}\n\n<!x\n${opener}\n>\n\n${SENTINEL}\n`;
+    assert.equal(oracleCompliant(body, { HEADING, SENTINEL }), true, 'markdown-it alone shows it');
+    assert.equal(isCompliant(body), false);
   });
 }

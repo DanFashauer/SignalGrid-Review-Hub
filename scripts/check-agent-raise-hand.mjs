@@ -88,8 +88,14 @@ const T7 = /^(?:<[A-Za-z][A-Za-z0-9-]*(?:[ \t]+[A-Za-z_:][\w:.-]*(?:[ \t]*=[ \t]
 // HTML block types 2-5 (comment, processing instruction, declaration, CDATA): each ends only on the line
 // holding its terminator ("-->", "?>", ">", "]]>"), never at a blank line, and an unterminated one swallows
 // the rest of the document. Plain substring tests, not regexps: this models markdown-it, it is not a sanitizer.
-const OTHER_BLOCKS = [[/^<!--/, "-->"], [/^<\?/, "?>"], [/^<!\[CDATA\[/, "]]>"], [/^<![A-Za-z]/, ">"]];
-const otherBlock = (rest) => OTHER_BLOCKS.find(([re]) => re.test(rest));
+const OTHER_BLOCKS = [[/^<!--/, "-->"], [/^<\?/, "?>"], [/^<!\[CDATA\[/, "]]>"], [/^<![A-Z]/, ">"]];
+// `<!x` with a small letter: markdown-it@14.3.3 opens a declaration block on it, GitHub's renderer does not. Neither
+// reading is the strict one: such a block hides what stands in it, and also swallows an opener that would have hidden
+// what comes after it. So isCompliant reads the body both ways, and the markers count only when both show them.
+const SMALL_DECLARATION = [/^<![a-z]/, ">"];
+let smallDeclarations = false;
+const otherBlock = (rest) => OTHER_BLOCKS.find(([re]) => re.test(rest)) ??
+  (smallDeclarations && SMALL_DECLARATION[0].test(rest) ? SMALL_DECLARATION : undefined);
 const THEMATIC = /^([-*_])(?:[ \t]*\1){2,}[ \t]*$/;
 const SETEXT = /^(?:=+|-+)[ \t]*$/;
 const DELIM_ROW = /^\|?[ \t]*:?-+:?[ \t]*(?:\|[ \t]*:?-+:?[ \t]*)*\|?[ \t]*$/;
@@ -375,7 +381,12 @@ function visibleLines(body) {
 // top-level prose; text in the containers named above, fragments joined across a comment, and inline
 // code do not count. (Not "outside every container": see Limits.)
 export function isCompliant(body) {
-  const lines = visibleLines(body);
+  return [false, true].every((small) => {
+    smallDeclarations = small;
+    return showsMarkers(visibleLines(body));
+  });
+}
+function showsMarkers(lines) {
   return lines.some((l) => l.head && l.text.replace(/[ \t]+#+[ \t]*$/, "").trimEnd() === HEADING) &&
     lines.some((l) => l.text.includes(SENTINEL));
 }

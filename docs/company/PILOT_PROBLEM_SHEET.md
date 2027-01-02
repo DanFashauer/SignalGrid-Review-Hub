@@ -129,9 +129,8 @@ in the public repository, a public issue or a pull request.
   refreshed`. `status` can stay `healthy` after a failed read; on a fixture connector, a manual sync can move
   `lastSyncAt` without reading the source. Confirm `assurance.signalSource` is `live`. See the
   [mid-point check-in](PILOT_MIDPOINT_CHECKIN.md), Part A.
-- **What a stop loses, and how to save it first:** the [closing sheet](PILOT_CLOSING_SHEET.md), Part B. One part of it is out of
-  date: decisions from the two app-workflow routes are now saved too. The log goes only to the server's standard output,
-  so save it from there.
+- **What a stop loses, and how to save it first:** the [closing sheet](PILOT_CLOSING_SHEET.md), Part B. The log goes only to the
+  server's standard output, so save it from there.
 - **Replace the key an app uses to ask SignalGrid:** set the new value and restart. Do not use the `_NEXT` setting for a
   key that others may know: it keeps the old key valid beside the new one.
 - **The key to the customer's system:** only the customer can cancel it, in their own system. Changing our setting does

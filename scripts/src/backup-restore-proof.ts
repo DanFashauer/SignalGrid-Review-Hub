@@ -261,6 +261,11 @@ async function main() {
         "the parameter wins over a password in the userinfo",
         passwordOutOfUrl("postgres://sg:one@db/x?password=two").env.PGPASSWORD === "two",
       );
+      const empty = passwordOutOfUrl("postgres://sg:one@db/x?password=");
+      check(
+        "an empty password parameter leaves no password in the address and sets none",
+        empty.url === "postgres://sg@db/x" && empty.env.PGPASSWORD === process.env.PGPASSWORD,
+      );
 
       check("a password with service= is refused", refusesService("postgres://sg:made-up@db/x?service=s"));
       check(

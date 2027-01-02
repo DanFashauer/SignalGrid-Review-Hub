@@ -30,7 +30,11 @@ final class ActiveSessionLayoutTests: XCTestCase {
                         UITraitCollection(verticalSizeClass: .regular),
                         UITraitCollection(preferredContentSizeCategory: category),
                     ])
-                    let window = UIWindow(frame: CGRect(origin: .zero, size: display.size))
+                    // SwiftUI needs a window in the app's own scene to be fully on screen.
+                    let scene = try XCTUnwrap(UIApplication.shared.connectedScenes
+                        .compactMap { $0 as? UIWindowScene }.first)
+                    let window = UIWindow(windowScene: scene)
+                    window.frame = CGRect(origin: .zero, size: display.size)
                     let container = UIViewController()
                     window.rootViewController = container
                     window.isHidden = false
@@ -98,8 +102,15 @@ final class ActiveSessionLayoutTests: XCTestCase {
     /// without the element this throws, so the test cannot pass empty.
     @MainActor
     private func endSessionFrame(in root: UIView) throws -> CGRect {
-        let all = elements(below: root)
-        let matches = all.filter { identifier(of: $0) == endSession }
+        // SwiftUI may publish its elements a few run-loop turns after the layout.
+        var all: [NSObject] = []
+        var matches: [NSObject] = []
+        for _ in 0..<20 {
+            all = elements(below: root)
+            matches = all.filter { identifier(of: $0) == endSession }
+            if !matches.isEmpty { break }
+            RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.1))
+        }
         let button = try XCTUnwrap(matches.first, "No element \(endSession) among \(all.count): "
             + all.map { "\(type(of: $0)) \(identifier(of: $0) ?? "-")" }.joined(separator: ", "))
         let window = try XCTUnwrap(root.window)

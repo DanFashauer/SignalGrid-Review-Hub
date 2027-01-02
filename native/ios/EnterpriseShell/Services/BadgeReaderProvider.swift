@@ -345,6 +345,9 @@ final class KeyboardWedgeBadgeReaderProvider: BadgeReaderProvider {
     private func processBadgeData(_ data: String) {
         let trimmedBadge = data.trimmingCharacters(in: .whitespacesAndNewlines)
         
+        // An Enter with nothing before it is no badge, as in the other readers.
+        guard !trimmedBadge.isEmpty else { return }
+        
         guard trimmedBadge.count >= 4 else {
             delegate?.badgeReader(self, didFailWithError: BadgeReaderProviderError.invalidBadgeLength)
             return

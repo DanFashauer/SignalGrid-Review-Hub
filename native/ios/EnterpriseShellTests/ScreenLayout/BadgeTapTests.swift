@@ -34,6 +34,16 @@ final class BadgeTapTests: XCTestCase {
         manager.onBadgeScanned("04A3F291")
         try await expect("the badge was not taken") { self.manager.currentState == .badgeCaptured }
         XCTAssertEqual(manager.capturedBadgeId, "04A3F291")
+        XCTAssertEqual(manager.lastTapOutcome, "taken")
+    }
+
+    func testTapThatLeadsNowhereIsNotCalledTaken() async throws {
+        manager.transition(to: .enrolling)
+        try await expect("enrolling") { self.manager.currentState == .enrolling }
+        manager.handleBadgeTap("04A3F292")
+        XCTAssertEqual(manager.lastTapOutcome, "ignored")
+        try await Task.sleep(nanoseconds: 200_000_000)
+        XCTAssertEqual(manager.currentState, .enrolling)
     }
 
     func testRefusedBadgeShowsItsMessageOnTheOpenScreen() async throws {
@@ -51,6 +61,44 @@ final class BadgeTapTests: XCTestCase {
         manager.handleBadgeTap("")
         try await expect("no message on the screen") { screen.message != nil }
         XCTAssertEqual(manager.currentState, .lockedIdle)
+    }
+
+    /// The whole way of a keyboard reader: keys in, its own length check, its failure callback.
+    func testBadgeThatTheReaderCannotReadShowsItsMessage() async throws {
+        let reader = KeyboardWedgeBadgeReaderProvider()
+        reader.delegate = manager
+        reader.setup()
+        defer { reader.teardown() }
+        let screen = LockedIdleModel()
+
+        manager.onBadgeScanned("") // a known outcome to start from
+        try await expect("no first message") { screen.message != nil }
+        screen.message = nil
+        press(0x28, "\n")
+        try await Task.sleep(nanoseconds: 300_000_000)
+        XCTAssertNil(screen.message, "an Enter alone is no badge")
+
+        press(0x1E, "1")
+        press(0x28, "\n")
+        try await expect("no message on the screen") { screen.message != nil }
+        XCTAssertEqual(screen.message, SessionError.invalidBadgeFormat.localizedDescription)
+        XCTAssertEqual(manager.lastTapOutcome, "refused")
+        XCTAssertEqual(manager.currentState, .lockedIdle)
+    }
+
+    func testReaderThatLostItsConnectionIsNoRefusedBadge() async throws {
+        let screen = LockedIdleModel()
+        let reader = KeyboardWedgeBadgeReaderProvider()
+        manager.badgeReader(reader, didFailWithError: BadgeReaderProviderError.notConnected)
+        try await Task.sleep(nanoseconds: 300_000_000)
+        XCTAssertNil(screen.message)
+        manager.badgeReader(reader, didFailWithError: BadgeReaderError.invalidDataFormat)
+        try await expect("no message on the screen") { screen.message != nil }
+    }
+
+    private func press(_ key: UInt16, _ characters: String) {
+        NotificationCenter.default.post(name: .badgeReaderKeyboardInput, object: nil,
+                                        userInfo: ["keyCode": key, "characters": characters])
     }
 }
 #endif

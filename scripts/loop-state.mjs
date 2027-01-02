@@ -463,12 +463,12 @@ function judgeExpansions(inRepo, inListing, hub = HUB) {
   if (!inListing.ok) problems.push(failed(inListing, " where the listing is read"));
   const a = inRepo.ok ? String(inRepo.stdout).replace(/\n$/, "") : null, b = inListing.ok ? String(inListing.stdout).replace(/\n$/, "") : null; // as git printed it: a leading blank is part of the URL
   const sameHub = a !== null && b !== null && isHubUrl(a, hub) && isHubUrl(b, hub) && urlWithoutUserinfo(a) === urlWithoutUserinfo(b);
-  const disagreement = a !== null && b !== null && a !== b && !sameHub ? `git expands the Hub URL ${hub} to ${displayUrl(a) || "(nothing)"} in the repository but to ${displayUrl(b) || "(nothing)"} where the listing is read (an empty directory, the clean environment): a configuration that applies in only one of the two places (an includeIf, a gitdir or hasconfig test), so the listing is not asked for` : "";
+  const disagreement = a !== null && b !== null && a !== b && !sameHub ? `git expands the Hub URL ${displayUrl(hub)} to ${displayUrl(a) || "(nothing)"} in the repository but to ${displayUrl(b) || "(nothing)"} where the listing is read (an empty directory, the clean environment): a configuration that applies in only one of the two places (an includeIf, a gitdir or hasconfig test), so the listing is not asked for` : "";
   const classify = (expanded, where) => {
     // userinfo is never printed (a token-bearing insteadOf is common and legitimate), and a rewrite whose result is the Hub URL once the credentials are removed is no finding
     const shown = displayUrl(expanded);
     if (expanded === hub) { /* no rewrite */ }
-    else if (!isHubUrl(expanded, hub)) problems.push(`git configuration rewrites the Hub URL ${hub} to ${shown || "(nothing)"} (url.<base>.insteadOf${where}), so the listing would be read from there and not from the Hub`);
+    else if (!isHubUrl(expanded, hub)) problems.push(`git configuration rewrites the Hub URL ${displayUrl(hub)} to ${shown || "(nothing)"} (url.<base>.insteadOf${where}), so the listing would be read from there and not from the Hub`);
     else if (urlWithoutUserinfo(expanded) === urlWithoutUserinfo(hub) && parseGitUrl(expanded).scheme === parseGitUrl(hub).scheme) trusted.push("a url.<base>.insteadOf adds credentials to the Hub URL (not shown)");
     else trusted.push(`a url.<base>.insteadOf rewrites the Hub URL to ${shown} (same host and repository)`);
   };
@@ -615,7 +615,24 @@ function hubTransport(cwd = repo, hub = HUB) {
     }
     if (gp.bin === null && gp.shadows.length === 0) problems.push(`no git is behind a ${TRUSTED_ENTRY}, so no git was started here and nothing below could be read`);
   }
-  return { problems, trusted, note: trusted.length ? `trusted, not verified: ${trusted.join("; ")}` : "no proxy, CA or URL rewrite configured; direct" };
+  return { problems, trusted, note: transportNote(trusted) };
+}
+function transportNote(trusted) { return trusted.length ? `trusted, not verified: ${trusted.join("; ")}` : "no proxy, CA or URL rewrite configured; direct"; }
+// THE ADDRESS THE LISTING IS READ FROM. The primary is public and is read at its own address. The standby asks for a login that only origin's address has (an ssh key, a credential in the URL): over the plain https address
+// git answered "could not read Username" and the unpushed-work check never ran. So a checkout whose origin is exactly the standby is listed at origin's fetch address, and every other one at the address of its home. It is the
+// ADDRESS and never the remote's name: the listing stays in the isolated directory (see listHub), where nothing the repository configures applies. A read that fails is not tried again elsewhere: it is the failing row.
+function listingAddress(cwd = repo, hub = HUB) {
+  if (hub !== HUB_STANDBY) return hub;
+  const urls = originUrls(cwd);
+  return originIsHome(urls, hub) ? urls.fetch[0] : hub;
+}
+// The transport of that address AND of the home's own address: what is a finding for either stops the listing. Over ssh, ssh's own settings decide where the bytes go; they are not read here, so they are named as trusted.
+function listingTransport(cwd = repo, hub = HUB, address = hub) {
+  const own = hubTransport(cwd, address);
+  if (address === hub) return own;
+  const home = hubTransport(cwd, hub), ssh = parseGitUrl(address)?.scheme === "https" ? [] : ["ssh's own configuration, keys and known hosts (not read by this check)"];
+  const trusted = [...new Set([...home.trusted, ...own.trusted, ...ssh])];
+  return { problems: [...new Set([...home.problems, ...own.problems])], trusted, note: transportNote(trusted) };
 }
 // THE LISTING ITSELF. Every setting a repository can carry (a remote helper named by `remote.<Hub URL>.vcs`, a proxy, an insteadOf, core.sshCommand, an include) reaches `git ls-remote` through the repository
 // it runs in, and hubTransport can only name the shapes it knows. So the listing runs in a fresh empty directory (nothing above it may be a repository: GIT_CEILING_DIRECTORIES), where only the
@@ -652,7 +669,7 @@ function transportRow(scan, hub = HUB) {
   return {
     state: clean ? "ok" : "warn", what: "Review Hub transport", gated: false,
     // (the contract, stated: a proxy or a CA bundle that the environment's own configuration or command line sets is trusted and reported, not verified; only a switch that turns verification off is a finding)
-    detail: clean ? `listing read from ${hub}; ${scan.note}` : `listing read from ${hub} through a transport this check cannot verify; ${scan.note}; by design a proxy or CA bundle set by the environment's own configuration or command line (http.proxy, http.sslCAInfo, GIT_SSL_CAINFO, SSL_CERT_FILE) is trusted, not verified`,
+    detail: clean ? `listing read from ${displayUrl(hub)}; ${scan.note}` : `listing read from ${displayUrl(hub)} through a transport this check cannot verify; ${scan.note}; by design a proxy or CA bundle set by the environment's own configuration or command line (http.proxy, http.sslCAInfo, GIT_SSL_CAINFO, SSL_CERT_FILE) is trusted, not verified`,
   };
 }
 // IS THIS URL THE HUB: decided by PARSING, never by a pattern over the string. A regex that strips "userinfo" read `https://evil.example?x=@github.com/<Hub>.git` as the Hub (its real host is
@@ -869,20 +886,21 @@ let hubBranches = [];
 const hubSha = new Map();
 let hubListed = false;
 const liveHub = hubFor(repo);
-const hubScan = hubTransport(repo, liveHub);
+const liveAddress = listingAddress(repo, liveHub);
+const hubScan = listingTransport(repo, liveHub, liveAddress);
 const hubUrlTrouble = hubScan.problems.join("; ");
 if (hubUrlTrouble) {
   // not listed at all: a listing read from somewhere that is not the Hub is worse than none
   add("fail", "Review Hub URL", `${hubUrlTrouble} — the unpushed-work check did NOT run; unknown is not clean${hubScan.trusted.length ? ` (${hubScan.note})` : ""}`);
 } else try {
   // through gitRun like every other git here (the guarded environment, `-C <repo>`), never a bare spawn that reads GIT_DIR from the caller
-  const ls = listHub(liveHub);
+  const ls = listHub(liveAddress);
   if (!ls.ok) throw new Error(listFailReason(ls));
   const heads = String(ls.stdout).split("\n").filter(Boolean).map((l) => l.split(/\s+/)).filter((p) => p[1] && p[1].startsWith("refs/heads/"));
   for (const [sha, ref] of heads) hubSha.set(ref.slice("refs/heads/".length), sha);
   hubBranches = [...hubSha.keys()];
   hubListed = true;
-  { const tr = transportRow(hubScan, liveHub); add(tr.state, tr.what, tr.detail, tr.gated); }
+  { const tr = transportRow(hubScan, liveAddress); add(tr.state, tr.what, tr.detail, tr.gated); }
 } catch (e) {
   // FAIL, not warn. An unreachable Hub means the unpushed-work check below did
   // not run, and "the check that would have caught the lost week did not run"
@@ -2098,7 +2116,7 @@ if (hubBranches.length && listing.ok) {
     }
   }
   const streams = localBranches.filter((b) => b.startsWith("stream/") && !ephemeral.includes(b) && !hubBranches.includes(b));
-  for (const r of branchSeamRows({ listing, hubBranches, hubShaMap: hubSha, ephemeral, scratchExcluded: scratch.excluded, streams, anchor: ms.anchor, reread: (b) => rereadHubTip(b, liveHub) })) {
+  for (const r of branchSeamRows({ listing, hubBranches, hubShaMap: hubSha, ephemeral, scratchExcluded: scratch.excluded, streams, anchor: ms.anchor, reread: (b) => rereadHubTip(b, liveAddress) })) {
     add(r.state, r.what, r.detail, r.gated);
   }
 }

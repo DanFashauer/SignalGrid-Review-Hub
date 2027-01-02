@@ -1,0 +1,107 @@
+// The loop check in a checkout whose origin is the standby copy: the branches are listed through origin's own address, which has the login, and a standby that does not answer stays a failing row.
+//   node --test scripts/lib/loop-state.test.mjs
+// Each case runs a copy of the whole script in a throwaway checkout. No case reaches the network: a stand-in `ssh` serves a local bare repository, and a stand-in `git` answers or refuses every listing over https.
+import test from "node:test";
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { delimiter, dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import { scratchGitEnv, scratchGitOk } from "./scratch-git.mjs";
+
+const SCRIPT = readFileSync(resolve(dirname(fileURLToPath(import.meta.url)), "..", "loop-state.mjs"), "utf8");
+const REPO_PATH = "DanFashauer/SignalGrid-Review-Hub.git";
+const STANDBY_HTTPS = `https://gitlab.com/${REPO_PATH}`;
+const STANDBY_SSH = `git@gitlab.com:${REPO_PATH}`;
+const PRIMARY_HTTPS = `https://github.com/${REPO_PATH}`;
+const PRIMARY_SSH = `git@github.com:${REPO_PATH}`;
+const REAL_GIT = spawnSync("sh", ["-c", "command -v git"], { encoding: "utf8" }).stdout.trim();
+
+// A checkout with one commit on `main` that the Hub also has, plus an unpushed branch when asked for. Returns the finished run and what each stand-in was asked for.
+function run(t, origin, { ssh = "serves", https = "refuses", unpushed = false } = {}) {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), "loop-state-standby-")));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const work = join(root, "work"), hub = join(root, "hub.git"), bin = join(root, "bin"), sshLog = join(root, "ssh.log"), httpsLog = join(root, "https.log"), globalConfig = join(root, "gitconfig");
+  for (const dir of [bin, join(work, "scripts"), join(work, "docs")]) mkdirSync(dir, { recursive: true });
+  for (const file of [sshLog, httpsLog, globalConfig]) writeFileSync(file, "");
+  writeFileSync(join(work, "scripts", "loop-state.mjs"), SCRIPT);
+  writeFileSync(join(work, "docs", "PURPOSE.md"), "fixture\n");
+  const env = { GIT_CONFIG_GLOBAL: globalConfig, GIT_CONFIG_NOSYSTEM: "1" };
+  const git = (...args) => scratchGitOk(work, args, { env });
+  git("init", "-q");
+  git("checkout", "-q", "-B", "main");
+  git("add", "-A");
+  git("commit", "-q", "-m", "base");
+  scratchGitOk(root, ["clone", "-q", "--bare", work, hub], { env });
+  git("remote", "add", "origin", origin);
+  if (unpushed) {
+    git("checkout", "-q", "-b", "only-here");
+    writeFileSync(join(work, "new.txt"), "new\n");
+    git("add", "-A");
+    git("commit", "-q", "-m", "work the standby never saw");
+  }
+  writeFileSync(join(bin, "ssh"), ssh === "serves"
+    ? `#!/bin/sh\nprintf '%s\\n' "$*" >> '${sshLog}'\nexec '${REAL_GIT}' upload-pack '${hub}'\n`
+    : `#!/bin/sh\nprintf '%s\\n' "$*" >> '${sshLog}'\necho 'Permission denied (publickey).' >&2\nexit 255\n`, { mode: 0o755 });
+  const overHttps = https === "serves"
+    ? `exec '${REAL_GIT}' -C '${hub}' for-each-ref --format='%(objectname)%09%(refname)' refs/heads`
+    : "echo \"fatal: could not read Username for 'https://gitlab.com': terminal prompts disabled\" >&2; exit 128";
+  writeFileSync(join(bin, "git"), `#!/bin/sh
+heads=
+for a in "$@"; do
+  case "$a" in
+    --heads) heads=1 ;;
+    https://*) if [ -n "$heads" ]; then printf '%s\\n' "$a" >> '${httpsLog}'; ${overHttps}; fi ;;
+  esac
+done
+exec '${REAL_GIT}' "$@"
+`, { mode: 0o755 });
+  const childEnv = scratchGitEnv(process.env, { ...env, PATH: `${bin}${delimiter}${process.env.PATH}` });
+  for (const k of ["HTTPS_PROXY", "https_proxy", "ALL_PROXY", "all_proxy"]) delete childEnv[k];
+  const r = spawnSync(process.execPath, [join(work, "scripts", "loop-state.mjs")], { cwd: work, env: childEnv, encoding: "utf8", timeout: 60000 });
+  assert.equal(r.error, undefined);
+  const lines = (file) => readFileSync(file, "utf8").split("\n").filter(Boolean);
+  return { status: r.status, out: r.stdout.replace(/\x1b\[\d*m/g, ""), sshCalls: lines(sshLog), httpsCalls: lines(httpsLog) };
+}
+
+test("a standby origin that answers over ssh is listed through that origin, and the unpushed-work check runs", (t) => {
+  const clean = run(t, STANDBY_SSH);
+  assert.equal(clean.sshCalls.length, 1, clean.out);
+  assert.match(clean.sshCalls[0], /git@gitlab\.com git-upload-pack/);
+  assert.deepEqual(clean.httpsCalls, []);
+  assert.match(clean.out, /all present on the Review Hub/);
+  assert.match(clean.out, /! Review Hub transport .*ssh's own configuration, keys and known hosts \(not read by this check\)/);
+  assert.equal(clean.status, 0, clean.out);
+
+  const ahead = run(t, STANDBY_SSH, { unpushed: true });
+  assert.match(ahead.out, /✗ .*not on the Review Hub.*only-here/);
+  assert.equal(ahead.status, 1, ahead.out);
+});
+
+test("a standby origin that does not answer is a failing row, and no other address is asked instead", (t) => {
+  const r = run(t, STANDBY_SSH, { ssh: "refuses", https: "serves" });
+  assert.equal(r.sshCalls.length, 1, r.out);
+  assert.deepEqual(r.httpsCalls, []);
+  assert.match(r.out, /✗ Review Hub reachable .*the unpushed-work check did NOT run; unknown is not clean/);
+  assert.doesNotMatch(r.out, /all present on the Review Hub/);
+  assert.equal(r.status, 1, r.out);
+});
+
+test("a login in the standby origin's https address is used for the listing and never printed", (t) => {
+  const login = "fixture-value", address = STANDBY_HTTPS.replace("https://", `https://reader:${login}@`);
+  for (const https of ["serves", "refuses"]) {
+    const r = run(t, address, { https });
+    assert.deepEqual(r.httpsCalls, [address], r.out);
+    assert.equal(r.out.includes(login), false, r.out);
+    assert.equal(r.status, https === "serves" ? 0 : 1, r.out);
+  }
+});
+
+test("every other checkout is listed at the plain address of its home, as before", (t) => {
+  for (const [origin, address] of [[STANDBY_HTTPS, STANDBY_HTTPS], [PRIMARY_HTTPS, PRIMARY_HTTPS], [PRIMARY_SSH, PRIMARY_HTTPS]]) {
+    const r = run(t, origin, { https: "serves" });
+    assert.deepEqual([r.httpsCalls, r.sshCalls], [[address], []], r.out);
+    assert.equal(r.status, 0, r.out);
+  }
+});

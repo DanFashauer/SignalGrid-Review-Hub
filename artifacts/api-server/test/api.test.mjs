@@ -2668,6 +2668,18 @@ async function run() {
         JSON.stringify(startRow?.ledgerRecord?.meta?.reasonCodes) === JSON.stringify(startedFBody.decision.reasonCodes) &&
         typeof startedFBody?.decision?.evidenceSnapshotId === "string" &&
         startRow?.ledgerRecord?.meta?.evidenceSnapshotId === startedFBody.decision.evidenceSnapshotId);
+      const replacementF = await fetch(`http://localhost:${PORT7F}/api/v1/sessions/start`, {
+        method: "POST",
+        headers: { authorization: `Bearer ${KEYS.operator}`, "content-type": "application/json" },
+        body: JSON.stringify({ identityRef: "nurse.compliant", deviceRef: "ipad-ward-01", workflowKey: "clinical-session" }),
+      });
+      const replacementFBody = await replacementF.json();
+      const replacedAuditF = await (await getAudit(PORT7F)).json();
+      const replacementRow = (replacedAuditF.events ?? []).find((e) => e.type === "session.end" && e.subject === startedFBody?.session?.id);
+      check("session replacement audit: allowed sign-in ends its predecessor with a reason and the new session ID",
+        startedFBody?.decision?.outcome === "allow" && replacementF.status === 200 && replacementFBody?.decision?.outcome === "allow" &&
+        replacementRow?.ledgerRecord?.meta?.reason === "superseded_by_new_sign_in" &&
+        replacementRow?.ledgerRecord?.meta?.replacementSessionId === replacementFBody?.session?.id);
 
       for (const [identityRef, deviceRef, outcome] of [
         ["nurse.compliant", "ipad-ward-01", "allow"],
@@ -2890,6 +2902,25 @@ async function run() {
       crossTenant.status === 200 &&
       crossTenantJson?.decision?.decisionId !== firstJson?.decision?.decisionId &&
       crossTenant.headers.get("idempotency-replay") === null);
+  }
+
+  // An allowed replacement is scoped to this device. Non-allow decisions and
+  // unfinished requests retain their existing response behavior and end nothing.
+  {
+    const startBody = { identityRef: "nurse.compliant", deviceRef: "ipad-ward-01", workflowKey: "clinical-session" };
+    const first = await req("POST", "/v1/sessions/start", { token: KEYS.operator, body: startBody });
+    const second = await req("POST", "/v1/sessions/start", { token: KEYS.operator, body: startBody });
+    const prior = await req("GET", `/v1/sessions/${first.json?.session?.id}`, { token: KEYS.operator });
+    const current = await req("GET", `/v1/sessions/${second.json?.session?.id}`, { token: KEYS.operator });
+    check("session replacement: two allowed starts leave the first ended and the second active",
+      first.json?.decision?.outcome === "allow" && second.json?.decision?.outcome === "allow" && prior.json?.session?.status === "ended" && current.json?.session?.status === "active");
+    check("session replacement: the prior decision remains unchanged", prior.json?.session?.decisionId === first.json?.decision?.decisionId);
+    const nonAllow = await req("POST", "/v1/sessions/start", { token: KEYS.operator, body: { ...startBody, identityRef: "nurse.disabled" } });
+    const afterNonAllow = await req("GET", `/v1/sessions/${second.json?.session?.id}`, { token: KEYS.operator });
+    check("session replacement: a non-allow start leaves the allowed predecessor active", nonAllow.status === 200 && nonAllow.json?.decision?.outcome === "deny" && nonAllow.json?.session?.status === "ended" && afterNonAllow.json?.session?.status === "active");
+    const unfinished = await req("POST", "/v1/sessions/start", { token: KEYS.operator, body: { ...startBody, workflowKey: "unknown-workflow" } });
+    const afterUnfinished = await req("GET", `/v1/sessions/${second.json?.session?.id}`, { token: KEYS.operator });
+    check("session replacement: an unfinished request ends nothing", unfinished.status >= 400 && afterUnfinished.json?.session?.status === "active");
   }
 
   // ── session lifecycle ───────────────────────────────────────────────────

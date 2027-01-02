@@ -168,6 +168,41 @@ async function main() {
   const rows = await admin.query("SELECT count(*)::int AS n FROM sessions WHERE tenant_id = 'tenant_northwind'");
   check(`concurrency: ${N} parallel session starts all persist`, rows.rows[0].n === N);
 
+  // Independent pools contend on the same tenant/device, including an empty device.
+  const replacement = { ...mk("replace_pg_old", "replace_pg_tenant", 900), deviceRef: "replace-device" };
+  await store.start(replacement);
+  await store.start({ ...replacement, id: "replace_pg_other_device", deviceRef: "other-device" });
+  await store.start({ ...replacement, id: "replace_pg_other_tenant", tenantId: "other-tenant" });
+  const replacementNew = { ...replacement, id: "replace_pg_new", identityRef: "next-worker" };
+  const endedIds = await store2.start(replacementNew, { replaceActive: true });
+  check("PG replacement: reports exactly the ended ID for audit", JSON.stringify(endedIds) === JSON.stringify([replacement.id]));
+  const oldRead = await store.get(replacement.tenantId, replacement.id, T0);
+  check("PG replacement: allowed start ends prior session", oldRead?.status === "ended");
+  check("PG replacement: the old record's other fields stay intact", JSON.stringify(oldRead) === JSON.stringify({ ...replacement, status: "ended" }));
+  check("PG replacement: another device stays active", (await store.get(replacement.tenantId, "replace_pg_other_device", T0))?.status === "active");
+  check("PG replacement: another tenant stays active", (await store.get("other-tenant", "replace_pg_other_tenant", T0))?.status === "active");
+  for (const outcome of ["deny", "restrict", "step_up"] as const) {
+    await store.start({ ...replacement, id: `replace_pg_${outcome}`, outcome }, { replaceActive: true });
+    check(`PG replacement: ${outcome} leaves prior allow alone`, (await store2.get(replacement.tenantId, replacementNew.id, T0))?.status === "active");
+  }
+  const retryIds = await store.start(replacement, { replaceActive: true });
+  check("PG replacement: a duplicate ID leaves the current session alone", retryIds?.length === 0 && (await store2.get(replacement.tenantId, replacementNew.id, T0))?.status === "active");
+  let insertFailed = false;
+  try { await store.start({ ...replacement, id: "replace_pg_bad", expiresAt: "invalid" }, { replaceActive: true }); }
+  catch { insertFailed = true; }
+  check("PG replacement: an unfinished insert ends nothing", insertFailed && (await store2.get(replacement.tenantId, replacementNew.id, T0))?.status === "active");
+  await admin.query("ALTER TABLE public.sessions ADD CONSTRAINT replacement_rollback_test CHECK (id <> 'replace_pg_new' OR status = 'active')");
+  let updateFailed = false;
+  try { await store.start({ ...replacement, id: "replace_pg_rolled_back" }, { replaceActive: true }); }
+  catch { updateFailed = true; }
+  await admin.query("ALTER TABLE public.sessions DROP CONSTRAINT replacement_rollback_test");
+  check("PG replacement: a failed end rolls the new insert back", updateFailed && (await store.get(replacement.tenantId, "replace_pg_rolled_back", T0)) === null && (await store.get(replacement.tenantId, replacementNew.id, T0))?.status === "active");
+  const parallel = Array.from({ length: 20 }, (_, i) => ({ ...replacement, id: `replace_pg_parallel_${i}`, deviceRef: "initially-empty-device" }));
+  await Promise.all(parallel.map((session, i) => (i % 2 ? store : store2).start(session, { replaceActive: true })));
+  const parallelRows = await admin.query("SELECT status FROM ONLY public.sessions WHERE tenant_id = $1 AND device_ref = $2", [replacement.tenantId, "initially-empty-device"]);
+  check("PG replacement: independent pools leave one active session", parallelRows.rows.filter((row: any) => row.status === "active").length === 1);
+  check("PG replacement: every concurrent record remains", parallelRows.rows.length === parallel.length);
+
   // ── INHERITANCE: a child row planted AFTER the ping is not part of the store ───
   await admin.query("CREATE TABLE public.rv_schild () INHERITS (public.sessions)");
   await admin.query(

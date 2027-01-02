@@ -53,7 +53,22 @@ async function query(sqlIn, params = []) {
   if (sql.startsWith("CREATE TABLE IF NOT EXISTS public.audit_ledger")) return result([]);
   if (sql.startsWith("CREATE TABLE IF NOT EXISTS public.sessions")) return result([]);
   if (sql.includes("FROM information_schema.columns") && sql.includes("table_name = 'sessions'")) return result(SESSION_COLUMNS.map((column_name) => ({ column_name })));
-  if (sql.startsWith("INSERT INTO public.sessions")) { sessions.push(params); return result([]); }
+  if (sql.startsWith("INSERT INTO public.sessions")) {
+    if (sessions.some((row) => row[0] === params[0])) return result([]);
+    sessions.push([...params]);
+    return result([{ id: params[0] }]);
+  }
+  if (sql === "SELECT pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended($1, 0))") return result([]);
+  if (sql === "UPDATE ONLY public.sessions SET status = 'ended' WHERE tenant_id = $1 AND device_ref = $2 AND status = 'active' AND id <> $3 RETURNING id") {
+    const ended = [];
+    for (const row of sessions) {
+      if (row[1] === params[0] && row[3] === params[1] && row[5] === "active" && row[0] !== params[2]) {
+        row[5] = "ended";
+        ended.push({ id: row[0] });
+      }
+    }
+    return result(ended);
+  }
   if (sql.startsWith("CREATE TABLE IF NOT EXISTS public.decisions")) return result([]);
   if (sql === "SELECT column_name FROM information_schema.columns WHERE table_schema = 'public' AND table_name = $1" && DECISION_COLUMNS[params[0]]) {
     return result(DECISION_COLUMNS[params[0]].map((column_name) => ({ column_name })));

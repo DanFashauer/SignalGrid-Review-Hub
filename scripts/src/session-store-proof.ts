@@ -132,6 +132,52 @@ async function main() {
   // ── missing session ─────────────────────────────────────────────────────────
   check("get on an unknown id returns null", (await store.get("tenant_northwind", "nope", T0)) === null);
 
+  // A successful replacement belongs to the device, not to the person.
+  const replacement = new InMemorySessionStore();
+  const old = mk("replace_old", "replace_tenant", 900);
+  const otherDevice = { ...old, id: "replace_other_device", deviceRef: "other-device" };
+  const otherTenant = { ...old, id: "replace_other_tenant", tenantId: "other-tenant" };
+  await replacement.start(old);
+  await replacement.start(otherDevice);
+  await replacement.start(otherTenant);
+  const newSession = { ...old, id: "replace_new", identityRef: "next-worker" };
+  const endedIds = await replacement.start(newSession, { replaceActive: true });
+  check("replacement: reports exactly the ended ID for audit", JSON.stringify(endedIds) === JSON.stringify([old.id]));
+  const oldRead = await replacement.get(old.tenantId, old.id, T0);
+  check("replacement: an allowed sign-in ends the prior same-device session", oldRead?.status === "ended");
+  check("replacement: ending keeps every other field", JSON.stringify(oldRead) === JSON.stringify({ ...old, status: "ended" }));
+  check("replacement: the new session is active", (await replacement.get(old.tenantId, newSession.id, T0))?.status === "active");
+  check("replacement: the same person's other device stays active", (await replacement.get(old.tenantId, otherDevice.id, T0))?.status === "active");
+  check("replacement: another tenant's same device stays active", (await replacement.get(otherTenant.tenantId, otherTenant.id, T0))?.status === "active");
+  for (const outcome of ["deny", "restrict", "step_up"] as const) {
+    await replacement.start({ ...old, id: `replace_${outcome}`, outcome }, { replaceActive: true });
+    check(`replacement: ${outcome} leaves the allowed session active`, (await replacement.get(old.tenantId, newSession.id, T0))?.status === "active");
+  }
+  const beforeRetry = await replacement.get(old.tenantId, newSession.id, T0);
+  const retried = await replacement.start(old, { replaceActive: true });
+  check("replacement: retrying an old ID ends nothing", retried?.length === 0 && JSON.stringify(await replacement.get(old.tenantId, newSession.id, T0)) === JSON.stringify(beforeRetry));
+  const closed = await replacement.start({ ...old, id: "replace_already_ended", status: "ended" }, { replaceActive: true });
+  check("replacement: an already-ended record ends nothing", closed?.length === 0 && (await replacement.get(old.tenantId, newSession.id, T0))?.status === "active");
+  const nextSession = { ...old, id: "replace_latest" };
+  const realReplacementGet = replacement.get.bind(replacement);
+  let replacedInWindow = false;
+  replacement.get = async (t, id, now) => {
+    const current = await realReplacementGet(t, id, now);
+    if (!replacedInWindow && id === newSession.id) {
+      replacedInWindow = true;
+      await replacement.start(nextSession, { replaceActive: true });
+    }
+    return current;
+  };
+  check("replacement: a pending refresh cannot revive the ended predecessor", (await replacement.refresh(old.tenantId, newSession.id, 900, T0)) === null && replacedInWindow);
+  replacement.get = realReplacementGet;
+  const simultaneous = new InMemorySessionStore();
+  const starts = Array.from({ length: 20 }, (_, i) => ({ ...old, id: `replace_parallel_${i}` }));
+  await Promise.all(starts.map((session) => simultaneous.start(session, { replaceActive: true })));
+  const simultaneousRows = await Promise.all(starts.map((session) => simultaneous.get(old.tenantId, session.id, T0)));
+  check("replacement: simultaneous allows leave exactly one active session", simultaneousRows.filter((row) => row?.status === "active").length === 1);
+  check("replacement: all simultaneous records are retained", simultaneousRows.every(Boolean));
+
   // ── DATABASE_URL reading (BUILD_BACKLOG "Empty/whitespace DATABASE_URL") ────
   // Unset and "" stay the supported off mode; surrounding whitespace is trimmed;
   // a set-but-blank value is REFUSED rather than read as "off" (which would let a

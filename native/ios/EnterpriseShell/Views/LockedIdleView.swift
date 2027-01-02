@@ -1,3 +1,4 @@
+import Combine
 import SwiftUI
 import UIKit
 import ExternalAccessory
@@ -197,6 +198,7 @@ final class LockedIdleModel: ObservableObject {
     @Published var wedgeArmToken: Int = 0
 
     private var observers: [NSObjectProtocol] = []
+    private var refusedBadges: AnyCancellable?
     private var hideMessageWork: DispatchWorkItem?
 
     #if targetEnvironment(simulator)
@@ -206,6 +208,18 @@ final class LockedIdleModel: ObservableObject {
 
     init() {
         let nc = NotificationCenter.default
+        // A refused badge changes no state, so nothing else would tell the person in front of
+        // this screen. Other errors keep to the state change that carries them.
+        refusedBadges = SessionStateManager.shared.$lastError
+            .dropFirst()
+            .filter { error in
+                switch error as? SessionError {
+                case .invalidBadgeFormat, .rateLimited: return true
+                default: return false
+                }
+            }
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in self?.checkForLastError() }
         observers.append(nc.addObserver(forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
             // The holder may have flipped the Settings toggle and come back.
             self?.refresh()

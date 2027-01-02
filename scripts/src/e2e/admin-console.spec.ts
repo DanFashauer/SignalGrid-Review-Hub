@@ -51,7 +51,7 @@ test("dashboard renders the deterministic fixture telemetry", async ({ page }) =
   // to /overview. Same page, same assertions — only the route follows the move.
   await page.goto(`${BASE}/overview`, { waitUntil: "domcontentloaded" });
 
-  await expect(page).toHaveTitle("SignalGrid — Operator Dashboard");
+  await expect(page).toHaveTitle("Overview — SignalGrid");
   await expect(page.getByRole("heading", { name: "Overview" })).toBeVisible();
   // The fixture provenance label — the dashboard says what its numbers are.
   await expect(page.getByText("24H SYSTEM TELEMETRY (FIXTURE)")).toBeVisible();

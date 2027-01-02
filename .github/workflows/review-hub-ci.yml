@@ -87,10 +87,10 @@ jobs:
           version: 10.28.1
           run_install: false
 
-      - name: Setup Node 22
+      - name: Setup Node 24
         uses: actions/setup-node@v7
         with:
-          node-version: 22
+          node-version: 24
           cache: pnpm
 
       - name: Install dependencies
@@ -1481,10 +1481,10 @@ jobs:
         with:
           version: 10.28.1
           run_install: false
-      - name: Setup Node 22
+      - name: Setup Node 24
         uses: actions/setup-node@v7
         with:
-          node-version: 22
+          node-version: 24
           cache: pnpm
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
@@ -1534,10 +1534,10 @@ jobs:
         with:
           version: 10.28.1
           run_install: false
-      - name: Setup Node 22
+      - name: Setup Node 24
         uses: actions/setup-node@v7
         with:
-          node-version: 22
+          node-version: 24
           cache: pnpm
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
@@ -1678,10 +1678,10 @@ jobs:
           version: 10.28.1
           run_install: false
 
-      - name: Setup Node 22
+      - name: Setup Node 24
         uses: actions/setup-node@v7
         with:
-          node-version: 22
+          node-version: 24
           cache: pnpm
 
       - name: Install dependencies
@@ -1742,10 +1742,10 @@ jobs:
           version: 10.28.1
           run_install: false
 
-      - name: Setup Node 22
+      - name: Setup Node 24
         uses: actions/setup-node@v7
         with:
-          node-version: 22
+          node-version: 24
           cache: pnpm
 
       - name: Install dependencies
@@ -1927,10 +1927,10 @@ jobs:
       - name: Build the web image with podman
         run: podman build --ulimit nofile=$PODMAN_NOFILE:$PODMAN_NOFILE --platform linux/amd64 --file Dockerfile.web --tag signalgrid-web:ci .
 
-      - name: Setup Node 22
+      - name: Setup Node 24
         uses: actions/setup-node@v7
         with:
-          node-version: 22
+          node-version: 24
 
       - name: Enable corepack (pnpm)
         run: corepack enable pnpm
@@ -1999,10 +1999,10 @@ jobs:
         # must retry on ALL transient errors, or the very first probe fails.
         run: curl -sf --retry 60 --retry-delay 2 --retry-all-errors http://localhost:8080/api/healthz
 
-      - name: Setup Node 22
+      - name: Setup Node 24
         uses: actions/setup-node@v7
         with:
-          node-version: 22
+          node-version: 24
 
       # Exercises the running container stack end to end: a real decision is
       # evaluated, read back from durable Postgres, its evidence verifies, cross-

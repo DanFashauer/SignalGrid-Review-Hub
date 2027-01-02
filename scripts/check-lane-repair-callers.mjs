@@ -685,3 +685,201 @@ for(const [name,output,status] of [
  assert.match(r.result,/sim-request outcome UNKNOWN/);
  assert.doesNotMatch(r.stdout,/acted: ran|sim requests ran|sim: executed operations/);
 });
+
+// #1502: a gate rewrites its count files and exits 0. The shipped guard and the shipped
+// worktree admission run here on a disposable tick worktree. Only the gate is a double.
+// walker-floor: not needed — GATE_COUNTS is two fixture files written and read by name; no walk discovers them.
+const GATE_COUNTS=['docs/agent/launch-claims-docs-ceiling.json','docs/agent/launch-claims-retired-labels-ceiling.json'];
+const DROPPED='{"count":395}\n';
+function countsFixture(f,{gateExit=0,gateWrites=DROPPED}={}) {
+ for(const p of GATE_COUNTS)put(join(f.root,p),'{"count":404}\n');
+ put(join(f.root,'scripts/check-launch-claims.mjs'),`import{writeFileSync}from'node:fs';for(const p of ${JSON.stringify(GATE_COUNTS)})writeFileSync(p,${JSON.stringify(gateWrites)});process.exit(${gateExit});\n`);
+ f.git(['add','docs','scripts/check-launch-claims.mjs']);f.git(['commit','-qm','count files and their gate']);
+ const wt=join(f.parent,'tick-wt');f.git(['worktree','add','-q','--detach',wt,'HEAD']);
+ const admission=sourceFunction('scripts/mac/lane-tick.sh','sg_put_back_gate_counts() {','\nuse_tick_worktree "separate mutable');
+ const tick=(body='',before='')=>{const r=owned(f,`EXECUTION_ROOT=${quote(f.root)}\nTICK_WT=${quote(wt)}
+heartbeat() { printf 'heartbeat: %s\\n' "$RESULT"; }
+git() { ${quote(GIT)} "$@"; } # the real one: the fixture's shim refuses every clone, this one is local
+node() { case "$1" in */tick-runtime.mjs) return 0;; *) command node "$@";; esac; }
+${admission}
+${before}
+use_tick_worktree "fixture"
+printf 'WORKED\\n'
+${body}`);acceptOwned(r);assert.deepEqual(readdirSync(f.parent).filter(n=>n.startsWith('sg-gate-counts')),[],'the throwaway worktree is removed');assert.doesNotMatch(f.git(['worktree','list'],wt),/sg-gate-counts/,'and is no longer registered');return r.stdout;};
+ const read=p=>readFileSync(join(wt,p),'utf8');
+ const stopped=out=>{assert.match(out,/heartbeat: skipped: .*dirty too/);assert.ok(!out.match(/heartbeat: .*/)[0].includes(wt),'the public heartbeat names no path');assert.doesNotMatch(out,/WORKED|put back/);};
+ return {wt,tick,read,stopped,gitDir:()=>f.git(['rev-parse','--absolute-git-dir'],wt).trim(),status:()=>f.git(['status','--porcelain'],wt)};
+}
+const REWRITE='command node scripts/check-launch-claims.mjs';
+frozen('GC01','count files the gate rewrote in one tick are put back by the next, which then works',f=>{
+ const c=countsFixture(f);c.tick(REWRITE);for(const p of GATE_COUNTS)assert.equal(c.read(p),DROPPED);
+ const next=c.tick();assert.match(next,/WORKED/);
+ for(const p of GATE_COUNTS){assert.ok(next.includes('put back '+p),'the log names '+p);assert.equal(c.read(p),'{"count":404}\n');}
+ assert.equal(c.status(),'');
+});
+for(const [kind,file] of [['changed','fixture.txt'],['new','a-persons-note.txt']])
+ frozen('GC02','a '+kind+' other file next to the rewritten count files stops the tick and nothing is touched',f=>{
+  const c=countsFixture(f);c.tick(`${REWRITE}\nprintf 'a person\\n' > ${file}`);
+  c.stopped(c.tick());assert.equal(c.read(file),'a person\n');for(const p of GATE_COUNTS)assert.equal(c.read(p),DROPPED);
+ });
+for(const [kind,stage] of [['unstaged',''],['staged',`\ngit add ${GATE_COUNTS[0]}`]])
+ frozen('GC03','a person\'s '+kind+' edit of a count file, made during a tick without a gate run, is kept and stops the next',f=>{
+  const c=countsFixture(f);c.tick(`printf '{"count":401}\\n' > ${GATE_COUNTS[0]}${stage}`);const before=c.status();
+  c.stopped(c.tick());assert.equal(c.read(GATE_COUNTS[0]),'{"count":401}\n');assert.equal(c.status(),before,'index and worktree are unchanged');
+ });
+frozen('GC04','a person\'s edit of one count file also keeps the other, rewritten one',f=>{
+ const c=countsFixture(f);c.tick(`${REWRITE}\nprintf '{"count":401}\\n' > ${GATE_COUNTS[0]}`);
+ c.stopped(c.tick());assert.equal(c.read(GATE_COUNTS[0]),'{"count":401}\n');assert.equal(c.read(GATE_COUNTS[1]),DROPPED);
+});
+frozen('GC05','a gate that fails in the clone proves nothing, so the tick still stops',f=>{
+ const c=countsFixture(f,{gateExit:1});c.tick(REWRITE+' || :');c.stopped(c.tick());for(const p of GATE_COUNTS)assert.equal(c.read(p),DROPPED);
+});
+// The first link only probes the volume and changes nothing; a double acts on the later ones.
+const laterLink=body=>`eval "$(declare -f sg_link_exact | sed '1s/.*/real_link ()/')"
+sg_link_exact() { case "$2" in */probe) real_link "$@"; return;; esac; ${body}; }`;
+// Another process writes while the count file is being put back. No version of it may be lost.
+const DOCS_COUNT=GATE_COUNTS[0],write=n=>`printf '{"count":${n}}\\n' > ${DOCS_COUNT}`;
+for(const [when,double,kept,index] of [
+ ['after the comparison',`mv() { ${write(402)}; command mv "$@"; }`,402,404],
+ ['after the comparison, with an earlier version staged',`mv() { ${write(402)}; git add ${DOCS_COUNT}; ${write(403)}; command mv "$@"; }`,403,402],
+ ['after the file was moved aside',laterLink(`${write(402)}; real_link "$@"`),402,404],
+]) frozen('GC06','a write '+when+' is kept and stops the tick',f=>{
+ const c=countsFixture(f);c.tick(`${REWRITE}\ngit checkout -q -- ${GATE_COUNTS[1]}`);
+ c.stopped(c.tick('',double));assert.equal(c.read(DOCS_COUNT),`{"count":${kept}}\n`);
+ assert.equal(f.git(['show',':'+DOCS_COUNT],c.wt).trim(),`{"count":${index}}`,'the index holds what was staged');
+});
+frozen('GC07','the proof runs the gate of the bound source, never the one in the tick worktree',f=>{
+ const c=countsFixture(f),marker=join(f.parent,'worktree-gate-ran'),gate='scripts/check-launch-claims.mjs';
+ writeFileSync(join(c.wt,gate),`import{writeFileSync}from'node:fs';writeFileSync(${JSON.stringify(marker)},'x');\n${readFileSync(join(f.root,gate),'utf8').replace("import{writeFileSync}from'node:fs';",'')}`);
+ f.git(['commit','-qam','a gate that differs from the bound source'],c.wt);c.tick(REWRITE);assert.ok(existsSync(marker));rmSync(marker);
+ assert.match(c.tick(),/WORKED/);assert.ok(!existsSync(marker));assert.equal(c.status(),'');
+});
+// Staged while the proof runs or just before a move: the index and both working copies stay.
+const stageBoth=`command git -C "$TICK_WT" add ${DOCS_COUNT}`;
+for(const [when,double] of [
+ ['while the proof runs',`sg_run_bounded() { shift; "$@"; ${stageBoth}; }`],
+ ['just before the move',`mv() { ${stageBoth}; command mv "$@"; }`],
+]) frozen('GC17','a count file staged '+when+' keeps its index and working copy',f=>{
+ const c=countsFixture(f);c.tick(REWRITE);c.stopped(c.tick('',double));
+ for(const p of GATE_COUNTS)assert.equal(c.read(p),DROPPED,p);
+ assert.equal(f.git(['show',':'+DOCS_COUNT],c.wt).trim(),DROPPED.trim(),'the index holds what was staged');
+});
+const entries=dir=>readdirSync(dir);
+const keptFiles=c=>{const git=c.gitDir();return entries(git).filter(n=>n.startsWith('sg-gate-counts.')).map(n=>join(git,n,'found'));};
+const keptCounts=c=>keptFiles(c).map(p=>readFileSync(p,'utf8'));
+for(const [when,double,left] of [
+ ['fails once',laterLink('sg_link_exact() { real_link "$@"; }; return 1'),DROPPED],
+ ['fails every time',laterLink('return 1'),null],
+]) frozen('GC08','a link that '+when+' loses no version and stops the tick',f=>{
+ const c=countsFixture(f);c.tick(`${REWRITE}\ngit checkout -q -- ${GATE_COUNTS[1]}`);c.stopped(c.tick('',double));
+ if(left)assert.equal(c.read(DOCS_COUNT),left);else assert.deepEqual(keptCounts(c),[DROPPED]);
+});
+frozen('GC09','what a process writes into the moved file through an open descriptor is kept',f=>{
+ const c=countsFixture(f);c.tick(`${REWRITE}\ngit checkout -q -- ${GATE_COUNTS[1]}`);
+ assert.match(c.tick('',`exec 7>>${quote(join(c.wt,DOCS_COUNT))}\n${laterLink(`real_link "$@"; printf 'late\\n' >&7`)}`),/WORKED/);
+ assert.equal(c.status(),'');assert.deepEqual(keptCounts(c),[DROPPED+'late\n']);
+});
+frozen('GC10','a worktree that cannot be linked into, such as one on another volume, is left as it is',f=>{
+ const c=countsFixture(f);c.tick(REWRITE);c.stopped(c.tick('','sg_link_exact() { return 1; }'));
+ for(const p of GATE_COUNTS)assert.equal(c.read(p),DROPPED);assert.deepEqual(keptCounts(c),[]);
+});
+frozen('GC11','a dry run moves nothing',f=>{
+ const c=countsFixture(f);c.tick(REWRITE);const out=c.tick('','DRY=1');c.stopped(out);assert.match(out,/dry-run: would check/);
+ for(const p of GATE_COUNTS)assert.equal(c.read(p),DROPPED);assert.deepEqual(keptCounts(c),[]);
+});
+const foundMove=body=>`mv() { case "$2" in */found) ${body}; return 1;; esac; command mv "$@"; }`;
+frozen('GC12','a move that happened but reported a failure loses no version',f=>{
+ const c=countsFixture(f);c.tick(REWRITE);
+ assert.match(c.tick('',foundMove('command mv "$@"')),/WORKED/);
+ assert.equal(c.status(),'');assert.deepEqual(keptCounts(c),[DROPPED,DROPPED]);
+});
+frozen('GC13','a move that did not happen leaves the file and nothing else',f=>{
+ const c=countsFixture(f);c.tick(REWRITE);c.stopped(c.tick('',foundMove(':')));
+ for(const p of GATE_COUNTS)assert.equal(c.read(p),DROPPED);assert.deepEqual(keptCounts(c),[]);
+});
+// `ln file target` goes INTO a target that is a directory, or a link to one, and reports success.
+for(const [arm,before,kept] of [['committed','',DROPPED],['moved',`mv() { ${write(402)}; command mv "$@"; }\n`,'{"count":402}\n']])
+ for(const [kind,make] of [['a directory',()=>'mkdir "$2"'],['a link to a directory',other=>`command ln -s ${quote(other)} "$2"`]])
+  frozen('GC14',kind+' that appears where the '+arm+' version belongs receives nothing, and the version is kept',f=>{
+   const c=countsFixture(f),other=join(f.parent,'another-directory');mkdirSync(other);c.tick(`${REWRITE}\ngit checkout -q -- ${GATE_COUNTS[1]}`);
+   c.stopped(c.tick('',before+laterLink(`[ -e "$2" ] || ${make(other)}; real_link "$@"`)));
+   assert.deepEqual(entries(join(c.wt,DOCS_COUNT)),[]);assert.deepEqual(entries(other),[]);assert.deepEqual(keptCounts(c),[kept]);
+  });
+for(const [when,gateWrites,body,double] of [
+ ['alone, where the gate changes nothing','{"count":404}\n',`chmod +x ${DOCS_COUNT}`,''],
+ ['next to the rewrite',DROPPED,`${REWRITE}\nchmod +x ${DOCS_COUNT}`,''],
+ ['just before the move',DROPPED,`${REWRITE}\ngit checkout -q -- ${GATE_COUNTS[1]}`,'mv() { chmod +x "$1"; command mv "$@"; }'],
+]) frozen('GC16','a count file made executable '+when+' stays so and stops the tick',f=>{
+ const c=countsFixture(f,{gateWrites});c.tick(body);const text=c.read(DOCS_COUNT);
+ c.stopped(c.tick('',double));assert.ok(lstatSync(join(c.wt,DOCS_COUNT)).mode&0o100,'still executable');
+ assert.equal(c.read(DOCS_COUNT),text);assert.deepEqual(keptCounts(c),[]);
+});
+frozen('GC15','a link that takes the place of the count file just before the move is kept as a link',f=>{
+ const c=countsFixture(f),target=join(f.parent,'a-persons-file');writeFileSync(target,DROPPED);c.tick(`${REWRITE}\ngit checkout -q -- ${GATE_COUNTS[1]}`);
+ c.stopped(c.tick('',`mv() { rm -f "$1"; command ln -s ${quote(target)} "$1"; command mv "$@"; }`));
+ const kept=keptFiles(c);assert.equal(kept.length,1);
+ assert.ok(lstatSync(kept[0]).isSymbolicLink());assert.equal(readFileSync(target,'utf8'),DROPPED);
+});
+
+// ── The sign of life goes to its own branch (#1543). Real git against a bare repository; GitHub's address is only mapped to it. ──
+function signFixture(f,{url='git@github.com:DanFashauer/SignalGrid-Review-Hub.git'}={}) {
+ const bare=join(f.parent,'github.git'),ref='refs/heads/signal/mac-lane-tick',file='artifacts/agent-heartbeats/mac-lane-tick.json';
+ f.git(['init','-q','--bare',bare]);
+ if(spawnSync(GIT,['-C',f.root,'remote'],{env:f.env,encoding:'utf8'}).stdout.split('\n').includes('origin'))f.git(['remote','remove','origin']);
+ f.git(['remote','add','origin',url]);f.git(['config',`url.${bare}.insteadOf`,url]);
+ const text=readFileSync(join(SOURCE,'scripts/mac/lane-tick.sh'),'utf8'),cut=(name,from=text.indexOf('\n'+name+'() {')+1)=>{assert.ok(from>0,name+' required');return text.slice(from,text.indexOf('\n}\n',from)+3);};
+ const realGit={...f.env,PATH:f.env.PATH.split(':').slice(1).join(':')}; // without the fixture's stand-ins
+ const sh=(result,before='')=>{
+  const script=join(f.parent,'sign-'+(++serial)+'.sh'),called=join(f.parent,'old-route');
+  put(script,`set -u\nEXECUTION_ROOT=${quote(f.root)}\nRECORD_DIR=${quote(f.store)}\nDRY=0\nRESULT=${quote(result)}\nESTATE_RESULT=/nonexistent\nHB_LAST_ATTEMPT=${quote(join(f.store,'.sg-last-heartbeat-attempt'))}\nHB_LAST_RESULT=${quote(join(f.store,'.sg-last-heartbeat-result'))}\nSTAMP=20261101T010000Z\nQUIET_HEARTBEAT_MIN=120\nsay(){ printf '%s\\n' "$1"; }\nappend_unread_state(){ :; }\nappend_raised_hands_state(){ :; }\nappend_host_health_state(){ :; }\ntick_record(){ : > ${quote(called)}; return 1; }\n${cut('sg_run_bounded')}\n${cut('sign_of_life')}\n${cut('heartbeat').replace(/\n {2}if _hb_caps=[\s\S]*?\n {2}fi\n/,'\n')}\n${before}\nheartbeat\n`);
+  const r=spawnSync('/bin/bash',[script],{cwd:f.root,env:realGit,encoding:'utf8',timeout:60_000});
+  return {out:r.stdout+r.stderr,status:r.status,old:existsSync(called)};
+ };
+ const show=(...a)=>{const r=spawnSync(GIT,['--git-dir',bare,...a],{env:f.env,encoding:'utf8'});return r.status===0?r.stdout.trim():null;};
+ return {sh,bare,ref,show,count:()=>Number(show('rev-list','--count',ref)??0),last:()=>JSON.parse(show('show',`${ref}:${file}`)),files:()=>show('ls-tree','-r','--name-only',ref),
+  age(minutes){const at=new Date(Date.now()-minutes*60_000).toISOString(),blob=spawnSync(GIT,['--git-dir',bare,'hash-object','-w','--stdin'],{env:f.env,encoding:'utf8',input:JSON.stringify({firedAt:at,result:this.last().result})}).stdout.trim();
+   let id=`100644 blob ${blob}\tmac-lane-tick.json`;for(const dir of ['agent-heartbeats','artifacts',null]){id=spawnSync(GIT,['--git-dir',bare,'mktree'],{env:f.env,encoding:'utf8',input:id+'\n'}).stdout.trim();if(dir)id=`040000 tree ${id}\t${dir}`;}
+   show('update-ref',ref,show('commit-tree',id,'-p',show('rev-parse',ref),'-m','older'));}};
+}
+frozen('SL01','the first sign makes the branch with this one file; the second goes on top although nothing confirmed the first',f=>{
+ const s=signFixture(f),first=s.sh('quiet');assert.equal(first.status,0,first.out);assert.equal(s.count(),1,first.out);assert.equal(s.files(),'artifacts/agent-heartbeats/mac-lane-tick.json');
+ assert.deepEqual(Object.keys(s.last()),['firedAt','result']);const at=Date.parse(s.last().firedAt);assert.ok(Number.isFinite(at));assert.ok(Math.abs(Date.now()-at)<60_000);
+ const one=s.show('rev-parse',s.ref);s.sh('acted: sim run');assert.equal(s.count(),2);assert.equal(s.last().result,'acted: sim run');assert.equal(s.show('rev-parse',s.ref+'^'),one,'on top, never forced');
+});
+frozen('SL02','the same result waits 30 minutes, then goes again',f=>{
+ const s=signFixture(f);s.sh('quiet');assert.match(s.sh('quiet').out,/unchanged/);assert.equal(s.count(),1);
+ s.age(29);s.sh('quiet');assert.equal(s.count(),2,'29 minutes: nothing new');s.age(31);s.sh('quiet');assert.equal(s.count(),4,'31 minutes: sent');
+ s.age(-60);s.sh('quiet');assert.equal(s.count(),6,'a time in the future never silences the Mac');
+});
+frozen('SL03','an old attempt that is still open, or broken, stops nothing and stays as it is',f=>{
+ const s=signFixture(f),p=join(f.store,'.sg-last-heartbeat-attempt');put(p,'not an attempt');
+ const r=s.sh('quiet');assert.equal(s.count(),1,r.out);assert.equal(r.old,false);assert.ok(!r.out.includes('RAISED HAND'));assert.equal(readFileSync(p,'utf8'),'not an attempt');
+});
+frozen('SL04','a server that cannot be read, or refuses the push, is said and tried again; nothing goes the old way',f=>{
+ const s=signFixture(f);f.git(['config','--unset-all',`url.${s.bare}.insteadOf`]);f.git(['config',`url.${join(f.parent,'nowhere.git')}.insteadOf`,'git@github.com:DanFashauer/SignalGrid-Review-Hub.git']);
+ let r=s.sh('quiet');assert.match(r.out,/WARN sign of life not sent/);assert.equal(r.old,false);assert.equal(r.status,0);
+ f.git(['config','--unset-all',`url.${join(f.parent,'nowhere.git')}.insteadOf`]);f.git(['config',`url.${s.bare}.insteadOf`,'git@github.com:DanFashauer/SignalGrid-Review-Hub.git']);
+ const hook=join(s.bare,'hooks/pre-receive');mkdirSync(dirname(hook),{recursive:true});writeFileSync(hook,'#!/bin/sh\nexit 1\n');chmodSync(hook,0o755);
+ r=s.sh('quiet');assert.match(r.out,/WARN sign of life not sent: the push/);assert.equal(r.old,false);assert.equal(s.count(),0);
+ writeFileSync(hook,'#!/bin/sh\nexit 0\n');s.sh('quiet');assert.equal(s.count(),1,'the next tick gets through');
+});
+frozen('SL05','no local path reaches the public branch, and quotes stay text',f=>{
+ const s=signFixture(f);s.sh(`failed: "x" in /Users/someone/Public/a.log; host=ok $(id) 'y'`);
+ assert.equal(s.last().result,`failed: "x" in (local path; rest withheld)`);
+});
+frozen('SL07','nothing from a local path or after it is sent; text without one passes whole',f=>{
+  const s=signFixture(f);
+  for(const path of ['/Users/fixture/Private; Notes/plan.txt','/Users/fixture/My; plan.txt','/Users/fixture/a; b: c/plan.txt','~/My Files/a.log','/Volumes/Disk One/x']){
+    s.sh(`failed: ${path}; host=ok`);assert.equal(s.last().result,'failed: (local path; rest withheld)',path);s.sh('quiet');
+  }
+  for(const held of ['failed: scripts/a.mjs','8/10','at:/opt/x','see https://example.com/a']){
+    s.sh(held);assert.equal(s.last().result,'(result withheld: it held a slash)',held);s.sh('quiet');
+  }
+  for(const [cut,kept] of [['a/b','(result withheld: it held a slash)'],['/Users/fixture/x','failed: (local path; rest withheld)']]){
+    s.sh(`failed: ${cut}; objective: replan; host=ok`);assert.equal(s.last().result,`${kept}; objective: replan`,cut);s.sh('quiet');
+  }
+  const plain='quiet; raised-hands=2 gaps=1; objective: goal_met; host=ok';s.sh(plain);assert.equal(s.last().result,plain);
+});
+frozen('SL06','with an origin that is not GitHub the older route runs and the branch stays away',f=>{
+ const s=signFixture(f,{url:'git@gitlab.com:DanFashauer/signalgrid-review-hub.git'}),r=s.sh('quiet');assert.equal(r.old,true,r.out);assert.equal(s.count(),0);
+});

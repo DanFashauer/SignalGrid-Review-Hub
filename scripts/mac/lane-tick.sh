@@ -2,10 +2,9 @@
 # =============================================================================
 # SignalGrid — the Mac lane's automatic tick. Runs WITHOUT a person and WITHOUT a
 # Claude session, from launchd (scripts/mac/install-launchd.sh); the interval is the
-# installer's (default 5 min). A short interval picks up queued sim requests fast; to
-# keep protected mail PRs paced, an unchanged outcome gets a two-hour keepalive.
-# A changed outcome is submitted immediately. The work poll remains five minutes;
-# canonical delivery is pending until the PR passes its checks and merges.
+# installer's (default 5 min). A short interval picks up queued sim requests fast. The
+# sign of life goes to the branch signal/mac-lane-tick without a pull request: at once
+# when the outcome changed, else every 30 minutes (sign_of_life below, #1543).
 #
 #   bash scripts/mac/lane-tick.sh            # one tick, prints what it did
 #   bash scripts/mac/lane-tick.sh --dry-run  # say what would run, run nothing
@@ -328,6 +327,60 @@ append_host_health_state() {
   esac
 }
 
+# The sign of life goes to its own branch on GitHub (#1543): one ordinary commit on top of the last,
+# never forced, with no pull request and no wait for a confirmation. As a file on mainline it was
+# late 10 times in 10 days while the Mac worked, because each one had to land first. The branch is
+# the only memory: what was sent last is read from it, so a sign that got lost never stops the next.
+# It holds this one file, so a push there starts no workflow. Due when the result changed or the
+# last one is 30 minutes old. Returns 1 only when origin is not GitHub: then the older route below
+# runs. A failure is said and tried again at the next tick.
+# ponytail: one small commit per sign, about 50 a day; start the branch anew if a fetch gets slow.
+sign_of_life() {
+  case "$(git -C "$EXECUTION_ROOT" config --get remote.origin.url)" in
+    git@github.com:*|ssh://git@github.com/*|https://github.com/*) ;;
+    *) return 1 ;;
+  esac
+  local ref=refs/heads/signal/mac-lane-tick file=artifacts/agent-heartbeats/mac-lane-tick.json
+  local head last="" text id rc
+  _sol_git() { GIT_TERMINAL_PROMPT=0 sg_run_bounded 120 git -C "$EXECUTION_ROOT" "$@" 8<&-; }
+  head="$(_sol_git ls-remote --exit-code origin "$ref" 2>/dev/null)"; rc=$?
+  head="${head%%[[:space:]]*}"
+  if [ "$rc" = 0 ] && _sol_git fetch -q --no-tags --no-write-fetch-head origin "$ref" 2>/dev/null; then
+    last="$(_sol_git show "$head:$file" 2>/dev/null)"
+  elif [ "$rc" != 2 ]; then
+    say "WARN sign of life not sent: the branch could not be read; next tick tries again"; return 0
+  fi
+  # The branch is public: no local path in the text. A path may hold any character, "; " too, so
+  # its end cannot be told: everything from its first character on goes.
+  if ! text="$(node -e '
+    const [result, last] = process.argv.slice(1), now = Date.now();
+    const clean = result.replace(/(?:\/(?:Users|home|private|var|tmp|Volumes)\/|(?<![\w.:\/-])~?\/(?=[^\/\s;]))[\s\S]*/g, "(local path; rest withheld)");
+    let sent = clean.includes("/") ? "(result withheld: it held a slash)" : clean;
+    // The task intake trusts the state only if the sign names its verdict (objective-loop.mjs,
+    // readVerdict), so that one fixed word stays when the rest is cut or withheld.
+    const verdict = /; objective: (?:goal_met|replan|escalate|broken)(?=;|$)/.exec(result)?.[0];
+    if (verdict && !sent.includes(verdict)) sent += verdict;
+    let was = {}; try { was = JSON.parse(last) ?? {}; } catch {}
+    const age = now - Date.parse(was.firedAt);
+    if (was.result === sent && age >= 0 && age < 30 * 60_000) process.exit(0);
+    console.log(JSON.stringify({ firedAt: new Date(now).toISOString(), result: sent }, null, 2));
+  ' "$RESULT" "$last" 8<&-)"; then
+    say "WARN sign of life not sent: its text could not be written; next tick tries again"; return 0
+  fi
+  if [ -z "$text" ]; then say "sign of life unchanged, sent <30m ago"; return 0; fi
+  if id="$(printf '%s\n' "$text" | git -C "$EXECUTION_ROOT" hash-object -w --stdin)" \
+    && id="$(printf '100644 blob %s\t%s\n' "$id" mac-lane-tick.json | git -C "$EXECUTION_ROOT" mktree)" \
+    && id="$(printf '040000 tree %s\t%s\n' "$id" agent-heartbeats | git -C "$EXECUTION_ROOT" mktree)" \
+    && id="$(printf '040000 tree %s\t%s\n' "$id" artifacts | git -C "$EXECUTION_ROOT" mktree)" \
+    && id="$(git -C "$EXECUTION_ROOT" commit-tree "$id" ${head:+-p "$head"} -m "mac-lane-tick: sign of life")" \
+    && _sol_git push -q origin "$id:$ref" >/dev/null 2>&1; then
+    say "sign of life sent: $RESULT"
+  else
+    say "WARN sign of life not sent: the push did not go through; next tick tries again"
+  fi
+  return 0
+}
+
 heartbeat() {
   if [ -n "${TICK_RECOVERED:-}" ]; then RESULT="$RESULT; recovered: $TICK_RECOVERED"; fi
   # A cause refused past its retry cap is held; say so on every heartbeat (DR-054).
@@ -350,6 +403,7 @@ heartbeat() {
     fi
   fi
   if [ "$DRY" = "1" ]; then say "dry-run: would heartbeat: $RESULT"; return 0; fi
+  if sign_of_life; then return 0; fi
 
   _hb_hold() {
     say "RAISED HAND: $1; READBACK ONLY, no submission (see docs/LANE_COORDINATION.md, held deliveries)"
@@ -732,28 +786,101 @@ JS
 # checked out at …"), which is the person's next move after parking. Nothing here
 # is pushed from a branch except the mac/tick-<stamp> result branches (step d).
 # TICK_WT was derived from the canonical main worktree, not a version path.
+# The launch-claims gate rewrites its two count files when a count drops, and exits 0. Left
+# here by an earlier tick, they made every later tick skip as "dirty too" (#1502). They are
+# put back only on proof: nothing else is changed, nothing is staged, and the gate of the
+# bound source, run in a throwaway worktree of this HEAD, writes the same bytes. The gate never
+# makes a file executable, so a file that is one was changed by somebody. Anything else
+# still stops the tick. Another process may write at any moment, so no step overwrites: the
+# file is moved aside in one rename, what was moved is what gets compared, and
+# `sg_link_exact` puts a file in place only where nothing is. The index is never touched.
+# Only these two files: docs/agent/launch-claims-docs-ceiling.json and
+# docs/agent/launch-claims-retired-labels-ceiling.json
+sg_put_back_gate_counts() {
+  local _gc_dirty _gc_sha _gc_git _gc_tmp _gc_kept _gc_file
+  _gc_dirty="$(git -C "$TICK_WT" status --porcelain 8<&-)" || return 0
+  [ -n "$_gc_dirty" ] || return 0
+  if printf '%s\n' "$_gc_dirty" | grep -qvxE ' M docs/agent/launch-claims-(docs|retired-labels)-ceiling\.json'; then return 0; fi
+  if [ "${DRY:-0}" != "0" ]; then say "dry-run: would check whether the count files are the work of the launch-claims gate"; return 0; fi
+  _gc_sha="$(git -C "$TICK_WT" rev-parse HEAD 8<&-)" || return 0
+  _gc_git="$(git -C "$TICK_WT" rev-parse --absolute-git-dir 8<&-)" || return 0
+  _gc_tmp="$(mktemp -d "${TMPDIR:-/tmp}/sg-gate-counts.XXXXXX")" || return 0
+  if git -C "$TICK_WT" -c core.hooksPath=/dev/null worktree add -q --detach "$_gc_tmp/copy" "$_gc_sha" >/dev/null 2>&1 8<&- \
+    && sg_run_bounded 120 bash -c 'cd "$1" && exec node "$2"' _ "$_gc_tmp/copy" "$EXECUTION_ROOT/scripts/check-launch-claims.mjs" >/dev/null 2>&1 8<&-; then
+    for _gc_file in $(printf '%s\n' "$_gc_dirty" | cut -c4-); do
+      if [ -x "$TICK_WT/$_gc_file" ] || ! cmp -s "$TICK_WT/$_gc_file" "$_gc_tmp/copy/$_gc_file"; then _gc_drop; return 0; fi
+    done
+    # The proof takes time: something staged meanwhile (or a new commit) means a person is at work.
+    if ! git -C "$TICK_WT" diff --cached --quiet "$_gc_sha" 8<&-; then _gc_drop; return 0; fi
+    for _gc_file in $(printf '%s\n' "$_gc_dirty" | cut -c4-); do
+      # Inside the git directory, so it is never dirt.
+      _gc_kept="$(mktemp -d "$_gc_git/sg-gate-counts.XXXXXX")" || break
+      git -C "$TICK_WT" show "$_gc_sha:$_gc_file" > "$_gc_kept/committed" 2>/dev/null 8<&- || { rm -f "$_gc_kept/committed"; rmdir "$_gc_kept" 2>/dev/null; break; }
+      # A worktree on another volume cannot be linked back into, so nothing is moved there.
+      if ! sg_link_exact "$TICK_WT/$_gc_file" "$_gc_kept/probe" 2>/dev/null; then
+        say "left $_gc_file as it is: no link is possible between the tick worktree and its git directory"; rm -f "$_gc_kept/committed"; rmdir "$_gc_kept" 2>/dev/null; break
+      fi
+      rm -f "$_gc_kept/probe"
+      # The exit code does not say whether the rename happened, so what is there decides; and
+      # `rmdir` cannot remove a directory that still holds a version.
+      mv "$TICK_WT/$_gc_file" "$_gc_kept/found" 2>/dev/null || true
+      if [ ! -e "$_gc_kept/found" ]; then
+        say "left $_gc_file as it is: it could not be moved aside"; rm -f "$_gc_kept/committed"; rmdir "$_gc_kept" 2>/dev/null || true; break
+      fi
+      # The moved version stays in the git directory after a restore: a process may still hold
+      # it open and write into it. It is a few KB, and only a restore leaves one.
+      if [ -L "$_gc_kept/found" ]; then
+        say "could not put $_gc_file in place: what was moved is a link, kept at $_gc_kept/found"
+      elif [ ! -x "$_gc_kept/found" ] && cmp -s "$_gc_kept/found" "$_gc_tmp/copy/$_gc_file" \
+        && git -C "$TICK_WT" diff --cached --quiet "$_gc_sha" 8<&- && sg_link_exact "$_gc_kept/committed" "$TICK_WT/$_gc_file" 2>/dev/null; then
+        say "put back $_gc_file (exactly what the launch-claims gate writes at this commit); the moved version is kept at $_gc_kept/found"
+      elif sg_link_exact "$_gc_kept/found" "$TICK_WT/$_gc_file" 2>/dev/null; then
+        rm -f "$_gc_kept/found" "$_gc_kept/committed"; rmdir "$_gc_kept" 2>/dev/null
+      else
+        say "could not put $_gc_file in place; the version that was there is kept at $_gc_kept/found"
+      fi
+    done
+  fi
+  _gc_drop
+}
+# Removes the proof worktree without force, after its two count files are as committed again: git
+# refuses when anything else in it is not, and then it stays and is said.
+_gc_drop() {
+  git -C "$_gc_tmp/copy" checkout -q -- 'docs/agent/launch-claims-*-ceiling.json' >/dev/null 2>&1 8<&-
+  if [ -e "$_gc_tmp/copy" ] && ! git -C "$TICK_WT" worktree remove "$_gc_tmp/copy" >/dev/null 2>&1 8<&-; then
+    say "left the proof worktree at $_gc_tmp/copy: git would not remove it"; return 0
+  fi
+  rmdir "$_gc_tmp" 2>/dev/null || true
+}
+# link(2) on exactly these two names. The `ln` command puts its file INSIDE a target that is a
+# directory or a link to one, and reports success; this fails on every target that exists.
+sg_link_exact() {
+  node -e 'require("node:fs").linkSync(process.argv[1], process.argv[2])' "$1" "$2" 8<&-
+}
 IN_TICK_WT=0
 use_tick_worktree() {
   why="$1"
+  # RESULT goes into the public heartbeat, so it names no path; the local log does.
   if [ ! -e "$TICK_WT/.git" ]; then
     if ! git worktree add -q --detach "$TICK_WT" origin/SignalGrid_Alpha >/dev/null 2>&1; then
-      RESULT="skipped: $why; and the tick worktree could not be created at $TICK_WT"
-      say "$RESULT"
+      RESULT="skipped: $why; and the tick worktree could not be created"
+      say "$RESULT [$TICK_WT]"
       heartbeat
       exit 0
     fi
     say "created the tick worktree at $TICK_WT (detached at origin/SignalGrid_Alpha)"
   fi
   if ! cd "$TICK_WT"; then
-    RESULT="skipped: $why; and the tick worktree at $TICK_WT cannot be entered"
-    say "$RESULT"
+    RESULT="skipped: $why; and the tick worktree cannot be entered"
+    say "$RESULT [$TICK_WT]"
     heartbeat
     exit 0
   fi
   node "$EXECUTION_ROOT/scripts/lib/tick-runtime.mjs" context "$EXECUTION_ROOT" "$TICK_WT" >/dev/null || exit 1
+  sg_put_back_gate_counts
   if [ -n "$(git status --porcelain)" ]; then
-    RESULT="skipped: $why; and the tick worktree at $TICK_WT is dirty too (a person's work; not touching it)"
-    say "$RESULT"
+    RESULT="skipped: $why; and the tick worktree is dirty too (a person's work; not touching it)"
+    say "$RESULT [$TICK_WT]"
     heartbeat
     exit 0
   fi
@@ -788,7 +915,7 @@ if ! git merge-base --is-ancestor origin/SignalGrid_Alpha HEAD 2>/dev/null; then
   if git checkout -q --detach origin/SignalGrid_Alpha; then
     say "tick worktree moved to origin/SignalGrid_Alpha $(git rev-parse --short HEAD)"
   else
-    RESULT="failed: the tick worktree could not move to origin/SignalGrid_Alpha"
+    RESULT="failed: the tick worktree could not move to mainline"
     say "$RESULT"
     heartbeat
     exit 1
@@ -796,7 +923,7 @@ if ! git merge-base --is-ancestor origin/SignalGrid_Alpha HEAD 2>/dev/null; then
 fi
 
 if ! command -v pnpm >/dev/null 2>&1 || ! command -v node >/dev/null 2>&1; then
-  RESULT="skipped: pnpm/node not on PATH for launchd (edit PATH at the top of scripts/mac/lane-tick.sh)"
+  RESULT="skipped: pnpm or node not on PATH for launchd (edit PATH at the top of lane-tick.sh)"
   say "$RESULT"
   # This arm was the ONE early exit with no heartbeat, and it is the arm most
   # likely to fire under launchd (a minimal PATH is launchd's default). The cloud
@@ -875,7 +1002,7 @@ if [ -z "$LOCK_SHA" ] || [ ! -f "$INSTALL_STAMP" ] || [ "$(cat "$INSTALL_STAMP" 
     printf '%s' "$LOCK_SHA" > "$INSTALL_STAMP"
     say "pnpm install --frozen-lockfile (lockfile moved)"
   else
-    RESULT="failed: pnpm install --frozen-lockfile (see ~/Library/Logs/signalgrid-lane-tick.log)"
+    RESULT="failed: pnpm install --frozen-lockfile (see signalgrid-lane-tick.log)"
     say "$RESULT"
     heartbeat
     exit 1
@@ -999,12 +1126,12 @@ if [ -n "$(git status --porcelain -- artifacts/sim-results artifacts/live-eviden
       && git commit -q -m "Mac tick $STAMP: sim outcomes; objective loop: $LOOP_VERDICT" \
       && git push -q -u origin "$TICK_BRANCH"; then
       say "pushed $TICK_BRANCH (the cloud steward opens its PR within the hour)"
-      RESULT="$SIM_RESULT; changes on $TICK_BRANCH"
+      RESULT="$SIM_RESULT; changes on ${TICK_BRANCH#mac\/}"
       if command -v gh >/dev/null 2>&1; then
         gh pr create --base SignalGrid_Alpha --head "$TICK_BRANCH" --fill >/dev/null 2>&1 && say "opened the PR for $TICK_BRANCH"
       fi
     else
-      RESULT="failed: $SIM_RESULT; the $TICK_BRANCH commit/push chain broke — the cloud lane CANNOT see the changes; they are still in this checkout"
+      RESULT="failed: $SIM_RESULT; the ${TICK_BRANCH#mac\/} commit and push chain broke — the cloud lane CANNOT see the changes; they are still in this checkout"
       say "$RESULT"
       # The loop's own writes are put back so the next tick does not find a dirty
       # worktree and skip forever (a latched-off executor is the silent stall DR-054

@@ -12,11 +12,9 @@ import { readdirSync, readFileSync } from "node:fs";
 const CUTS: Record<string, number> = {
   "pages/AppResilience.tsx": 1,
   "pages/Audit.tsx": 2,
-  "pages/ConnectorSetup.tsx": 2,
   "pages/Dashboard.tsx": 3,
   "pages/Fleet.tsx": 3,
   "pages/GridConfig.tsx": 3,
-  "pages/GridOverview.tsx": 1,
   "pages/Intelligence.tsx": 3,
   "pages/Provisioning.tsx": 3,
   "pages/decisions/DecisionDetail.tsx": 1,

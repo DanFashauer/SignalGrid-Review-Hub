@@ -145,7 +145,7 @@ function PillarCard({ href, title, line, tone }: { href: string; title: string; 
               <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${dot}`} />
               {title}
             </div>
-            <div className="text-xs font-mono text-muted-foreground mt-0.5 truncate">{line}</div>
+            <div className="text-xs font-mono text-muted-foreground mt-0.5 break-words">{line}</div>
           </div>
           <span className="text-muted-foreground shrink-0 font-mono text-xs">→</span>
         </CardContent>

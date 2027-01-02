@@ -145,15 +145,15 @@ export function Dashboard() {
                 <div className="text-sm text-muted-foreground p-4 text-center">{v1Decisions ? "No decisions yet." : "Loading…"}</div>
               )}
               {(v1Decisions ?? []).slice(0, 5).map(d => (
-                <Link key={d.id} href={`/decisions/${d.id}`} className="flex items-center justify-between p-3 border border-border rounded bg-card/50 hover:bg-card/80 transition-colors">
-                  <div className="flex items-center gap-3">
+                <Link key={d.id} href={`/decisions/${d.id}`} className="flex max-sm:flex-wrap items-center justify-between gap-x-3 p-3 border border-border rounded bg-card/50 hover:bg-card/80 transition-colors">
+                  <div className="flex min-w-0 items-center gap-3">
                     <OutcomeBadge outcome={d.outcome} />
-                    <div className="flex flex-col">
+                    <div className="flex min-w-0 flex-col break-all">
                       <span className="font-mono text-sm">{d.identityId}</span>
                       <span className="text-xs text-muted-foreground font-mono">{d.deviceId}</span>
                     </div>
                   </div>
-                  <div className="text-right flex flex-col">
+                  <div className="text-right flex shrink-0 flex-col">
                     <span className="text-xs text-muted-foreground font-mono">{formatTimeAgo(d.createdAt)}</span>
                     <span className="text-xs font-mono text-muted-foreground">{formatLatency(d.latencyMs)}</span>
                   </div>
@@ -409,7 +409,7 @@ function ConnectorHealthCard({ assurance, error, lastSync, connectorsUnread }: {
               <div key={f.id} className="flex items-center justify-between gap-3 p-2 border border-border rounded bg-card/50">
                 <div className="min-w-0">
                   <span className="font-mono text-xs font-bold">{f.id}</span>
-                  <span className="text-[10px] text-muted-foreground font-mono block truncate">{f.reads}</span>
+                  <span className="text-[10px] text-muted-foreground font-mono block">{f.reads}</span>
                 </div>
                 <Badge variant="outline" className={`font-mono uppercase text-[10px] border-transparent shrink-0 ${live ? "bg-signal-nominal" : "bg-signal-unknown"}`}>
                   {assurance ? (live ? "live" : "fixture") : "…"}

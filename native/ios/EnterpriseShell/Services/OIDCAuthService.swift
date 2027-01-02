@@ -214,7 +214,7 @@ final class OIDCAuthService: NSObject {
             .joined(separator: "&")
             .data(using: .utf8)
         
-        // SECURITY: Add device binding header
+        // The device's own name for itself. It is not a proof of which device this is.
         request.setValue(DeviceInfo.identifier, forHTTPHeaderField: "X-Device-ID")
         
         let (data, response) = try await secureSession.data(for: request)

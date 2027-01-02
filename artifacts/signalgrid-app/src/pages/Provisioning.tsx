@@ -69,10 +69,10 @@ export function Provisioning() {
           {/* The recorded steps — the Designer canvas, in order */}
           <div className="space-y-1.5">
             {(rec?.steps ?? []).map((s: RecordingStep, i: number) => (
-              <div key={s.key} className="flex items-center gap-3 text-xs font-mono">
+              <div key={s.key} className="flex flex-wrap sm:flex-nowrap items-center gap-x-3 gap-y-1 text-xs font-mono">
                 <span className="w-5 shrink-0 text-muted-foreground tabular-nums">{String(i + 1).padStart(2, "0")}</span>
                 <span className="w-24 shrink-0 text-muted-foreground uppercase">{Object.hasOwn(KIND_LABEL, s.kind) ? KIND_LABEL[s.kind] : s.kind}</span>
-                <span className="min-w-0 truncate">{s.label}</span>
+                <span className="order-last basis-full pl-8 sm:order-none sm:basis-auto sm:pl-0 min-w-0 break-words">{s.label}</span>
                 <span className="ml-auto flex shrink-0 items-center gap-1.5">
                   {s.gridLifted && <span className="px-1.5 py-0.5 rounded border border-primary/30 text-primary">grid-lifted</span>}
                   {s.sensitive && <span className="px-1.5 py-0.5 rounded border border-amber-400/30 text-amber-400">sensitive</span>}
@@ -119,7 +119,7 @@ export function Provisioning() {
 
           {plan && (
             <>
-              <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
+              <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
                 <Metric label="Device" value={plan.deviceSerial} accent={plan.matched ? "text-emerald-400" : "text-muted-foreground"} sub={plan.matched ? "matches recording" : "no match"} />
                 <Metric label="Steps planned" value={String(plan.steps.length)} sub={plan.matched ? "in order" : "device untouched"} />
                 {/* Why "none while simulated" is true: planZeroTouchSetup (lib/flows/src/provisioning.ts) gives every step of a
@@ -143,7 +143,7 @@ export function Provisioning() {
                         <span className="inline-flex items-center gap-2 min-w-0">
                           <span className={`w-1.5 h-1.5 rounded-full ${d.dot}`} />
                           <span className="w-20 shrink-0 text-muted-foreground uppercase">{Object.hasOwn(KIND_LABEL, s.kind) ? KIND_LABEL[s.kind] : s.kind}</span>
-                          <span className="truncate">{s.label}</span>
+                          <span className="break-words">{s.label}</span>
                         </span>
                         <span className={`shrink-0 uppercase ${d.text}`}>{d.label}</span>
                       </div>
@@ -184,7 +184,7 @@ function Metric({ label, value, sub, accent }: { label: string; value: string; s
         <CardTitle className="text-xs font-mono uppercase tracking-wider text-muted-foreground">{label}</CardTitle>
       </CardHeader>
       <CardContent>
-        <div className={`text-xl md:text-2xl font-mono font-bold tracking-tight truncate ${accent ?? ""}`}>{value}</div>
+        <div className={`text-xl md:text-2xl font-mono font-bold tracking-tight break-words ${accent ?? ""}`}>{value}</div>
         {sub && <div className="text-xs font-mono text-muted-foreground mt-0.5">{sub}</div>}
       </CardContent>
     </Card>

@@ -431,6 +431,17 @@ checkLiveGateIsolated({
     (() => { const m = toEstateSubjects([owned]); return m.skippedOwnerless === 0 && m.subjects.length === 1; })());
   check("estate: no mapped subject carries the literal \"null\" or a shared synthetic identity",
     mapped.subjects.every((sub) => sub.identity.externalRef !== "null" && sub.identity.externalRef !== "unknown"));
+  const listedTwice = (a: object, b: object) => toEstateSubjects([{ ...owned, ...a }, { ...owned, ...b }]).subjects[0]!;
+  check("estate: a device listed twice is non-compliant when one row says so",
+    listedTwice({ deviceComplianceState: "compliant" }, { deviceComplianceState: "non_compliant" }).posture.compliance === "non_compliant");
+  check("estate: a device listed once keeps its own sync time as reported, also an unreadable one",
+    toEstateSubjects([{ ...owned, deviceLastSeenAt: "not a time" }]).subjects[0]!.posture.lastSyncAt === "not a time");
+  check("estate: a device listed twice has no sync time when one of the two cannot be read",
+    listedTwice({ deviceLastSeenAt: OBSERVED_AT }, { deviceLastSeenAt: "not a time" }).posture.lastSyncAt === null);
+  check("estate: a device listed twice is personal when one row says so",
+    listedTwice({ ownership: "corporate" }, { ownership: "personal" }).device.ownerType === "personal");
+  const profiled = (name: string) => toEstateSubjects([{ ...owned, ownership: "corporate", enrollmentProfileName: name }], { sharedEnrollmentProfiles: ["ward"] }).subjects[0]!.device.ownerType;
+  check("estate: only a declared enrollment profile makes a corporate device shared", profiled("ward") === "shared" && profiled("office") === "corporate");
 }
 
 // ENTRA SIGN-IN CONDITIONAL ACCESS (#253, fixture only). Graph v1.0 signIn: conditionalAccessStatus,

@@ -177,6 +177,10 @@ export class GraphPostureConnector {
       }
       out.push(...body.value);
       url = body["@odata.nextLink"];
+      if (url && !sameOrigin(url, firstUrl)) {
+        // The token and the trust in the answer belong to the configured host alone.
+        throw new GraphConnectorError("bad_response", "Graph named a next page on another host.", res.status);
+      }
       pages += 1;
     }
     // Exiting the cap with a next-page cursor still in hand means the inventory is
@@ -205,6 +209,14 @@ export class GraphPostureConnector {
     // Belt-and-braces: prove at runtime that we only ever issue reads.
     guardReadOnly(req.method);
     return this.transport(req);
+  }
+}
+
+function sameOrigin(url: string, base: string): boolean {
+  try {
+    return new URL(url).origin === new URL(base).origin;
+  } catch {
+    return false;
   }
 }
 

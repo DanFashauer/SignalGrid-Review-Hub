@@ -1064,12 +1064,16 @@ if (typeof createGraphClientCredentialTokenFetcher === "function") {
   check("client credentials: a read two hours later signs in again and returns every device",
     seen.signIns === 2 && later.length === fixture.devices.length);
 
-  for (const roles of [[...READ_ROLES, "User.ReadWrite.All"], [...READ_ROLES, "Mail.Send"], [...READ_ROLES, "Sites.Selected"],
-    [...READ_ROLES, "DeviceManagementManagedDevices.PrivilegedOperations.All"], [], undefined, "User.Read.All", [null]]) {
-    const over = start(jwt({ roles }));
-    let code = "";
-    try { await over.resolution.connector.fetchPosture(OBSERVED_AT); } catch (err) { code = err instanceof GraphConnectorError ? err.code : "other"; }
-    check(`client credentials: a token with permissions ${JSON.stringify(roles)} is refused before any read`, code === "auth_failed" && over.seen.reads === 0);
+  const plain = start(jwt({ roles: READ_ROLES, wids: ["0997a1d0-0d1d-4acb-b408-d5ca73121e90"] }));
+  check("client credentials: the entry Microsoft adds for an application without a directory role is accepted",
+    (await plain.resolution.connector.fetchPosture(OBSERVED_AT)).length === fixture.devices.length);
+  for (const claims of [...["User.ReadWrite.All", "Mail.Send", "Sites.Selected", "BitlockerKey.Read.All", "DeviceLocalCredential.Read.All"]
+    .map((extra) => ({ roles: [...READ_ROLES, extra] })), { roles: [] }, {}, { roles: "User.Read.All" }, { roles: [null] },
+    { roles: READ_ROLES, wids: ["62e90394-69f5-4237-9190-012177145e10"] }, { roles: READ_ROLES, wids: "x" }, { roles: READ_ROLES, scp: "User.ReadWrite.All" }]) {
+    const over = start(jwt(claims));
+    let said = "";
+    try { await over.resolution.connector.fetchPosture(OBSERVED_AT); } catch (err) { said = err instanceof GraphConnectorError ? err.message : "other"; }
+    check(`client credentials: a token with ${JSON.stringify(claims)} is refused before any read, and says why`, said.includes("only the three read permissions") && over.seen.reads === 0);
   }
   for (const token of ["opaque", "a.b.c", `e30.${Buffer.from("null").toString("base64url")}.x`]) {
     const over = start(token);
@@ -1085,6 +1089,10 @@ if (typeof createGraphClientCredentialTokenFetcher === "function") {
         said.includes(name) && !said.includes("fixture-"));
     }
   }
+  check("client credentials: a half-filled set is refused on a dev tier and with live integrations off too",
+    refusal({ GRAPH_CLIENT_ID: "", SIGNALGRID_TIER: "dev" }) !== "" && refusal({ GRAPH_CLIENT_ID: "", SIGNALGRID_LIVE_INTEGRATIONS: "false" }) !== "");
+  const broken = refusal({ GRAPH_TENANT_ID: "", GRAPH_CLIENT_ID: "", GRAPH_CLIENT_SECRET: "", GRAPH_ACCESS_TOKEN: "made\nup" });
+  check("a fixed token with a line break is refused without being shown", broken.includes("GRAPH_ACCESS_TOKEN") && !broken.includes("made"));
   check("client credentials: a fixed token beside them is refused", refusal({ GRAPH_ACCESS_TOKEN: "t" }).includes("keep one"));
   for (const GRAPH_BASE_URL of ["https://graph.microsoft.us/v1.0", "http://graph.microsoft.com/v1.0", "https://graph.microsoft.com.evil.test/v1.0",
     "https://graph.microsoft.com@evil.test/v1.0", "http://127.0.0.1:9"]) {

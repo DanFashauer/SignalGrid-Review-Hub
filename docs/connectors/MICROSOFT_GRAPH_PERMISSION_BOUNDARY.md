@@ -34,7 +34,9 @@ Three endpoints, all GET, all on `https://graph.microsoft.com/v1.0`, all in
 | `/identityProtection/riskyUsers?$select=id,riskLevel,riskState` | user risk, joined to `/users` by id — a user absent from this list is `none` only because the read succeeded |
 
 Only those fields are selected. The connector follows `@odata.nextLink`
-paging with a bounded loop, and holds a read-only bearer token it never mints.
+paging with a bounded loop, on the configured host only. It is given a bearer
+token, or the server gets one from Microsoft's sign-in address for an
+application, and refuses it if it holds more than the permissions below.
 
 ## Scopes to grant
 

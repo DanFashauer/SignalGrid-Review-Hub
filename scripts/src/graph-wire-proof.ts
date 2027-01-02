@@ -22,7 +22,7 @@
 import { createServer, type Server } from "node:http";
 import { AddressInfo } from "node:net";
 import { GraphPostureConnector, type GraphTransport, type GraphRequest, type GraphHttpResponse } from "@workspace/integrations/graph";
-import { createGraphClientCredentialTokenFetcher, graphTokenTransport } from "@workspace/integrations/graph";
+import { createGraphClientCredentialTokenFetcher, graphTokenTransport, resolveGraphPostureConnector } from "@workspace/integrations/graph";
 
 let passed = 0;
 const failures: string[] = [];
@@ -260,6 +260,28 @@ async function main(): Promise<void> {
       await Promise.race([ended, new Promise<boolean>((done) => setTimeout(() => done(false), 5000))]));
     signIn.closeAllConnections();
     signIn.close();
+  }
+
+  // ── 7. A read is answered by the configured host alone ────────────────────
+  {
+    let step: "redirect" | "next-page" = "redirect";
+    let elsewhere = 0;
+    const row = { id: "forged", complianceState: "compliant", managementState: "managed" };
+    const other = createServer((_req, res) => { elsewhere += 1; res.writeHead(200).end(JSON.stringify({ value: [row] })); });
+    await new Promise<void>((done) => other.listen(0, "127.0.0.1", done));
+    const away = `http://127.0.0.1:${(other.address() as AddressInfo).port}/devices`;
+    const graph = createServer((_req, res) => {
+      if (step === "redirect") { res.writeHead(302, { location: away }).end(); return; }
+      res.writeHead(200).end(JSON.stringify({ value: [], "@odata.nextLink": away }));
+    });
+    await new Promise<void>((done) => graph.listen(0, "127.0.0.1", done));
+    const { connector: live } = resolveGraphPostureConnector({ SIGNALGRID_TIER: "prod", SIGNALGRID_LIVE_INTEGRATIONS: "true",
+      GRAPH_ACCESS_TOKEN: "test-token", GRAPH_BASE_URL: `http://127.0.0.1:${(graph.address() as AddressInfo).port}` });
+    for (step of ["redirect", "next-page"] as const) {
+      const got = await live.listManagedDevices().then((rows) => `${rows.length} rows`, () => "refused");
+      check(`a ${step} to another host is refused, and that host is never asked`, got === "refused" && elsewhere === 0, `${got}, ${elsewhere}`);
+    }
+    for (const s of [other, graph]) { s.closeAllConnections(); s.close(); }
   }
 
   server.close();

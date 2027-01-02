@@ -70,7 +70,8 @@ export function createRenewingGraphTransport(
         // late success cannot overwrite a later successful acquisition.
         cached = { accessToken: result.accessToken, expiresAt, renewAt: expiresAt - 300_000 };
         return cached;
-      } catch {
+      } catch (err) {
+        if (err instanceof GraphTokenTooWide) throw err; // Our own fixed text.
         throw authFailed(); // No provider text, token, or original cause escapes.
       } finally {
         clearTimeout(timer);
@@ -134,6 +135,10 @@ export function resolveGraphPostureConnector(
     reason,
     connector: createFixtureGraphPostureConnector(),
   });
+  const accessToken = env.GRAPH_ACCESS_TOKEN?.trim();
+  const baseUrl = env.GRAPH_BASE_URL?.trim() || undefined;
+  // Checked before the gate: a half-filled credential never ends in demo data.
+  const client = graphClientCredential(env, accessToken, baseUrl);
   const tier = (env.SIGNALGRID_TIER ?? "dev").toLowerCase();
   const liveTier = tier === "beta" || tier === "prod";
   if (!liveTier) {
@@ -142,15 +147,12 @@ export function resolveGraphPostureConnector(
   if (env.SIGNALGRID_LIVE_INTEGRATIONS !== "true") {
     return fixture("SIGNALGRID_LIVE_INTEGRATIONS is not 'true'");
   }
-  const accessToken = env.GRAPH_ACCESS_TOKEN?.trim();
-  const baseUrl = env.GRAPH_BASE_URL?.trim() || undefined;
   const transport = transportOverride ?? defaultGraphTransport;
-  const client = graphClientCredential(env, accessToken, baseUrl);
   if (client) {
     const fetchToken = createGraphClientCredentialTokenFetcher(client, renewal.tokenTransport ?? graphTokenTransport);
     const readOnlyToken = async () => {
       const token = await fetchToken();
-      if (!isReadOnlyGraphToken(token.accessToken)) throw new GraphConnectorError("auth_failed", "Graph token is not read-only.");
+      if (!isReadOnlyGraphToken(token.accessToken)) throw new GraphTokenTooWide();
       return token;
     };
     return {
@@ -165,6 +167,10 @@ export function resolveGraphPostureConnector(
   }
   if (!accessToken) {
     return fixture("GRAPH_ACCESS_TOKEN is not set");
+  }
+  if (/[^\x21-\x7e]/.test(accessToken)) {
+    // Refused here, because the request itself would fail with the token in its error text.
+    throw new GraphConnectorError("auth_failed", "GRAPH_ACCESS_TOKEN holds a space, a line break or another character no token has.");
   }
   const config: GraphConnectorConfig = { accessToken, baseUrl };
   return {
@@ -189,8 +195,8 @@ function graphClientCredential(env: NodeJS.ProcessEnv, accessToken: string | und
   if (accessToken) {
     throw new GraphConnectorError("auth_failed", "GRAPH_ACCESS_TOKEN and the Graph client credentials are both set; keep one.");
   }
-  // The sign-in address and the scope are those of Microsoft's worldwide cloud. Its
-  // token must not travel to any other host.
+  // The sign-in address and the scope are those of Microsoft's worldwide cloud, and
+  // its token belongs to no other host.
   if (baseUrl !== undefined && !/^https:\/\/graph\.microsoft\.com(?:\/|$)/i.test(baseUrl)) {
     throw new GraphConnectorError("auth_failed", "Graph client credentials work only with GRAPH_BASE_URL on https://graph.microsoft.com.");
   }
@@ -198,20 +204,31 @@ function graphClientCredential(env: NodeJS.ProcessEnv, accessToken: string | und
   return { tenantId, clientId, clientSecret };
 }
 
+/** Every permission the connector uses. A token that carries any other is refused. */
+const READ_PERMISSIONS = new Set(["User.Read.All", "DeviceManagementManagedDevices.Read.All", "IdentityRiskyUser.Read.All"]);
+
+/** The entry Microsoft puts in `wids` when an application holds no directory role. */
+const NO_DIRECTORY_ROLE = "0997a1d0-0d1d-4acb-b408-d5ca73121e90";
+
+/** Kept apart from a failed sign-in, so an operator can see which of the two it is. */
+class GraphTokenTooWide extends GraphConnectorError {
+  constructor() {
+    super("auth_failed", "Graph token refused: it must hold only the three read permissions and no directory role.");
+  }
+}
+
 /**
- * True only when every application permission in the token is a read permission. An
+ * True only when the token holds nothing but the connector's read permissions. An
  * application gets all it was granted, so the grant is checked and not only the
  * request. No signature check: the token comes straight from Microsoft's sign-in
  * address. A token that cannot be read, or names no permission, is refused.
  */
 function isReadOnlyGraphToken(accessToken: string): boolean {
   try {
-    const payload = JSON.parse(Buffer.from(accessToken.split(".")[1]!, "base64url").toString("utf8")) as { roles?: unknown };
-    return Array.isArray(payload.roles) && payload.roles.length > 0 && payload.roles.every((role) => {
-      // "Resource.Read.All" or "Resource.ReadBasic.All"; every other action is refused.
-      const [, action] = typeof role === "string" && !/write/i.test(role) ? role.split(".") : [];
-      return action === "Read" || action === "ReadBasic";
-    });
+    const claims = JSON.parse(Buffer.from(accessToken.split(".")[1]!, "base64url").toString("utf8")) as Record<string, unknown>;
+    const { roles, wids = [], scp } = claims;
+    return Array.isArray(roles) && roles.length > 0 && roles.every((role) => READ_PERMISSIONS.has(role)) &&
+      Array.isArray(wids) && wids.every((id) => id === NO_DIRECTORY_ROLE) && scp === undefined;
   } catch {
     return false;
   }
@@ -234,6 +251,7 @@ const defaultGraphTransport: GraphTransport = async (req: GraphRequest): Promise
   const res = await fetch(req.url, {
     method: req.method,
     headers: req.headers,
+    redirect: "error", // Another address must not answer for Graph.
     signal: AbortSignal.timeout(10000),
   });
   return { status: res.status, ok: res.ok, json: () => res.json() };

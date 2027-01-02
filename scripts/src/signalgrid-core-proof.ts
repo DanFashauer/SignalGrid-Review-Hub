@@ -2374,6 +2374,7 @@ for (const [fromRow, fromSignal, want, why] of [
   const kept = bounded.listDecisions(T.operator).map((d) => d.id);
   check("memory bound: after 5 evaluates with a bound of 3, exactly 3 decisions remain", kept.length === 3);
   check("memory bound: the three that remain are the three newest (FIFO eviction)", ids.slice(2).every((id) => kept.includes(id)));
+  check("decision list: newest first, also where every decision has the same time", kept.join() === ids.slice(2).reverse().join());
   const throws = (f: () => unknown) => { try { f(); return false; } catch { return true; } };
   check("memory bound: the oldest decision is gone (not_found), not silently kept", throws(() => bounded.getDecision(T.operator, ids[0])));
   const newest = bounded.getDecision(T.operator, ids[4]);

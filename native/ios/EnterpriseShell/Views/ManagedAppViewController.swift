@@ -130,6 +130,9 @@ final class ManagedAppViewController: UIViewController {
                 WKUserScript(source: js, injectionTime: .atDocumentStart, forMainFrameOnly: false))
         }
 
+        TypingWatch { SessionStateManager.shared.userDidInteract() }
+            .watchPages(of: webView.configuration.userContentController)
+
         #if SCREEN_LAYOUT_TESTS && targetEnvironment(simulator)
         if ScreenLayoutTestHost.isEnabled { return }
         #endif

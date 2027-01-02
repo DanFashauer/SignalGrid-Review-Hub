@@ -101,6 +101,7 @@ targets:
       - path: EnterpriseShellTests
         excludes:
           - CompactBarLayoutTests.swift
+          - SessionScreenTests.swift
           - WebPageTests.swift
           - "ScreenLayout/**"
     settings:
@@ -135,6 +136,7 @@ targets:
     platform: iOS
     sources:
       - path: EnterpriseShellTests/WebPageTests.swift
+      - path: EnterpriseShellTests/SessionScreenTests.swift
     dependencies:
       - target: EnterpriseShell
     settings:

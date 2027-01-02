@@ -6,7 +6,7 @@ import { Badge } from "@/components/ui/badge";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { AssuranceBadge } from "@/components/AssuranceBadge";
 import { formatDate } from "@/lib/format";
-import { getAuditV1 } from "@/lib/v1";
+import { getAuditV1, REVIEW_DEMO_BUILD } from "@/lib/v1";
 import { chainAlert, chainBreak, chainGap } from "@/lib/auditChain";
 import { ALL_EVENT_TYPES, auditEventTypes, filterAuditEvents } from "@/lib/auditFilter";
 import { LiveRegion } from "@/components/LiveRegion";
@@ -17,7 +17,7 @@ import { LiveRegion } from "@/components/LiveRegion";
  * on this request, not a stored flag.
  */
 export function Audit() {
-  const { data, isLoading, error } = useQuery({ queryKey: ["v1-audit"], queryFn: getAuditV1, refetchInterval: 30_000 });
+  const { data, isLoading, error, isPaused } = useQuery({ queryKey: ["v1-audit"], queryFn: getAuditV1, refetchInterval: 30_000 });
   // Narrows the table only: the banner and the spoken message read `data`, the whole ledger.
   const [type, setType] = useState(ALL_EVENT_TYPES);
   const shown = filterAuditEvents(data?.events, type);
@@ -45,7 +45,7 @@ export function Audit() {
       <div>
         <h1 className="text-3xl font-bold tracking-tight">Audit</h1>
         <p className="text-muted-foreground mt-1 font-mono text-sm">
-          TAMPER-EVIDENT LEDGER · /v1 CORE · READ WITH THE DEMO AUDITOR KEY (audit:read) <AssuranceBadge />
+          TAMPER-EVIDENT LEDGER · /v1 CORE · {REVIEW_DEMO_BUILD ? "READ WITH THE DEMO AUDITOR KEY (audit:read)" : "NEEDS A TOKEN THAT MAY READ THE AUDIT LEDGER (audit:read)"} <AssuranceBadge />
         </p>
       </div>
 
@@ -75,7 +75,8 @@ export function Audit() {
             {!data.chain.valid ? (chainBreak(data.chain) ? "CHAIN BROKEN" : "CHAIN UNVERIFIED") : data.chain.partial ? "PARTIALLY VERIFIED" : "chain verified"}
           </Badge>
           <span className="text-muted-foreground">
-            {data.chain.length} {data.chain.scope === "global-ledger" ? "global-ledger (all tenants) " : ""}events, every digest recomputed on this request
+            {data.chain.length} {data.chain.scope === "global-ledger" ? "global-ledger (all tenants) " : ""}events
+            {isPaused ? " at the last read, not rechecked since; this browser may be offline" : ", every digest recomputed on this request"}
             {chainBreak(data.chain) ? ` — broken at ${chainBreak(data.chain)}` : data.chain.partial ? ` — ${chainGap(data.chain)}` : ""}
           </span>
         </div>
@@ -141,7 +142,7 @@ export function Audit() {
                       <Badge variant="secondary" className="font-mono text-xs">{e.type}</Badge>
                     </TableCell>
                     <TableCell className="font-mono text-xs truncate max-w-[140px]" title={e.actor}>{e.actor}</TableCell>
-                    <TableCell className="font-mono text-xs truncate max-w-[380px]" title={e.summary}>{e.summary}</TableCell>
+                    <TableCell className="font-mono text-xs break-words max-w-[380px]">{e.summary}</TableCell>
                     <TableCell className="font-mono text-xs text-right text-muted-foreground">{formatDate(e.recordedAt)}</TableCell>
                     <TableCell className="font-mono text-[10px] text-right text-muted-foreground truncate max-w-[120px]" title={e.digest}>
                       {e.digest.slice(0, 12)}…

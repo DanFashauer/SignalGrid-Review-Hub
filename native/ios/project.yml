@@ -66,26 +66,49 @@ targets:
     type: bundle.unit-test
     platform: iOS
     sources:
-      - path: EnterpriseShellTests
       - path: EnterpriseShell/Services/DecisionEngine.swift
       - path: EnterpriseShell/Services/AppWorkflows.swift
       - path: EnterpriseShell/Services/DecisionService.swift
       - path: EnterpriseShell/Services/ManagedAppContainment.swift
       - path: EnterpriseShell/Services/CertificatePinning.swift
+      - path: EnterpriseShell/Services/BLEBadgeReaderProvider.swift
+      - path: EnterpriseShell/Services/IdleLimit.swift
+      - path: EnterpriseShell/Services/SignInAttempt.swift
       - path: EnterpriseShell/Services/SignalContext.swift
       - path: EnterpriseShell/Services/DecisionContinuity.swift
       - path: EnterpriseShell/Services/RemediationAllow.swift
       - path: EnterpriseShell/Services/PostureAllow.swift
       - path: EnterpriseShell/Services/CustodyAllow.swift
       - path: EnterpriseShell/Services/ScreenCapturePolicy.swift
+      - path: EnterpriseShell/Services/AsamProbe.swift
       - path: EnterpriseShell/Services/DeviceBindingCrypto.swift
       - path: EnterpriseShell/Services/AssistWire.swift
       - path: EnterpriseShell/Models/SessionState.swift
       - path: EnterpriseShell/Models/SessionData.swift
+      - path: EnterpriseShellTests
+        excludes:
+          - CompactBarLayoutTests.swift
     settings:
       base:
         # The hermetic test bundle keeps a literal id; it never installs on a device.
         PRODUCT_BUNDLE_IDENTIFIER: com.enterprise.shell.tests
+        # Leaves the CoreBluetooth half of BLEBadgeReaderProvider.swift out of this
+        # bundle. Package.swift defines the same condition; the app target never does.
+        SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited) HERMETIC_TESTS"
+        GENERATE_INFOPLIST_FILE: "YES"
+        SWIFT_VERSION: "5.9"
+        TARGETED_DEVICE_FAMILY: "1,2"
+
+  # UIKit layout has its own hostless bundle: the logic port remains Foundation-only.
+  EnterpriseShellLayoutTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources:
+      - path: EnterpriseShellTests/CompactBarLayoutTests.swift
+      - path: EnterpriseShell/Views/CompactBarLayout.swift
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.enterprise.shell.layout-tests
         GENERATE_INFOPLIST_FILE: "YES"
         SWIFT_VERSION: "5.9"
         TARGETED_DEVICE_FAMILY: "1,2"
@@ -96,12 +119,14 @@ schemes:
       targets:
         EnterpriseShell: all
         EnterpriseShellTests: [test]
+        EnterpriseShellLayoutTests: [test]
     run:
       config: Debug
     test:
       config: Debug
       targets:
         - EnterpriseShellTests
+        - EnterpriseShellLayoutTests
     profile:
       config: Release
     analyze:

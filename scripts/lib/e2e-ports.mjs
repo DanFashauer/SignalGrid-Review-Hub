@@ -1,6 +1,6 @@
 // Free localhost ports for the browser E2E step, so two preflights on one machine never share servers.
 //
-// scripts/playwright.config.ts defaults to fixed ports 4611-4616 and, off CI, sets
+// scripts/playwright.config.ts defaults to fixed ports 4611-4618 and, off CI, sets
 // reuseExistingServer. When a second preflight starts while the first one's servers are
 // still up, Playwright reuses them: the second run tests the FIRST tree's build and can
 // report green for code it never served. Picking free ports for every E2E_*_PORT the caller
@@ -15,7 +15,7 @@ import { isMainModule } from "./is-main.mjs";
 
 const SCRIPTS = join(dirname(fileURLToPath(import.meta.url)), "..");
 
-export const E2E_PORT_VARS = Object.freeze(["E2E_REVIEW_PORT", "E2E_WEB_PORT", "E2E_API_PORT", "E2E_ADMIN_PORT", "E2E_DESKTOP_PORT", "E2E_PWA_PORT"]);
+export const E2E_PORT_VARS = Object.freeze(["E2E_REVIEW_PORT", "E2E_WEB_PORT", "E2E_API_PORT", "E2E_ADMIN_PORT", "E2E_DESKTOP_PORT", "E2E_PWA_PORT", "E2E_ESTATE_API_PORT", "E2E_GATEWAY_PORT"]);
 
 function listenOnFreePort() {
   return new Promise((resolve, reject) => {

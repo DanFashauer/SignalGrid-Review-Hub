@@ -2,6 +2,7 @@ package com.signalgrid.assist.core
 
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.boolean
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.int
 import kotlinx.serialization.json.jsonArray
@@ -144,6 +145,12 @@ class SharedConformanceTest {
                 val want = case["expectDecisionId"]!!.jsonPrimitive.contentOrNull
                 if (decision.decisionId != want) {
                     failures += "  $id: decisionId parsed as ${decision.decisionId}, expected $want"
+                }
+            }
+
+            case["expectLiveRead"]?.jsonPrimitive?.boolean?.let { want ->
+                if (decision.restsOnLiveRead != want) {
+                    failures += "  $id: restsOnLiveRead read as ${decision.restsOnLiveRead}, expected $want"
                 }
             }
 

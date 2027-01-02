@@ -12,7 +12,6 @@ import { readdirSync, readFileSync } from "node:fs";
 // Reads with no visible failure today, per file under src/pages. Every other
 // file has none. When you fix one, lower its number; never raise one.
 const SILENT: Record<string, number> = {
-  "Dashboard.tsx": 1,
   "Handoff.tsx": 1,
   "Signals.tsx": 1,
 };

@@ -1,0 +1,24 @@
+# One checked backup of the pilot server's database. signalgrid-backup.timer starts it once
+# a day; `systemctl start signalgrid-backup.service` starts one now.
+#
+# Before the first start, on the server:
+#   1. The repository is in /opt/signalgrid, its packages are installed, and pnpm, node and
+#      pg_dump are on the PATH of the user below. Another place: change the two paths.
+#   2. /var/backups/signalgrid exists and only this user can write to it.
+#   3. /etc/signalgrid/backup.env has one line, DATABASE_URL=..., with the admin login (see
+#      docs/BACKUP_AND_RESTORE.md, "The runtime role"). Only root may read the file. It is
+#      not in the repository and must never be. Without it this service does not start.
+[Unit]
+Description=SignalGrid: daily database backup, checked
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+User=signalgrid
+UMask=0077
+WorkingDirectory=/opt/signalgrid
+EnvironmentFile=/etc/signalgrid/backup.env
+ExecStart=/bin/bash /opt/signalgrid/scripts/pilot/backup.sh /var/backups/signalgrid
+# A run that hangs would hold back every later one. After this time it counts as failed.
+TimeoutStartSec=6h

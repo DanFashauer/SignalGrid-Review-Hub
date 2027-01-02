@@ -22,7 +22,7 @@ All three are Microsoft Graph application permissions.
 | --- | --- | --- | --- |
 | `DeviceManagementManagedDevices.Read.All` | Your managed devices | Whether a device is compliant and managed, and when it last checked in | The whole read fails, so the pilot can't run on your data |
 | `User.Read.All` | Your directory's users: ID, sign-in name, and whether the account is enabled | Whether the account of the device's user is enabled | The whole read fails, so the pilot can't run on your data |
-| `IdentityRiskyUser.Read.All` | The users Microsoft has flagged as risky: ID, risk level and risk state | To know a user's risk. It is read today, but it does not change any answer yet | The pilot still runs, and no answer changes. SignalGrid doesn't store a user's risk |
+| `IdentityRiskyUser.Read.All` | The users Microsoft has flagged as risky: ID, risk level and risk state | To know a user's risk. SignalGrid answers `allow` only when it is none or low | The pilot still runs, but nobody gets `allow`: the best answer is `step_up`. SignalGrid doesn't store the risk level. The record of an answer can show that the person's state was unclear |
 
 Three facts from Microsoft's documentation that may help you plan:
 
@@ -105,10 +105,9 @@ Ending the pilot does not delete the decision records made up to that point, for
    ([Access tokens](https://learn.microsoft.com/en-us/entra/identity-platform/access-tokens)), so a pilot of 30 to 45
    days needs an answer that the code does not have yet. Settle this before anyone receives the page. The answer
    replaces the second paragraph of section 1.
-2. **Is the risky-user permission worth asking for now?** The connector reads user risk, but the step that hands records
-   to the decision core drops it, so no answer depends on it. An admin may ask why we want it, and Microsoft requires a
-   Microsoft Entra ID P2 license for that list. Either ask for two permissions until risk is used, or keep three and
-   the plain sentence in section 2.
+2. **Is the risky-user permission worth asking for now?** Yes, if the pilot has to show `allow`. A person whose risk is
+   medium, high, hidden or not read gets `step_up` on every device. Microsoft requires a Microsoft Entra ID P2 license
+   for that list, so ask before the pilot whether the customer has it.
 3. **The device read is wider than it needs to be.** It takes each device's whole record and uses only part of it. The
    sentence "Only those fields are selected" in
    [`MICROSOFT_GRAPH_PERMISSION_BOUNDARY.md`](../connectors/MICROSOFT_GRAPH_PERMISSION_BOUNDARY.md) is true for the
@@ -137,9 +136,9 @@ Ending the pilot does not delete the decision records made up to that point, for
 | 1, 7 | One token, taken at start, never renewed | [`index.ts`](../../lib/integrations/src/integrations/graph/index.ts), `GRAPH_ACCESS_TOKEN`; [`posture-connector.ts`](../../lib/integrations/src/integrations/graph/posture-connector.ts), `accessToken` |
 | 2 | The three permission names and what each one reads | [`MICROSOFT_GRAPH_PERMISSION_BOUNDARY.md`](../connectors/MICROSOFT_GRAPH_PERMISSION_BOUNDARY.md) "Scopes to grant" |
 | 2 | They are application permissions | [`permissions.json`](../../artifacts/lab-collections/microsoft-graph/permissions.json), `application` |
-| 2 | Compliance, managed state, last check-in and account state reach the decision; user risk does not | [`estate.ts`](../../lib/integrations/src/integrations/graph/estate.ts), `toEstateSubjects` |
+| 2 | Compliance, managed state, last check-in, account state and user risk reach the decision | [`estate.ts`](../../lib/integrations/src/integrations/graph/estate.ts), `toEstateSubjects` |
 | 2 | Without the device or user permission the whole read fails, and the server does not start on that data | [`posture-connector.ts`](../../lib/integrations/src/integrations/graph/posture-connector.ts), `fetchPosture` and `getAllPages`; [`core.ts`](../../artifacts/api-server/src/lib/core.ts), `buildCore` |
-| 2 | Without the risky-user permission the read goes on, no answer changes, and a user's risk is not stored | [`posture-connector.ts`](../../lib/integrations/src/integrations/graph/posture-connector.ts), `fetchPosture`; [`estate.ts`](../../lib/integrations/src/integrations/graph/estate.ts), `toEstateSubjects`, which drops it; [`types.ts`](../../lib/signalgrid-core/src/types.ts), `Decision` and `DecisionEvidence`, which have no field for it |
+| 2 | Without the risky-user permission the read goes on and nobody gets `allow`; the risk level itself is not stored | [`posture-connector.ts`](../../lib/integrations/src/integrations/graph/posture-connector.ts), `fetchPosture`; [`estate.ts`](../../lib/integrations/src/integrations/graph/estate.ts), `toEstateSubjects`, which turns it into an unknown person; [`types.ts`](../../lib/signalgrid-core/src/types.ts), `Decision` and `DecisionEvidence`, which have no field for the level |
 | 2 | Who can approve Graph application permissions | Microsoft, [Grant tenant-wide admin consent](https://learn.microsoft.com/en-us/entra/identity/enterprise-apps/grant-admin-consent), "Prerequisites" |
 | 2 | An active Intune license is required | Microsoft, [List managedDevices](https://learn.microsoft.com/en-us/graph/api/intune-devices-manageddevice-list?view=graph-rest-1.0), first note |
 | 2, 7 | A Microsoft Entra ID P2 license is required for risky users | Microsoft, [riskyUser](https://learn.microsoft.com/en-us/graph/api/resources/riskyuser?view=graph-rest-1.0), first note |

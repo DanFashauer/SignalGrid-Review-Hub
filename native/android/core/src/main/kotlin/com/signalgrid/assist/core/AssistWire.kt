@@ -115,7 +115,16 @@ object AssistWire {
             )
         }
 
-        return AssistDecision(assist = parsed, reasons = reasons, obligations = obligations, decisionId = decisionId)
+        // Not a reason to refuse whatever it holds: `basis` carries no permission, and a
+        // server from before it existed sends none.
+        val basis = root["basis"]
+        return AssistDecision(
+            assist = parsed,
+            reasons = reasons,
+            obligations = obligations,
+            decisionId = decisionId,
+            restsOnLiveRead = basis is JsonPrimitive && basis.isString && basis.content == "live",
+        )
     }
 
     /** A non-blank JSON STRING. JSON null (once read as the text "null"), numbers, booleans, objects and lists are not ids. */

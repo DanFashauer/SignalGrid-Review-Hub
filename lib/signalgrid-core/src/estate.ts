@@ -34,7 +34,7 @@ import {
  */
 export interface EstateSubject {
   identity: Pick<Identity, "externalRef" | "displayName" | "state" | "assignedRole">;
-  device: Pick<Device, "externalRef" | "name" | "osPlatform" | "osVersion" | "ownerType" | "managementAgent">;
+  device: Pick<Device, "externalRef" | "name" | "osPlatform" | "osVersion" | "ownerType" | "otherOwnerTypes" | "managementAgent">;
   posture: Omit<FixturePostureRecord, "deviceRef" | "identityRef">;
 }
 
@@ -154,9 +154,6 @@ export function buildEstateStore(
     lastSyncAt: null,
   };
   store.putConnector(connector);
-  // This constructor configures Microsoft posture only, so V1 remains active;
-  // seedPolicy also retains the badge-only V3 draft for later activation.
-  seedPolicy(store, tenantId, createdAt);
   const run = runPostureSync(store, clock, connector, postureRecords);
   appendAudit(store, {
     tenantId,
@@ -182,6 +179,9 @@ export function buildEstateStore(
     store.putConnector(custody);
     custodyConnectorId = custody.id;
   }
+  // Select the policy after every configured feed is registered: custody estates
+  // need V5 before their first badge read; posture-only estates keep V4.
+  seedPolicy(store, tenantId, createdAt);
   if (spec.shiftContextSource === "none") {
     declareNoLaborSource(store, clock, tenantId, postureRecords.map((r) => r.deviceRef));
   }

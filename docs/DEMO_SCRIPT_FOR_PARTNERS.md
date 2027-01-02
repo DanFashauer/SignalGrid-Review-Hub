@@ -85,9 +85,20 @@ incident trigger and the approval are scripted, and the page says so.
 "This is SignalGrid's pre-production review surface. Everything shown is
 synthetic and fixture-backed. There are no credentials, tenant IDs, customer
 data, PHI, PII, or live vendor API calls in this demo — and the deployment
-itself tells you that: every screen carries the assurance label, and the
+itself tells you that: the decision, policy, connector setup and audit screens
+carry the assurance label, the Overview screen carries a preview banner, and the
 `/status` page states fixture-backed, advisory, and tier in the server's own
 words, not copy."
+
+Source for the presenter, not to be read out: the label is `AssuranceBadge`, used in
+`artifacts/signalgrid-app/src/pages/decisions/DecisionList.tsx`,
+`artifacts/signalgrid-app/src/pages/decisions/DecisionDetail.tsx`,
+`artifacts/signalgrid-app/src/pages/policies/PolicyList.tsx`,
+`artifacts/signalgrid-app/src/pages/policies/PolicyDetail.tsx`,
+`artifacts/signalgrid-app/src/pages/ConnectorSetup.tsx` and
+`artifacts/signalgrid-app/src/pages/Audit.tsx`. The banner is `PreviewBanner` in
+`artifacts/signalgrid-app/src/App.tsx`, which the `/overview` route renders
+through `DashboardPreview`.
 
 ### 2. The problem, in the worker's terms
 
@@ -125,9 +136,13 @@ Follow the flow the wireframes ratified: connector setup → policy (read) →
 3. **`/policies`** — versioned rule sets with content digests; the pinned
    policy tests run server-side. Read-only at launch: policy changes ride the
    repository.
-4. **Dashboard live panel** — evaluate a decision against the real `/v1` core:
+4. **Overview live panel** (in the menu under "Fixture previews") — evaluate a
+   decision against the real `/v1` core:
    pick the non-compliant preset, watch RESTRICT come back with its reason
    code, decision id, evidence id, and the versioned policy that decided.
+   Source: the menu is in
+   `artifacts/signalgrid-app/src/components/layout/AppLayout.tsx`; the panel is
+   `LiveDecisionPanel` in `artifacts/signalgrid-app/src/pages/Dashboard.tsx`.
 5. **Decision detail** — the trust moment: outcome, matched rules, reason
    codes, the tamper-evident evidence snapshot re-verified on this request,
    every signal with its **source chip**, freshness grade, and provenance
@@ -140,9 +155,21 @@ Follow the flow the wireframes ratified: connector setup → policy (read) →
 
 Use the seeded subjects: the compliant nurse iPad allows; the non-compliant
 ward iPad restricts with DEVICE_NONCOMPLIANT; the disabled account denies; the
-just-rebooted device is awaiting first unlock and local authority is withheld.
+compliant iPad with an out-of-date report asks for an extra step (POSTURE_STALE).
+The just-rebooted device is not on the console; the command
+`pnpm run proof:launch-seam` shows that it restricts while it waits for its first
+unlock.
 For rugged/Android contexts, the Headwind-shaped lab devices tell the same
 story on scanners and kiosks — same engine, different source.
+
+Source for the presenter, not to be read out: the iPad with the out-of-date report
+is `ipad-ward-03` in `lib/signalgrid-core/src/seed.ts`, and the case
+`stale-step-up` in `scripts/src/signalgrid-core-proof.ts` expects an extra step
+with POSTURE_STALE for it. The presets that the console offers are listed in
+`artifacts/signalgrid-app/src/components/LiveDecisionPanel.tsx`; none of them is a
+rebooted device, and no device in `lib/signalgrid-core/src/seed.ts` waits for its
+first unlock. The rebooted iPad is checked in `scripts/src/launch-seam-proof.ts`,
+by the line "la: the rebooted iPad restricts — awaiting first unlock".
 
 ### 6. The enterprise chapter — bring your tenant (later, optional)
 

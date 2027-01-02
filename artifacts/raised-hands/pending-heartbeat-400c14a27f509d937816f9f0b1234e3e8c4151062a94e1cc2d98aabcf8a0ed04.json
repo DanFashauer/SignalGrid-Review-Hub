@@ -7,7 +7,10 @@
   "need": "Cloud lane: inspect the current PR checks and source, then repair or land only through the existing protected review/CI route. This hand does not authorize resending, reposting or closing the original attempt.",
   "whoCanUnblock": "cloud lane",
   "domain": "lane",
-  "status": "open",
+  "status": "resolved",
   "routedTo": null,
-  "where": "https://github.com/DanFashauer/SignalGrid-Review-Hub/pull/3418"
+  "where": "https://github.com/DanFashauer/SignalGrid-Review-Hub/pull/3418",
+  "resolvedAt": "2027-01-02T02:56:30.649Z",
+  "resolvedBy": "cloud",
+  "resolution": "PR 3418 landed on 2026-12-31 09:30Z as a405f46fc0. Nothing is left to do."
 }

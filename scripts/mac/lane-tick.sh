@@ -355,7 +355,11 @@ sign_of_life() {
   if ! text="$(node -e '
     const [result, last] = process.argv.slice(1), now = Date.now();
     const clean = result.replace(/(?:\/(?:Users|home|private|var|tmp|Volumes)\/|(?<![\w.:\/-])~?\/(?=[^\/\s;]))[\s\S]*/g, "(local path; rest withheld)");
-    const sent = clean.includes("/") ? "(result withheld: it held a slash)" : clean;
+    let sent = clean.includes("/") ? "(result withheld: it held a slash)" : clean;
+    // The task intake trusts the state only if the sign names its verdict (objective-loop.mjs,
+    // readVerdict), so that one fixed word stays when the rest is cut or withheld.
+    const verdict = /; objective: (?:goal_met|replan|escalate|broken)(?=;|$)/.exec(result)?.[0];
+    if (verdict && !sent.includes(verdict)) sent += verdict;
     let was = {}; try { was = JSON.parse(last) ?? {}; } catch {}
     const age = now - Date.parse(was.firedAt);
     if (was.result === sent && age >= 0 && age < 30 * 60_000) process.exit(0);

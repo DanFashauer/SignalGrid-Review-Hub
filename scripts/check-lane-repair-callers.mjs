@@ -875,7 +875,10 @@ frozen('SL07','nothing from a local path or after it is sent; text without one p
   for(const held of ['failed: scripts/a.mjs','8/10','at:/opt/x','see https://example.com/a']){
     s.sh(held);assert.equal(s.last().result,'(result withheld: it held a slash)',held);s.sh('quiet');
   }
-  const plain='quiet; raised-hands=2 gaps=1; host=ok';s.sh(plain);assert.equal(s.last().result,plain);
+  for(const [cut,kept] of [['a/b','(result withheld: it held a slash)'],['/Users/fixture/x','failed: (local path; rest withheld)']]){
+    s.sh(`failed: ${cut}; objective: replan; host=ok`);assert.equal(s.last().result,`${kept}; objective: replan`,cut);s.sh('quiet');
+  }
+  const plain='quiet; raised-hands=2 gaps=1; objective: goal_met; host=ok';s.sh(plain);assert.equal(s.last().result,plain);
 });
 frozen('SL06','with an origin that is not GitHub the older route runs and the branch stays away',f=>{
  const s=signFixture(f,{url:'git@gitlab.com:DanFashauer/signalgrid-review-hub.git'}),r=s.sh('quiet');assert.equal(r.old,true,r.out);assert.equal(s.count(),0);

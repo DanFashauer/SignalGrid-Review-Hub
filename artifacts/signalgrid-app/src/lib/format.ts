@@ -56,6 +56,14 @@ export function formatTimeAgo(dateStr: string | undefined | null) {
   return formatDistanceToNow(d, { addSuffix: true }).replace("in less than a minute", "just now");
 }
 
+// How old a /v1 record is, or its time when no age would be true. The demo core runs on a
+// clock that stands still, so it stamps every record with the moment its tenant was made, and
+// "6 months ago" stood under a decision of this second. While the tenant's moment has not
+// been read, the age is not known either.
+export function formatRecordAge(at: string | undefined | null, tenantCreatedAt: string | undefined) {
+  return tenantCreatedAt === undefined || at === tenantCreatedAt ? formatDate(at) : formatTimeAgo(at);
+}
+
 // A count from the API (such as an integration's signalsIngested24h) can arrive missing, null or
 // not a number at all; calling .toLocaleString() on it directly crashed the page into the error
 // boundary (#351). Only a finite number renders; anything else reads as "-", the placeholder the

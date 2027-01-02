@@ -16,7 +16,7 @@ import { OutcomeBadge, IntegrationStatusBadge, SignalStatusBadge } from "@/compo
 import { LiveDecisionPanel } from "@/components/LiveDecisionPanel";
 import { LiveRegion } from "@/components/LiveRegion";
 import { usePrefersReducedMotion } from "@/hooks/use-reduced-motion";
-import { formatCount, formatTimeAgo, formatDate, formatLatency } from "@/lib/format";
+import { formatCount, formatTimeAgo, formatDate, formatLatency, formatRecordAge } from "@/lib/format";
 import {
   HEALTH_BUCKET,
   type HealthBucket,
@@ -153,8 +153,8 @@ export function Dashboard() {
                       <span className="text-xs text-muted-foreground font-mono">{d.deviceId}</span>
                     </div>
                   </div>
-                  <div className="text-right flex shrink-0 flex-col">
-                    <span className="text-xs text-muted-foreground font-mono">{formatTimeAgo(d.createdAt)}</span>
+                  <div className="text-right max-sm:text-left flex shrink-0 flex-col">
+                    <span className="text-xs text-muted-foreground font-mono">{formatRecordAge(d.createdAt, ctx?.tenant?.createdAt)}</span>
                     <span className="text-xs font-mono text-muted-foreground">{formatLatency(d.latencyMs)}</span>
                   </div>
                 </Link>
@@ -166,7 +166,7 @@ export function Dashboard() {
         <div className="space-y-8">
           <ConnectorHealthCard
             assurance={ctx?.assurance}
-            error={ctxError}
+            error={ctxError} tenantCreatedAt={ctx?.tenant?.createdAt}
             lastSync={v1Connectors?.find((c) => c.kind === "microsoft-entra-intune")?.lastSyncAt ?? null}
             connectorsUnread={!v1Connectors && !!connectorsError}
           />
@@ -387,9 +387,9 @@ const LAUNCH_FAMILIES = [
   { id: "local-authority", reads: "offline local-authority grant state" },
 ];
 
-function ConnectorHealthCard({ assurance, error, lastSync, connectorsUnread }: {
+function ConnectorHealthCard({ assurance, error, tenantCreatedAt, lastSync, connectorsUnread }: {
   assurance?: { tier: string; signalSource: "live" | "fixtures" };
-  error: unknown;
+  error: unknown; tenantCreatedAt: string | undefined;
   lastSync: string | null;
   connectorsUnread: boolean;
 }) {
@@ -422,7 +422,7 @@ function ConnectorHealthCard({ assurance, error, lastSync, connectorsUnread }: {
                   ? "live read-only vendor reads — the connector refuses any non-GET by construction"
                   : `SIGNALGRID_TIER=${assurance.tier} — fixture-backed, working connectors; nothing leaves this process`
                 : "resolving mode from /v1/context…"}
-              {lastSync ? ` · last sync ${formatTimeAgo(lastSync)}` : connectorsUnread ? " · last sync unknown: connector records could not be read" : ""}
+              {lastSync ? ` · last sync ${formatRecordAge(lastSync, tenantCreatedAt)}` : connectorsUnread ? " · last sync unknown: connector records could not be read" : ""}
             </p>
           </div>
         )}

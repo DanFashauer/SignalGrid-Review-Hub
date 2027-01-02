@@ -4696,3 +4696,29 @@ Closes-retirement-audit: nightly-build-agent
 **Consequences.** Tooling fixes and new checks from the cloud workers, Codex and the brain land within the hour instead of waiting for the owner. The workers may take `scripts/` tasks that item 3 would pass. The owner's queue holds only product core, decision-path, CI and launch changes.
 
 **Reversal.** The owner reverses this by saying so. Second stops merging under DR-076 at once, this record is struck with the date, and `scripts/**` returns to owner-gated with no code change, because the classifier itself was never altered.
+
+## DR-078 — The brain decides changes to the owner-kept files; only real danger goes to the owner (owner-directed 2026-12-30; PROPOSED)
+
+**Status: PROPOSED 2026-12-30, drafted by the cloud lane on the owner's direction of that day.** It takes effect when the change that carries it lands. Until then DR-076 holds unchanged.
+
+**Context.** DR-076 let reviewed tooling changes land without the owner, and kept a list of files for him: the lane runners, the guard registries, the workflow files, the instruction files, the pinned publishing scripts, the landing tools and this file. On 2026-12-30 three finished and tested changes waited for nothing but his word: a test step, a wording fix and a repair of the Mac's hourly run. None of them carried a danger. Asked whether the brain should decide such changes, the owner answered that it should, and named what he meant by the reserved core.
+
+**The question.** Which changes still need the owner, and what must be true for the brain to decide the rest?
+
+**Decision.**
+1. **To the owner go only:** a real risk of breaking critical infrastructure, a serious security risk, and anything illegal. What only his own accounts can do (a sign-in, a payment) stays with him as a step, not as a decision.
+2. **Loosening or removing a check counts as a security risk.** For example: deleting a test or making it expect less, removing an entry from a step list or a guard registry, adding a skip or a quiet flag, running a check less often or no longer requiring it, lowering a threshold, widening what may be published or claimed, giving a session, a job or a tool more rights, more network reach or access to a key, removing a deny rule, or switching off or weakening a safety hook. Ordinary edits in the same files, such as the text of a skill, stay with the brain. A loosening change goes to the owner, whichever file it is in. **So does every change to who decides:** one that moves a path or a decision from the owner to the brain, or that eases an item of this record, item 6 and the OWNER_RESERVED classification included. The brain never widens its own authority.
+3. **Everything else in the owner-kept files of DR-076 items 1 and 2 is the brain's to decide,** divided as item 6 says, when two independent reviews name the exact head and passed it, every finding is fixed or answered, and every check on that head is green. Neither reviewer is the author.
+4. **The approval names this record.** The review carries `Owner approval: DR-078`, or `Publisher approval: DR-078` for a pinned publishing script, with the two reviews.
+5. **When it is not clear whether item 2 applies, it applies.** When it is not clear which record governs a file, the stricter one does.
+6. **This amends DR-061 rule 2 and the exclusions in DR-037 (launch profile, launch-claims gate, publication boundary), for the decision only.** The paths they name divide like this:
+   - **The brain decides under items 2 to 5:** this file (except what item 2 keeps with the owner), `docs/agent/objective.json`, `README.md`, and the files of the launch profile, the launch-claims gate and the publication boundary. A change there that lets more be published, claimed or launched falls under item 2 and goes to the owner.
+   - **The owner decides, as before:** the golden rules in `CLAUDE.md`, `DecisionEngine.swift` and `AppWorkflows.swift`, and every other path that `scripts/check-owner-gated-surfaces.mjs` classifies OWNER_RESERVED (pricing and positioning, the buyer-facing site and outreach, LICENSE and NOTICE, the compliance and threat-model documents, `docs/COST_MODEL.md`).
+
+   Who merges does not change: a lane still never lands these files on its own review under DR-037 or DR-061. They land through Second's queue with the approval of item 4.
+
+**What this does not change.** DR-073 (no AI in any decision the product makes), DR-061 rules 1, 3 and 4, the fail-closed golden rule, the launch-claims gate and the publication boundary as gates, and who may merge or install. A refusal by a safety check stays a refusal. Pricing, legal texts, the core decision code in the iPhone app and permanent deletion were not part of the question and stay with the owner.
+
+**Consequences.** Finished repairs of the machinery no longer wait for one person. The risk is that the brain changes the checks that catch its own mistakes; items 2, 3 and 5 are the answer to it. The classifier still calls these files owner-gated, so they land one at a time and never in a batch.
+
+**Reversal.** The owner reverses this by saying so. The record is struck with the date, and DR-076 items 1 and 2, DR-061 rule 2 and the DR-037 exclusions hold again as written.

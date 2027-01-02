@@ -68,7 +68,9 @@ id.
 DR-037's recorded exception permits the cloud lane to land SAFETY_MACHINERY
 only after all five conditions above, with the required note and check-run id.
 It does not cover OWNER_RESERVED or DECISION_PATH, or the named exclusions:
-the launch profile, launch-claims gate and publication boundary. Those remain
-owner decisions. Read the current classifier and DR-037 itself before a
+the launch profile, launch-claims gate and publication boundary. No lane lands
+those on its own review. Who decides them is in DR-078 (items 2 to 6): the brain
+with two independent reviews, or the owner when more could be published, claimed
+or launched. Read the current classifier and DR-037 itself before a
 landing; this handoff is not a separate grant of authority. A worker never
 lands its own branch, and changing its provider does not change these rules.

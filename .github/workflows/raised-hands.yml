@@ -200,3 +200,28 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: node scripts/raised-hands.mjs --check --github
+
+      # A timed job silent for too long turns this run red every hour, not only daily (#1564). It runs
+      # in this job, after `hands` has written the list, so it cannot keep the list from being written.
+      - name: Scheduled routines (a job silent too long is red here)
+        id: routines
+        if: ${{ !cancelled() && github.event_name == 'schedule' }}
+        run: node scripts/check-scheduled-routines.mjs > "$RUNNER_TEMP/routines.txt" 2>&1
+      - name: One comment when the owner's machine falls silent, one when that is over
+        if: ${{ !cancelled() && github.event_name == 'schedule' }}
+        uses: actions/github-script@v9
+        env:
+          ROUTINES_OUTCOME: ${{ steps.routines.outcome }}
+        with:
+          script: |
+            const fs = require("fs");
+            let output = "";
+            try {
+              output = fs.readFileSync(`${process.env.RUNNER_TEMP}/routines.txt`, "utf8");
+            } catch {
+              core.warning("The age check left no output; the run is red.");
+            }
+            core.info(output);
+            const { runAlarm } = await import(`${process.env.GITHUB_WORKSPACE}/scripts/routine-silence-alarm.mjs`);
+            const { red } = await runAlarm({ github, context, outcome: process.env.ROUTINES_OUTCOME, output });
+            if (red) core.setFailed("A scheduled job is silent, or the age check could not say.");

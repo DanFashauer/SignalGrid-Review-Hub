@@ -88,7 +88,7 @@ export function IntegrationList() {
   return (
     <div className="p-8 max-w-7xl mx-auto space-y-8">
       {/* Header */}
-      <div className="flex items-start justify-between">
+      <div className="flex max-md:flex-wrap items-start justify-between gap-4">
         <div>
           <h1 className="text-3xl font-bold tracking-tight">Integrations</h1>
           {/* Says what the CONNECTED tile beside it counts: fixture records whose
@@ -146,7 +146,7 @@ export function IntegrationList() {
       {/* Grouped sections */}
       {Object.entries(grouped).map(([category, items]) => (
         <section key={category} className="space-y-4">
-          <div className="flex items-baseline gap-3 border-b border-border pb-2">
+          <div className="flex max-md:flex-wrap items-baseline gap-3 border-b border-border pb-2">
             <h2 className="text-sm font-mono font-bold uppercase tracking-widest">{category}</h2>
             <span className="text-xs font-mono text-muted-foreground">{CATEGORY_DESCRIPTIONS[category]}</span>
             {CATEGORY_OWNER_TEAM[category] && (

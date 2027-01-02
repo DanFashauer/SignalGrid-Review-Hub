@@ -1,14 +1,16 @@
 // The loop check in a checkout whose origin is the standby copy: the branches are listed through origin's own address, which has the login, and a standby that does not answer stays a failing row.
 //   node --test scripts/lib/loop-state.test.mjs
-// Each case runs a copy of the whole script in a throwaway checkout. No case reaches the network: a stand-in `ssh` serves a local bare repository, and a stand-in `git` answers or refuses every listing over https.
+// Each case runs a copy of the whole script in a throwaway checkout, and that script is the only program the test starts: the repositories are written as plain files. No case reaches the network: a stand-in `ssh` serves a local bare repository, and a stand-in `git` answers or refuses every listing over https.
 import test from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { accessSync, constants, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { scratchGitEnv, scratchGitOk } from "./scratch-git.mjs";
+import { deflateSync } from "node:zlib";
+import { scratchGitEnv } from "./scratch-git.mjs";
 
 const SCRIPT = readFileSync(resolve(dirname(fileURLToPath(import.meta.url)), "..", "loop-state.mjs"), "utf8");
 const REPO_PATH = "DanFashauer/SignalGrid-Review-Hub.git";
@@ -23,6 +25,32 @@ function isExecutable(file) {
   try { accessSync(file, constants.X_OK); return true; } catch { return false; }
 }
 
+// One git object written as a loose file, the way git stores it. Returns its id.
+function writeObject(gitDir, type, body) {
+  const data = Buffer.concat([Buffer.from(`${type} ${body.length}\0`), body]), id = createHash("sha1").update(data).digest("hex");
+  mkdirSync(join(gitDir, "objects", id.slice(0, 2)), { recursive: true });
+  writeFileSync(join(gitDir, "objects", id.slice(0, 2), id.slice(2)), deflateSync(data));
+  return id;
+}
+
+// A commit whose tree holds exactly one file.
+function writeCommit(gitDir, file, text, parent) {
+  const blob = writeObject(gitDir, "blob", Buffer.from(text));
+  const tree = writeObject(gitDir, "tree", Buffer.concat([Buffer.from(`100644 ${file}\0`), Buffer.from(blob, "hex")]));
+  const who = "scratch <scratch@invalid> 1700000000 +0000";
+  return writeObject(gitDir, "commit", Buffer.from(`tree ${tree}\n${parent ? `parent ${parent}\n` : ""}author ${who}\ncommitter ${who}\n\nfixture\n`));
+}
+
+// A repository with one commit on `main`, checked out there. Returns the commit's id.
+function writeRepository(gitDir, config) {
+  mkdirSync(join(gitDir, "refs", "heads"), { recursive: true });
+  const base = writeCommit(gitDir, "base.txt", "base\n");
+  writeFileSync(join(gitDir, "HEAD"), "ref: refs/heads/main\n");
+  writeFileSync(join(gitDir, "config"), `[core]\n\trepositoryformatversion = 0\n${config}`);
+  writeFileSync(join(gitDir, "refs", "heads", "main"), `${base}\n`);
+  return base;
+}
+
 // A checkout with one commit on `main` that the Hub also has, plus an unpushed branch when asked for. Returns the finished run and what each stand-in was asked for.
 function run(t, origin, { ssh = "serves", https = "refuses", unpushed = false, config = "" } = {}) {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "loop-state-standby-")));
@@ -33,19 +61,9 @@ function run(t, origin, { ssh = "serves", https = "refuses", unpushed = false, c
   writeFileSync(join(work, "scripts", "loop-state.mjs"), SCRIPT);
   writeFileSync(join(work, "docs", "PURPOSE.md"), "fixture\n");
   const env = { GIT_CONFIG_GLOBAL: globalConfig, GIT_CONFIG_NOSYSTEM: "1" };
-  const git = (...args) => scratchGitOk(work, args, { env });
-  git("init", "-q");
-  git("checkout", "-q", "-B", "main");
-  git("add", "-A");
-  git("commit", "-q", "-m", "base");
-  scratchGitOk(root, ["clone", "-q", "--bare", work, hub], { env });
-  git("remote", "add", "origin", origin);
-  if (unpushed) {
-    git("checkout", "-q", "-b", "only-here");
-    writeFileSync(join(work, "new.txt"), "new\n");
-    git("add", "-A");
-    git("commit", "-q", "-m", "work the standby never saw");
-  }
+  writeRepository(hub, "\tbare = true\n");
+  const gitDir = join(work, ".git"), base = writeRepository(gitDir, `\tbare = false\n[remote "origin"]\n\turl = ${origin}\n\tfetch = +refs/heads/*:refs/remotes/origin/*\n`);
+  if (unpushed) writeFileSync(join(gitDir, "refs", "heads", "only-here"), `${writeCommit(gitDir, "new.txt", "work the standby never saw\n", base)}\n`);
   writeFileSync(join(bin, "ssh"), ssh === "serves"
     ? `#!/bin/sh\nprintf '%s\\n' "$*" >> '${sshLog}'\nexec '${REAL_GIT}' upload-pack '${hub}'\n`
     : `#!/bin/sh\nprintf '%s\\n' "$*" >> '${sshLog}'\necho 'Permission denied (publickey).' >&2\nexit 255\n`, { mode: 0o755 });

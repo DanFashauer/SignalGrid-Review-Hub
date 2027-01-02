@@ -302,10 +302,16 @@ function redactLine(line) {
   return line
     .replace(/\/(?:Users|home)\/[^/\s:]+/g, "/$&/".slice(1, 2) === "" ? "<HOME>" : "<HOME>")
     .replace(/[a-z][a-z0-9+.-]*:\/\/[^\s"']+/gi, "<URL>")
-    .replace(/\b(?:sk|pk|ghp|gho|sgk|xox[abpr])[-_][A-Za-z0-9_-]{8,}/g, "<REDACTED-TOKEN>")
+    .replace(/\b(?:(?:sk|pk|gh[pousr]|github_pat|glpat|sgk|xox[abpr])[-_][A-Za-z0-9_-]{8,}|(?:AKIA|ASIA)[A-Z0-9]{16})/g, "<REDACTED-TOKEN>")
+    .replace(/\b(authorization["']?\s*[:=]\s*["']?)(?:(?:bearer|basic|token)\s+)?[^\s"',]+/gi, "$1<REDACTED>")
+    .replace(/\bbearer\s+[A-Za-z0-9._~+\/=-]{8,}/gi, "Bearer <REDACTED>")
+    // Mail addresses and name@machine. A digit after "@" stays (pkg@1.2.3, icon@2x.png), an IP address does not.
+    .replace(/[A-Za-z0-9._%+-]+@(?:\d{1,3}(?:\.\d{1,3}){3}|[A-Za-z][A-Za-z0-9.-]*)/g, "<ADDRESS>")
+    // Account and group names in the output of `id`.
+    .replace(/(?<=(?:[ug]id=|groups=|,)\d+)\([^)]*\)/g, "(<NAME>)")
     .replace(/\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]+/g, "<REDACTED-JWT>")
     .replace(/\b(?:[A-Za-z0-9+/]{40,}={0,2})\b/g, "<REDACTED-BLOB>")
-    .replace(/\b(\w*(?:secret|password|token|api[_-]?key|credential)\w*)\s*[:=]\s*\S+/gi, "$1=<REDACTED>");
+    .replace(/\b(\w*(?:secret|password|token|api[_-]?key|credential)\w*)["']?\s*[:=]\s*\S+/gi, "$1=<REDACTED>");
 }
 
 /** Run one allowlisted operation. Returns a result row; never throws. */
@@ -706,6 +712,21 @@ function selfTest() {
     readHostVerdict({ measure: () => { throw new Error("no memory_pressure"); } }).verdict === "unknown");
   t("readHostVerdict: the real judge on a non-macOS reading is unknown, never ok",
     readHostVerdict({ measure: () => ({ platform: "linux", freePct: 90, swap: null, chrome: null, memBytes: null }) }).verdict === "unknown");
+
+  // Every shape is put together here, so no scanner reads this file as holding a key.
+  const key = "Ab3".repeat(8);
+  for (const [name, line, secret] of [
+    ["GitHub fine-grained key", `x ${"github_" + "pat_"}${key}`, key],
+    ["GitHub workflow key", `x ${"gh" + "s_"}${key}`, key],
+    ["GitLab key", `x ${"glp" + "at-"}${key}`, key],
+    ["AWS key number", `x ${"AK" + "IA"}${"Q7".repeat(8)}`, "Q7Q7"],
+    ["bearer header", `authorization: Bearer ${key}`, key],
+    ["quoted access_token", `{"access_token":"${key}"}`, key],
+    ["mail address", "by jane.doe@example.com", "jane"],
+    ["name@computer", "ssh jane@janes-mac failed", "jane"],
+    ["id output", "uid=501(jane) gid=20(staff) groups=20(staff),12(everyone)", "jane"],
+  ]) t(`redactLine removes: ${name}`, !redactLine(line).includes(secret));
+  t("redactLine keeps package versions and image names", redactLine("pnpm@9.1.0 icon@2x.png") === "pnpm@9.1.0 icon@2x.png");
 
   const failed = ok.filter((x) => !x).length;
   console.log(`\nself-test ${failed ? "FAILED" : "passed"} (${ok.length - failed}/${ok.length})`);

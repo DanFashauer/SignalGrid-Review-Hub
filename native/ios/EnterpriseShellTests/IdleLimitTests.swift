@@ -36,6 +36,23 @@ final class IdleLimitTests: XCTestCase {
         XCTAssertEqual(idle.remaining(now: 1000 + 500), 0)
     }
 
+    /// A badge tap at second 1000, the phone put away, the sign-in done only later.
+    func testASignInLeftHalfDoneOpensNoSession() {
+        var idle = session()
+        XCTAssertFalse(idle.signedIn(limit: 8, now: 1000 + 16))
+        XCTAssertEqual(idle.remaining(now: 1000 + 16), 0)
+        var unknown = session()
+        XCTAssertFalse(unknown.signedIn(limit: .nan, now: 1001))
+        var noTap = IdleLimit()
+        XCTAssertFalse(noTap.signedIn(limit: 300, now: 1001))
+    }
+
+    func testAnOrdinarySignInOpensWithThePersonsOwnLimit() {
+        var idle = session()
+        XCTAssertTrue(idle.signedIn(limit: 8, now: 1000 + 3))
+        XCTAssertEqual(idle.remaining(now: 1000 + 3), 8)
+    }
+
     func testEveryUnknownEndsTheSession() {
         XCTAssertEqual(IdleLimit().remaining(now: 1000), 0, "no session")
         XCTAssertEqual(session().remaining(now: nil), 0, "no clock")

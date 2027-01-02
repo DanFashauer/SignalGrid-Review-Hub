@@ -28,12 +28,12 @@
 //               and every refresh spends a full Mac CI run that locks out the brain and
 //               the tick (2026-11-11: the tick was deferred on 155 of 180 runs that day).
 //   fix         conflicted, or a required check failed → the builder's queue
-//   land-ready  clean, gating check green on the head, no open thread, not draft, and
+//   land-ready  clean, gating check green on the head, no check still running, no open thread, not draft, and
 //               no DECISION_PATH/OWNER_RESERVED file → a lane lands it under DR-037
 //               (preflight + breadth on the head first). This script NEVER merges.
 //   owner       touches DECISION_PATH or OWNER_RESERVED, or a dependency bump → owner
-//   wait        checks still running (on a behind PR too: a refresh then would restart
-//               them, the Mac-only check included), or a draft
+//   wait        checks still running and none failed (on a behind PR too: a refresh then
+//               would restart them, the Mac-only check included), or a draft
 //   stale       behind mainline with no real commit in STALE_DAYS; reported, not refreshed
 //
 // Every executed action re-reads the PR first and acts only if the head sha and the
@@ -122,7 +122,17 @@ export function classify(pr) {
   if (pr.draft) return { action: "wait", why: "draft" };
   if (pr.unresolvedThreads > 0) return { action: "fix", why: `${pr.unresolvedThreads} unresolved thread(s)` };
   if (ownerGated) return { action: "owner", why: `touches ${[...cats].filter((c) => c !== "SAFETY_MACHINERY").join("+")}` };
+  // Mergeability says nothing about a check that has not finished: "clean" only means that the
+  // REQUIRED checks passed, and "unstable"/"blocked" can come from a running check alone.
+  if (!Array.isArray(pr.checksPending)) return { action: "unknown", why: "unread: checksPending" };
+  const running = pr.checksPending.length ? `${pr.checksPending.length} check(s) still running on the head (${pr.checksPending.slice(0, 3).join(", ")})` : null;
+  if (running && (pr.mergeableState === "unstable" || pr.mergeableState === "blocked")) {
+    if (!Array.isArray(pr.checksFailed)) return { action: "unknown", why: "unread: checksFailed" };
+    if (pr.checksFailed.length) return { action: "fix", why: `mergeable state ${pr.mergeableState}; failed: ${pr.checksFailed.slice(0, 3).join(", ")}` };
+    return { action: "wait", why: running };
+  }
   if (pr.mergeableState !== "clean") return { action: "fix", why: `mergeable state ${pr.mergeableState}` };
+  if (running) return { action: "wait", why: running };
   return { action: "land-ready", why: cats.has("SAFETY_MACHINERY") ? "SAFETY_MACHINERY, all gates green" : "autonomous, all gates green" };
 }
 
@@ -134,19 +144,27 @@ function gh(args, input) {
 }
 const tryGh = (args) => { try { return gh(args); } catch { return null; } };
 
-/** The head's check runs, read once: the gating verdict, and the names of every run not
- *  yet completed. Either is null when the page could not be read in full. */
+const PASSED = new Set(["success", "neutral", "skipped"]);
+
+/** The head's check runs, read once: the gating verdict, the names of every run not yet
+ *  completed, and the names of every completed run that did not pass and that no newer run
+ *  of the same name AND the same app replaced (two apps can use one name; they are separate
+ *  checks, and an unread app replaces nothing). Each is null when the page could not be read in full. */
 export function checksOf(runs) {
-  if (!runs || !Array.isArray(runs.check_runs)) return { gating: null, checksPending: null };
+  if (!runs || !Array.isArray(runs.check_runs)) return { gating: null, checksPending: null, checksFailed: null };
   // A second page could hold a failing gating run, or a running one; an unread page is an
   // unread fact.
-  if (!Number.isSafeInteger(runs.total_count) || runs.total_count > runs.check_runs.length) return { gating: null, checksPending: null };
+  if (!Number.isSafeInteger(runs.total_count) || runs.total_count > runs.check_runs.length) return { gating: null, checksPending: null, checksFailed: null };
   const checksPending = runs.check_runs.filter((c) => c.status !== "completed").map((c) => String(c.name ?? "unnamed"));
+  const checksFailed = runs.check_runs
+    .filter((c) => c.status === "completed" && !PASSED.has(c.conclusion))
+    .filter((c) => !runs.check_runs.some((d) => d.name === c.name && Number.isSafeInteger(c.app?.id) && d.app?.id === c.app.id && d.id > c.id))
+    .map((c) => String(c.name ?? "unnamed"));
   const mine = runs.check_runs.filter((c) => c.name === GATING);
   const gating = !mine.length ? "missing"
     : mine.some((c) => c.status !== "completed") ? "pending"
     : mine.every((c) => c.conclusion === "success") ? "success" : "failure";
-  return { gating, checksPending };
+  return { gating, checksPending, checksFailed };
 }
 const checksAt = (sha) => checksOf(tryGh([`repos/${REPO}/commits/${sha}/check-runs?per_page=100`]));
 
@@ -417,7 +435,7 @@ export function summarize(items, done = []) {
 function selfTest() {
   const sha = "a".repeat(40);
   const base = { number: 7, user: "DanFashauer", headSha: sha, mergeableState: "clean", compareStatus: "ahead",
-    gating: "success", checksPending: [], unresolvedThreads: 0, files: ["docs/agent/NOTE.md"], draft: false, labels: [], ageDays: 1, autoMerge: true };
+    gating: "success", checksPending: [], checksFailed: [], unresolvedThreads: 0, files: ["docs/agent/NOTE.md"], draft: false, labels: [], ageDays: 1, autoMerge: true };
   const cases = [
     [{ ...base }, "land-ready"],
     [{ ...base, number: 439 }, "keep"],
@@ -467,6 +485,19 @@ function selfTest() {
     [{ ...base, ageDays: null }, "unknown"],
     [{ ...base, mergeableState: "blocked" }, "fix"],
     [{ ...base, mergeableState: "unstable" }, "fix"],
+    // A clean PR is not ready while any other check still runs, and an unread list is not "none".
+    [{ ...base, checksPending: ["CodeQL"] }, "wait"],
+    [{ ...base, checksPending: "CodeQL" }, "unknown"],
+    [{ ...base, checksPending: undefined }, "unknown"],
+    // unstable/blocked with a check still running and none failed waits; a failed one is still a fix.
+    [{ ...base, mergeableState: "unstable", checksPending: ["CodeQL"] }, "wait"],
+    [{ ...base, mergeableState: "blocked", checksPending: ["CodeQL"] }, "wait"],
+    [{ ...base, mergeableState: "unstable", checksPending: ["CodeQL"], checksFailed: ["SBOM"] }, "fix"],
+    [{ ...base, mergeableState: "unstable", checksPending: ["CodeQL"], checksFailed: null }, "unknown"],
+    [{ ...base, mergeableState: "unstable", checksPending: "CodeQL" }, "unknown"],
+    // Any other state is not explained by a running check.
+    [{ ...base, mergeableState: "has_hooks", checksPending: ["CodeQL"] }, "fix"],
+    [{ ...base, unresolvedThreads: 1, checksPending: ["CodeQL"] }, "fix"],
     [null, "unknown"],
   ];
   let pass = 0;
@@ -639,6 +670,28 @@ function selfTest() {
     check("an unread check-run list is unread", r3.gating === null && r3.checksPending === null);
     const r4 = checksOf({ total_count: 1, check_runs: [run(GATING, "completed", "success")] });
     check("all runs completed reads as nothing pending", r4.gating === "success" && Array.isArray(r4.checksPending) && r4.checksPending.length === 0);
+  }
+  {
+    const why = classify({ ...base, checksPending: ["CodeQL", "SBOM"] }).why;
+    check("the wait names the checks that still run", why.includes("CodeQL") && why.includes("SBOM"));
+    // checksOf names the completed runs that did not pass; a newer run of the same name replaces an older one.
+    const run = (id, name, status, conclusion = null, app = { id: 15368 }) => ({ id, name, status, conclusion, app });
+    const failedOf = (...check_runs) => checksOf({ total_count: check_runs.length, check_runs }).checksFailed;
+    check("completed runs that did not pass are named; skipped and neutral pass",
+      JSON.stringify(failedOf(run(1, "a", "completed", "failure"), run(2, "b", "completed", "skipped"), run(3, "c", "completed", "neutral"),
+        run(4, "d", "completed", "success"), run(5, "e", "in_progress"), run(6, "f", "completed", "timed_out"))) === '["a","f"]');
+    check("a cancelled run that a newer run of the same name replaced is not a failure",
+      JSON.stringify(failedOf(run(9, "a", "in_progress"), run(8, "a", "completed", "cancelled"))) === "[]");
+    check("a failed run newer than the passing one stays a failure",
+      JSON.stringify(failedOf(run(8, "a", "completed", "success"), run(9, "a", "completed", "failure"))) === '["a"]');
+    check("a newer run of the same name from ANOTHER app, or from an unread one, does not replace a failure",
+      JSON.stringify(failedOf(run(10, "lint", "completed", "failure", { id: 20 }), run(11, "lint", "completed", "success", { id: 21 }))) === '["lint"]'
+      && JSON.stringify(failedOf(run(10, "lint", "completed", "failure", null), run(11, "lint", "completed", "success", null))) === '["lint"]');
+    check("…so a blocked PR with that failure and a running check is a fix, not a wait", classify({ ...base, mergeableState: "blocked",
+      ...checksOf({ total_count: 4, check_runs: [run(1, GATING, "completed", "success"), run(10, "lint", "completed", "failure", { id: 20 }),
+        run(11, "lint", "completed", "success", { id: 21 }), run(12, "CodeQL", "in_progress")] }) }).action === "fix");
+    check("an unread page leaves the failed list unread", checksOf(null).checksFailed === null
+      && checksOf({ total_count: 2, check_runs: [run(1, "a", "completed", "success")] }).checksFailed === null);
   }
   const okFx = fx.filter(Boolean).length;
   const total = cases.length + 1 + rot.length + fx.length;

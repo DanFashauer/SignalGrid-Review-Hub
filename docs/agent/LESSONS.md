@@ -1071,3 +1071,59 @@ block; a stage run on the wrong tier is a lesson here.
 - **evidence:** [PR 3249](https://github.com/DanFashauer/SignalGrid-Review-Hub/pull/3249), review of 2026-12-29 10:09Z: with the asked line, `node scripts/check-web-a11y-basics.mjs` exits 1. [PR 3177](https://github.com/DanFashauer/SignalGrid-Review-Hub/pull/3177), review of 2026-12-28 15:42Z; the rule is number 5 of `docs/agent/RESOURCE_INTAKE.md:77`. Both passed after the repair.
 - **landing:** recorded only — the tasks are written outside this repository. Rule for whoever writes a task: check behaviour with a test that fails before and passes after, and use a text search only for words that must be exact. If the task gives exact words, put them in once and run the gates of that file first. Rule for the builder: when the asked text cannot pass, ask for the task to be corrected before the first push.
 - **status:** landed
+
+## 2026-12-30 — what landed and what failed
+
+### L117 — In a self-test, never mix a fixed date with an age counted from now
+- **date:** 2026-12-30
+- **lane:** cloud
+- **dept:** engineering
+- **incident:** From 2026-12-29 16:00Z every run of one self-test failed, on every branch, although nobody had changed it. Its sample had a fixed retirement date (2026-12-13T00:00Z) and a heartbeat dated "400 hours ago". The case needs the heartbeat to be older than the retirement. On 2026-12-29 at 16:00Z, 400 hours ago became later than the fixed date, so the sample no longer described a retired job. Changes with no fault of their own went red with it and needed mainline merged in and a new run of the gates.
+- **evidence:** [PR 3274](https://github.com/DanFashauer/SignalGrid-Review-Hub/pull/3274), comment of 2026-12-29 16:08Z ("200/201"); the reviews of [PR 3267](https://github.com/DanFashauer/SignalGrid-Review-Hub/pull/3267) and [PR 3272](https://github.com/DanFashauer/SignalGrid-Review-Hub/pull/3272) report preflight exit 1 for the same line, and the second one passed 201 of 201 with the clock set back one hour. Repaired by [PR 3276](https://github.com/DanFashauer/SignalGrid-Review-Hub/pull/3276): both times are now counted from the clock, at `scripts/check-scheduled-routines.mjs:679`.
+- **landing:** `scripts/check-scheduled-routines.mjs`, by [PR 3276](https://github.com/DanFashauer/SignalGrid-Review-Hub/pull/3276), which repairs this sample; no gate looks for the pattern in other tests. Rule for every sample with two times: take both from the clock, or fix both and pass in a fixed "now". If one test turns red on all branches at a round hour, look for this first, and repair it in a change of its own that lands before the others.
+- **status:** landed
+
+### L118 — Two changes that each pass alone can fail together: look for a shared allowance before blaming either
+- **date:** 2026-12-30
+- **lane:** both
+- **dept:** operations
+- **incident:** A batch of ten approved changes failed one check, and no member was wrong by itself. Two of them added lines above the same quoted sentence in one page. The citation check allows a quotation to move by ten lines. Each change alone stayed inside that, and the two together moved it from line 103 to line 118. The other eight members lost the batch as well.
+- **evidence:** [PR 3292](https://github.com/DanFashauer/SignalGrid-Review-Hub/pull/3292), closed 2026-12-29 20:23Z after "Proof scaffold 1/3" failed. The two are [PR 3281](https://github.com/DanFashauer/SignalGrid-Review-Hub/pull/3281) and [PR 3282](https://github.com/DanFashauer/SignalGrid-Review-Hub/pull/3282). A batch without the second one, [PR 3296](https://github.com/DanFashauer/SignalGrid-Review-Hub/pull/3296), landed at 21:10Z. The hold on PR 3282 at 23:10Z names the moved quotation; it was re-anchored and landed at 2026-12-30 05:13Z. The allowance is described at `scripts/check-claim-inventory-anchors.mjs:22`.
+- **landing:** recorded only — the landing job runs outside this repository. Rule for whoever builds a batch: two changes to one file do not go into the same batch; the later one keeps its approval and comes next. Rule for a red batch: run the failed check on mainline with each member alone and then with the members that share a file, before any author is asked for a repair. The change that lands second runs the anchor script with `--write` on the new mainline.
+- **status:** landed
+
+### L119 — Only proof of finished work ends an alarm, not a clean exit
+- **date:** 2026-12-30
+- **lane:** mac
+- **dept:** operations
+- **incident:** A new alarm counts how often a timed run skips its work. In the first version the count went back to zero at the next run that exited 0 and had no line about that skip. A run that finds no network, or that puts its work off, also exits 0. So three skips followed by an offline run showed no alarm, although nothing had been done. Later reviews found two more ways to lose the alarm: a failed run in the same second, and a broken record that was not read because no run had logged a verdict.
+- **evidence:** [PR 3283](https://github.com/DanFashauer/SignalGrid-Review-Hub/pull/3283), review comment of 2026-12-29 19:25Z and hold of 22:31Z, landed 2026-12-30 05:13Z. A working run is now one that logged its verdict, logged no skip, failure or deferral, and whose own record closed with 0: `tick_skips` at `scripts/second-ops/duty_watch.py:804` and `_worked` at line 768. What cannot be read raises the alarm.
+- **landing:** [PR 3283](https://github.com/DanFashauer/SignalGrid-Review-Hub/pull/3283), with its cases in `scripts/second-ops/test_duty_watch_repair.py`. Rule for every alarm that clears itself: name the positive evidence that ends it, and test each way a run can end without doing the work: offline, deferred, failed, killed, and with an unreadable record.
+- **status:** landed
+
+### L120 — A status that is read again on a timer also has to work offline, and its recovery has to be announced
+- **date:** 2026-12-30
+- **lane:** cloud
+- **dept:** engineering
+- **incident:** The sidebar showed "Operational" for as long as the page was open, because it read the API status once. The repair read it again every 15 seconds, and two faults were left. Without a network the query library pauses the timed read and reports no error, so the green "Operational" stayed. And the text for screen readers was the same before, during and after an outage, so the end of the outage was never spoken.
+- **evidence:** [PR 3320](https://github.com/DanFashauer/SignalGrid-Review-Hub/pull/3320), review of 2026-12-30 02:21Z: offline for 35 seconds without a change on screen. With `networkMode: "always"` the footer said "Unreachable" 17 seconds after the network went and "Operational" 4 seconds after it came back. The page on mainline still reads once: `artifacts/signalgrid-app/src/components/layout/AppLayout.tsx:133`.
+- **landing:** pending — [PR 3320](https://github.com/DanFashauer/SignalGrid-Review-Hub/pull/3320) is open. Rule for every status with a timer: set `networkMode: "always"` for that read, and empty the polite text during the outage so that it changes when the service is back. Try three cases in a browser: the server stops, the browser goes offline, and each of them recovers. This is the timed form of L108.
+- **status:** pending
+
+### L121 — Before you remove a warning, find the servers for which it is still true
+- **date:** 2026-12-30
+- **lane:** cloud
+- **dept:** engineering
+- **incident:** A command warned that decisions from two routes may be missing. The current server saves them, so the warning was removed. An older server does not save them, and it also does not say where its list came from. For that answer the new code prints no warning and exits 0. The warning was lost in the one case where it was right. A sister command in the same file already treats a missing source as an incomplete list.
+- **evidence:** [PR 3372](https://github.com/DanFashauer/SignalGrid-Review-Hub/pull/3372), review of 2026-12-30 13:28Z, on head bb913d667. At that head the pilot report printed no sentence when the source was null (cli.ts of that pull request, line 371), while the escapes command in the same file reported PARTIAL (lines 397 and 401). The new test covered the missing value, but expected no sentence for it. Repaired before it landed on 2026-12-30: a list with no named source now prints PARTIAL, in `unnamedSourceLines` in `artifacts/signalgrid-cli/src/cli.ts`.
+- **landing:** `artifacts/signalgrid-cli/src/cli.ts`, by [PR 3372](https://github.com/DanFashauer/SignalGrid-Review-Hub/pull/3372). Rule: a warning goes only for the answers that prove it is no longer needed. A missing or unknown value keeps a warning. When a command talks to a server that can be older than itself, test it with the older answer, and compare it with the sister command.
+- **status:** landed
+
+### L122 — A result taken over from another commit counts only for the same files, and a failed handover is not a pass
+- **date:** 2026-12-30
+- **lane:** cloud
+- **dept:** engineering
+- **incident:** To save a scarce Mac, a change without Apple code was to take over mainline's latest Swift scan. The first version took the newest result without looking at its commit. If an Apple change had just landed and its own scan had failed or was still running, the result of the older code was handed in as current. After that was repaired, a second review found that a result that cannot be fetched or uploaded still leaves the Swift job green, with no scan made.
+- **evidence:** [PR 3349](https://github.com/DanFashauer/SignalGrid-Review-Hub/pull/3349), review of 2026-12-30 11:01Z on head ca3f17f4e, and the later review of head 35c407326. At the second head `sameApple` in the new script of that pull request, codeql-lanes.mjs, compares the Apple files with the scanned commit, and `--carry` still ends with 0 when nothing was carried. Nothing had landed.
+- **landing:** pending — [PR 3349](https://github.com/DanFashauer/SignalGrid-Review-Hub/pull/3349) is open. Rule for every check that reuses an earlier result: compare the checked files with the commit the result was made from, and do the real run when they differ or cannot be compared. When the handover fails, do the real run or fail the job. Test both: a newer commit whose own run failed, and an answer that cannot be read.
+- **status:** pending

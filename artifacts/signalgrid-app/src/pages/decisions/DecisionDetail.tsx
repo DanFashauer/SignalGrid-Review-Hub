@@ -55,7 +55,7 @@ export function DecisionDetail() {
 
       {d.explanation && <p className="text-sm text-muted-foreground font-mono">{d.explanation}</p>}
 
-      <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
+      <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
         <Card className="border-border md:col-span-1">
           <CardHeader>
             <CardTitle className="text-sm font-mono uppercase tracking-wider text-muted-foreground">Context</CardTitle>
@@ -65,7 +65,7 @@ export function DecisionDetail() {
             <Field label="DEVICE ID" value={d.deviceId} />
             <div>
               <div className="text-xs text-muted-foreground font-mono mb-1">WORKFLOW</div>
-              <Badge variant="secondary" className="font-mono">{d.workflowId}</Badge>
+              <Badge variant="secondary" className="font-mono whitespace-normal break-all">{d.workflowId}</Badge>
             </div>
             <Field label="POLICY" value={`${d.policyId} · v${d.policyVersion}`} accent />
             <Field label="REVIEW STATUS" value={`${d.reviewStatus}${d.reviewable ? " · reviewable" : ""}`} />
@@ -77,12 +77,12 @@ export function DecisionDetail() {
                 <div className="text-xs text-muted-foreground font-mono mb-1">ROUTE OWNER</div>
                 <div className="flex flex-wrap gap-1.5">
                   {routing.owners.map((o) => (
-                    <Badge key={o.id} variant="outline" className="font-mono text-xs" title={o.covers}>
+                    <Badge key={o.id} variant="outline" className="font-mono text-xs whitespace-normal" title={o.covers}>
                       {o.label}
                     </Badge>
                   ))}
                   {routing.unclassified.map((c) => (
-                    <Badge key={c} variant="outline" className="font-mono text-xs bg-status-deny border-transparent" title="This reason code has no owner in the IT-layer model — extend scripts/it-layer-model.mjs.">
+                    <Badge key={c} variant="outline" className="font-mono text-xs whitespace-normal bg-status-deny border-transparent" title="This reason code has no owner in the IT-layer model — extend scripts/it-layer-model.mjs.">
                       {c}: UNCLASSIFIED
                     </Badge>
                   ))}
@@ -101,17 +101,17 @@ export function DecisionDetail() {
           </CardContent>
         </Card>
 
-        <div className="md:col-span-2 space-y-6">
+        <div className="lg:col-span-2 space-y-6">
           <Card className="border-border">
             <CardHeader>
               <CardTitle className="text-sm font-mono uppercase tracking-wider text-muted-foreground">Why — matched rules</CardTitle>
             </CardHeader>
             <CardContent className="space-y-3">
               {d.matchedRules.map((r) => (
-                <div key={r.ruleId} className="flex items-center justify-between border border-border rounded p-3 bg-card/50">
+                <div key={r.ruleId} className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 border border-border rounded p-3 bg-card/50">
                   <div className="flex items-center gap-3 min-w-0">
                     <OutcomeBadge outcome={r.outcome} />
-                    <span className="font-mono text-sm truncate">{r.reasonCode}</span>
+                    <span className="font-mono text-sm break-all">{r.reasonCode}</span>
                   </div>
                   <span className="font-mono text-xs text-muted-foreground">{r.ruleId} · {r.severity}</span>
                 </div>
@@ -165,7 +165,7 @@ export function DecisionDetail() {
                   <div className="grid grid-cols-2 md:grid-cols-3 gap-2">
                     {Object.entries(ev.evidence.evidence ?? {}).map(([k, v]) => (
                       <div key={k} className="border border-border rounded p-2 bg-card/50">
-                        <div className="text-[10px] text-muted-foreground font-mono uppercase">{k}</div>
+                        <div className="text-[10px] text-muted-foreground font-mono uppercase break-all">{k}</div>
                         <div className="font-mono text-xs break-all">{typeof v === "object" ? JSON.stringify(v) : String(v)}</div>
                       </div>
                     ))}
@@ -174,7 +174,7 @@ export function DecisionDetail() {
                     <div className="text-xs text-muted-foreground font-mono mb-2 uppercase">Signals used</div>
                     <div className="space-y-2">
                       {(ev.evidence.signalsUsed ?? []).map((s) => (
-                        <div key={s.id} className="flex items-center justify-between border border-border rounded p-2 bg-card/50 gap-3">
+                        <div key={s.id} className="flex flex-wrap items-center justify-between border border-border rounded p-2 bg-card/50 gap-3">
                           <span className="font-mono text-xs font-bold">{s.category}</span>
                           <span className="font-mono text-xs break-all">{String(s.value)}</span>
                           {sourceSystemOf(s.sourceReference) && (
@@ -189,7 +189,7 @@ export function DecisionDetail() {
                           >
                             {s.freshness}
                           </Badge>
-                          <span className="font-mono text-[10px] text-muted-foreground truncate max-w-[200px]" title={s.sourceReference}>
+                          <span className="basis-full font-mono text-[10px] text-muted-foreground break-all" title={s.sourceReference}>
                             {s.sourceReference}
                           </span>
                         </div>

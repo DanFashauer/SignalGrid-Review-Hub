@@ -357,6 +357,41 @@ async function main() {
   check("#229: tenantId null / requestId 5 are refused (columns store TEXT/NULL)",
     (await badScalar({ tenantId: null })) && (await badScalar({ requestId: 5 })));
 
+  // ── #2098: only the exact workflowKey field is public routing metadata ────
+  setAuditBackend(new InMemoryAuditBackend());
+  const secretKeyNames = ["apiKey", "key", "signingKey", "workflowKeySecret", "workflow_key", "WORKFLOWKEY", "WorkflowKey"];
+  const workflowNode = () => ({
+    workflowKey: "clinical-session",
+    ...Object.fromEntries(secretKeyNames.map((name) => [name, SECRET])),
+    secret: { workflowKey: SECRET },
+  });
+  await appendAuditRecord("session.start", { type: "user", id: "workflow-user" }, {
+    meta: {
+      ...workflowNode(),
+      context: workflowNode(),
+      entries: [workflowNode(), { nested: [workflowNode()] }],
+    },
+  });
+  const workflowRecords = await getAuditRecords();
+  const workflowMeta = workflowRecords[0]?.meta as Record<string, unknown> | undefined;
+  const workflowContext = workflowMeta?.context as Record<string, unknown> | undefined;
+  const workflowEntries = workflowMeta?.entries as Record<string, unknown>[] | undefined;
+  const workflowNestedEntries = workflowEntries?.[1]?.nested as Record<string, unknown>[] | undefined;
+  const workflowNodes = [workflowMeta, workflowContext, workflowEntries?.[0], workflowNestedEntries?.[0]];
+  check("workflowKey: the fresh backend holds the one appended fixture", workflowRecords.length === 1);
+  check("workflowKey: the exact case-sensitive field stays readable at the top level",
+    workflowMeta?.workflowKey === "clinical-session");
+  check("workflowKey: the exact field stays readable in nested objects and arrays",
+    workflowNodes.slice(1).every((node) => node?.workflowKey === "clinical-session"));
+  for (const name of secretKeyNames) {
+    check(`workflowKey: ${name} stays redacted at every depth`,
+      workflowNodes.every((node) => node?.[name] === "[REDACTED]"));
+  }
+  check("workflowKey: a secret-named object still hides a nested workflowKey",
+    workflowNodes.every((node) => node?.secret === "[REDACTED]"));
+  check("workflowKey: no secret fixture value reaches the readable ledger",
+    !JSON.stringify(workflowRecords).includes(SECRET));
+
   const total = passed + failures.length;
   console.log(`Audit-ledger proof: ${passed}/${total} assertions passed`);
   if (failures.length) {

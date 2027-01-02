@@ -16,7 +16,7 @@ import { OutcomeBadge, IntegrationStatusBadge, SignalStatusBadge } from "@/compo
 import { LiveDecisionPanel } from "@/components/LiveDecisionPanel";
 import { LiveRegion } from "@/components/LiveRegion";
 import { usePrefersReducedMotion } from "@/hooks/use-reduced-motion";
-import { formatCount, formatTimeAgo, formatDate, formatLatency } from "@/lib/format";
+import { formatCount, formatTimeAgo, formatDate, formatLatency, formatRecordAge } from "@/lib/format";
 import {
   HEALTH_BUCKET,
   type HealthBucket,
@@ -145,16 +145,16 @@ export function Dashboard() {
                 <div className="text-sm text-muted-foreground p-4 text-center">{v1Decisions ? "No decisions yet." : "Loading…"}</div>
               )}
               {(v1Decisions ?? []).slice(0, 5).map(d => (
-                <Link key={d.id} href={`/decisions/${d.id}`} className="flex items-center justify-between p-3 border border-border rounded bg-card/50 hover:bg-card/80 transition-colors">
-                  <div className="flex items-center gap-3">
+                <Link key={d.id} href={`/decisions/${d.id}`} className="flex max-sm:flex-wrap items-center justify-between gap-x-3 p-3 border border-border rounded bg-card/50 hover:bg-card/80 transition-colors">
+                  <div className="flex min-w-0 items-center gap-3">
                     <OutcomeBadge outcome={d.outcome} />
-                    <div className="flex flex-col">
+                    <div className="flex min-w-0 flex-col break-all">
                       <span className="font-mono text-sm">{d.identityId}</span>
                       <span className="text-xs text-muted-foreground font-mono">{d.deviceId}</span>
                     </div>
                   </div>
-                  <div className="text-right flex flex-col">
-                    <span className="text-xs text-muted-foreground font-mono">{formatTimeAgo(d.createdAt)}</span>
+                  <div className="text-right max-sm:text-left flex shrink-0 flex-col">
+                    <span className="text-xs text-muted-foreground font-mono">{formatRecordAge(d.createdAt, ctx?.tenant?.createdAt)}</span>
                     <span className="text-xs font-mono text-muted-foreground">{formatLatency(d.latencyMs)}</span>
                   </div>
                 </Link>
@@ -166,7 +166,7 @@ export function Dashboard() {
         <div className="space-y-8">
           <ConnectorHealthCard
             assurance={ctx?.assurance}
-            error={ctxError}
+            error={ctxError} tenantCreatedAt={ctx?.tenant?.createdAt}
             lastSync={v1Connectors?.find((c) => c.kind === "microsoft-entra-intune")?.lastSyncAt ?? null}
             connectorsUnread={!v1Connectors && !!connectorsError}
           />
@@ -387,9 +387,9 @@ const LAUNCH_FAMILIES = [
   { id: "local-authority", reads: "offline local-authority grant state" },
 ];
 
-function ConnectorHealthCard({ assurance, error, lastSync, connectorsUnread }: {
+function ConnectorHealthCard({ assurance, error, tenantCreatedAt, lastSync, connectorsUnread }: {
   assurance?: { tier: string; signalSource: "live" | "fixtures" };
-  error: unknown;
+  error: unknown; tenantCreatedAt: string | undefined;
   lastSync: string | null;
   connectorsUnread: boolean;
 }) {
@@ -409,7 +409,7 @@ function ConnectorHealthCard({ assurance, error, lastSync, connectorsUnread }: {
               <div key={f.id} className="flex items-center justify-between gap-3 p-2 border border-border rounded bg-card/50">
                 <div className="min-w-0">
                   <span className="font-mono text-xs font-bold">{f.id}</span>
-                  <span className="text-[10px] text-muted-foreground font-mono block truncate">{f.reads}</span>
+                  <span className="text-[10px] text-muted-foreground font-mono block">{f.reads}</span>
                 </div>
                 <Badge variant="outline" className={`font-mono uppercase text-[10px] border-transparent shrink-0 ${live ? "bg-signal-nominal" : "bg-signal-unknown"}`}>
                   {assurance ? (live ? "live" : "fixture") : "…"}
@@ -422,7 +422,7 @@ function ConnectorHealthCard({ assurance, error, lastSync, connectorsUnread }: {
                   ? "live read-only vendor reads — the connector refuses any non-GET by construction"
                   : `SIGNALGRID_TIER=${assurance.tier} — fixture-backed, working connectors; nothing leaves this process`
                 : "resolving mode from /v1/context…"}
-              {lastSync ? ` · last sync ${formatTimeAgo(lastSync)}` : connectorsUnread ? " · last sync unknown: connector records could not be read" : ""}
+              {lastSync ? ` · last sync ${formatRecordAge(lastSync, tenantCreatedAt)}` : connectorsUnread ? " · last sync unknown: connector records could not be read" : ""}
             </p>
           </div>
         )}

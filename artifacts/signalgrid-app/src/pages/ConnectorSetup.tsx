@@ -193,13 +193,14 @@ export function ConnectorSetup() {
             <div className="text-xs text-muted-foreground">{String(runSync.error instanceof Error ? runSync.error.message : runSync.error)}</div>
           )}
           {(syncs.data ?? []).slice(0, 8).map((r) => (
-            <div key={r.id} className="flex items-center justify-between gap-3 border border-border rounded p-2 bg-card/50 text-xs">
+            <div key={r.id} className="flex flex-wrap items-center justify-between gap-3 border border-border rounded p-2 bg-card/50 text-xs">
               <span>{formatDate(r.completedAt)}</span>
               <span className="uppercase">{r.status}</span>
               <span>{r.recordsProcessed} records · {r.signalsNormalized} signals</span>
-              <span className="text-muted-foreground truncate max-w-[260px]" title={r.note}>{r.note}</span>
+              <span className="text-muted-foreground min-w-0 max-w-[260px] break-words" title={r.note}>{r.note}</span>
             </div>
           ))}
+          {(syncs.data ?? []).length > 8 && <div className="text-xs text-muted-foreground">Showing the newest 8 of {syncs.data?.length} sync runs</div>}
           {syncs.isError && (
             <div className="text-xs text-muted-foreground">Sync history could not be read.</div>
           )}

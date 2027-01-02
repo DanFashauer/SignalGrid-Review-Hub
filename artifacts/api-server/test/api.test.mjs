@@ -2370,6 +2370,45 @@ async function run() {
     }
   }
 
+  // ── evaluate names the RECORDED subject, not the requested one ─────────────
+  // Every ref the fixtures hold resolves to an identity with that same ref, so the
+  // check on the main server cannot tell a subject read back from the decision from
+  // one copied out of the request. This server's directory also answers to an alias:
+  // a preload makes the core's identity lookup of `alias.nurse` find nurse.compliant.
+  // The real route and the real core run; only the lookup key is changed.
+  {
+    const PORT6B = await freePort();
+    const BASE6B = `http://localhost:${PORT6B}/api`;
+    const aliasDirectory = `
+      const get = Map.prototype.get;
+      Map.prototype.get = function (key) {
+        return get.call(this, key === "tenant_northwind|alias.nurse" ? "tenant_northwind|nurse.compliant" : key);
+      };`;
+    const server6b = spawn("node", ["--import", `data:text/javascript,${encodeURIComponent(aliasDirectory)}`, serverEntry], {
+      env: { ...process.env, PORT: String(PORT6B), NODE_ENV: "production", LOG_LEVEL: "silent" },
+      stdio: ["ignore", "ignore", "inherit"],
+    });
+    try {
+      let ready6b = false;
+      const start6b = Date.now();
+      while (Date.now() - start6b < 15000) {
+        try { if ((await fetch(`${BASE6B}/healthz`)).ok) { ready6b = true; break; } } catch { /* not up yet */ }
+        await new Promise((r) => setTimeout(r, 250));
+      }
+      check("recorded subject: the server whose directory knows an alias becomes ready", ready6b === true);
+      const aliased = await fetch(`${BASE6B}/v1/decisions/evaluate`, {
+        method: "POST",
+        headers: { authorization: `Bearer ${KEYS.operator}`, "content-type": "application/json" },
+        body: JSON.stringify({ identityRef: "alias.nurse", deviceRef: "ipad-ward-01", workflowKey: "clinical-session" }),
+      });
+      const aliasedBody = await aliased.json().catch(() => null);
+      check("recorded subject: asked about an alias, evaluate names the identity the decision was recorded for",
+        aliased.status === 200 && aliasedBody?.decision?.subjectId === "nurse.compliant");
+    } finally {
+      server6b.kill("SIGTERM");
+    }
+  }
+
   // ── durable GET /v1/audit verifies the WHOLE chain (DR-025 item 3) ─────────
   // The route's durable branch used verifyLedger()'s capped first-10,000-row
   // read, so on a longer ledger chain.count froze at 10,000, chain.truncated
@@ -2619,8 +2658,8 @@ async function run() {
       const startRow = (auditFBody?.events ?? []).find((e) => e.type === "session.start" && e.subject === startedFBody?.session?.id);
       check("session start audit: the durable server starts a session and serves its session.start row",
         bootedF.up === true && startedF.status === 200 && typeof startedFBody?.session?.id === "string" && startRow !== undefined);
-      // workflowKey is not asserted: the ledger's redactor matches any meta key containing
-      // "key", so the row stores it as "[REDACTED]" (reported on #154, not changed here).
+      // The exact workflowKey field is public routing metadata; the outcome matrix
+      // below checks that the durable ledger keeps it readable (#2098).
       check("session start audit: the row keeps deviceRef and outcome",
         startRow?.ledgerRecord?.meta?.deviceRef === "ipad-ward-01" &&
         startRow?.ledgerRecord?.meta?.outcome === startedFBody?.decision?.outcome);
@@ -2629,6 +2668,34 @@ async function run() {
         JSON.stringify(startRow?.ledgerRecord?.meta?.reasonCodes) === JSON.stringify(startedFBody.decision.reasonCodes) &&
         typeof startedFBody?.decision?.evidenceSnapshotId === "string" &&
         startRow?.ledgerRecord?.meta?.evidenceSnapshotId === startedFBody.decision.evidenceSnapshotId);
+
+      for (const [identityRef, deviceRef, outcome] of [
+        ["nurse.compliant", "ipad-ward-01", "allow"],
+        ["nurse.stale", "ipad-ward-03", "step_up"],
+        ["nurse.noncompliant", "ipad-ward-02", "restrict"],
+        ["nurse.badge_forced", "ipad-badge-02", "deny"],
+      ]) {
+        const response = await fetch(`http://localhost:${PORT7F}/api/v1/sessions/start`, {
+          method: "POST",
+          headers: { authorization: `Bearer ${KEYS.operator}`, "content-type": "application/json" },
+          body: JSON.stringify({ identityRef, deviceRef, workflowKey: "clinical-session", ttlSeconds: 600 }),
+        });
+        const body = await response.json().catch(() => null);
+        const decisionId = body?.decision?.decisionId;
+        check(`session start audit (${outcome}): the fixture returns its expected outcome and a nonempty decision id`,
+          response.status === 200 && body?.decision?.outcome === outcome &&
+          typeof decisionId === "string" && decisionId.trim() !== "");
+        const audit = await getAudit(PORT7F);
+        const auditBody = await audit.json().catch(() => null);
+        const row = (auditBody?.events ?? []).find((event) =>
+          event.type === "session.start" && event.ledgerRecord?.meta?.decisionId === decisionId);
+        check(`session start audit (${outcome}): the decision locates a row with readable workflowKey and the session subject`,
+          audit.status === 200 && typeof decisionId === "string" && decisionId.trim() !== "" &&
+          row?.ledgerRecord?.meta?.workflowKey === "clinical-session" &&
+          typeof body?.session?.id === "string" && body.session.id.trim() !== "" &&
+          row?.subject === body.session.id);
+      }
+
       // SESSION START SAVES ITS GATING DECISION (#155): on the durable server the
       // session's decisionId must resolve at GET /v1/decisions/:id and /evidence in its
       // own tenant (the real-Postgres twin lives in proof:decision-store-pg).
@@ -3516,10 +3583,14 @@ async function run() {
       stdio: ["ignore", "ignore", "inherit"],
     });
     // The same stub behind a door that can be shut: a server that has read once, and whose next
-    // read fails, stops saying "live". Started first because the shortest refresh is 30 seconds.
+    // read is refused (an expired token), stops saying "live" and shows it on the connector, until
+    // the door opens again. Started first because the shortest refresh is 30 seconds.
     let doorShut = false;
+    let doorReads = 0; // the reads the door let in, one per refresh
+    let refusedAt; // when it first refused one
     const door = netCreateHttpServer((httpReq, httpRes) => {
-      if (doorShut) { httpRes.writeHead(500).end("{}"); return; }
+      if (!doorShut && httpReq.url === "/deviceManagement/managedDevices") doorReads++;
+      if (doorShut) { refusedAt ??= new Date().toISOString(); httpRes.writeHead(401).end(JSON.stringify({ error: { message: "the-source-said-this" } })); return; }
       graphStub.emit("request", httpReq, httpRes);
     });
     const DOOR_PORT = await freePort("127.0.0.1");
@@ -3536,16 +3607,35 @@ async function run() {
       headers: { authorization: `Bearer ${ESTATE_OWNER}`, "content-type": "application/json" },
       body: JSON.stringify({ identityRef: "live-user-001", deviceRef: "live-healthy", workflowKey: "shared-device-session" }),
     }).then((r) => r.json()).catch(() => null);
+    const doorShows = async () => {
+      const read = (path) => fetch(`http://localhost:${PORT15}/api${path}`, { headers: { authorization: `Bearer ${ESTATE_OWNER}` } })
+        .then((r) => r.json()).catch(() => null);
+      const connector = (await read("/v1/connectors"))?.connectors?.[0];
+      const runs = (await read(`/v1/connectors/${connector?.id}/sync-runs`))?.syncRuns;
+      const audit = JSON.stringify((await read("/v1/audit")) ?? null);
+      const landedAt = (runs ?? []).filter((run) => run.status === "success").map((run) => run.completedAt).sort().at(-1);
+      return { status: connector?.status, at: connector?.lastSyncAt, landedAt, runs: runs?.length, missed: audit.split("Estate posture NOT refreshed").length - 1, leaks: audit.includes("the-source-said-this") };
+    };
     const doorRun = (async () => {
       const up = await waitReady(PORT15);
       const first = await askDoor();
+      const before = await doorShows();
       doorShut = true;
+      const good = doorReads;
       let last = first;
       for (let i = 0; i < 90 && last?.basis === "live"; i++) {
         await new Promise((r) => setTimeout(r, 500));
         last = await askDoor();
       }
-      return { up, first, last };
+      const shut = await doorShows();
+      const openedAt = new Date().toISOString();
+      doorShut = false;
+      let healed = last;
+      for (let i = 0; i < 90 && healed?.basis !== "live"; i++) {
+        await new Promise((r) => setTimeout(r, 500));
+        healed = await askDoor();
+      }
+      return { up, first, last, healed, before, shut, after: { ...(await doorShows()), reads: doorReads }, openedAt, good };
     })();
     // The same again for one PERSON: allowed on a colleague's device until a refresh reads them as high risk.
     let flagged = false;
@@ -3644,6 +3734,21 @@ async function run() {
       doorSaw.up && doorSaw.first?.assist === "allow" && doorSaw.first?.basis === "live");
     check(`estate basis: when its next read fails it still answers, and no longer says live (got ${doorSaw.last?.assist}/${doorSaw.last?.basis})`,
       doorSaw.last?.assist === "allow" && doorSaw.last?.basis === "unknown");
+    // No check counts on how soon this process looks: on a busy computer more refreshes can pass unseen.
+    const { before: readOnce, shut: refused, after: readAgain, openedAt, good } = doorSaw;
+    // The time has to be that of the last read that landed, to the millisecond: an attempt starts before the source refuses it, so "earlier than the refusal" proves nothing.
+    const refusalShown = (seen) => seen.status === "degraded" && Boolean(seen.at) && seen.at === seen.landedAt && seen.at >= readOnce.at && seen.at < refusedAt && seen.runs >= readOnce.runs && seen.runs <= good;
+    check(`estate outage: a refused read shows on the connector, its last real read time and its runs as they were (${JSON.stringify([readOnce, refused, refusedAt, good])})`,
+      readOnce.status === "healthy" && Boolean(readOnce.at) && readOnce.runs > 0 && refusalShown(refused));
+    check("estate outage: a read time that is the start of the refused attempt, or a run more than the source let in, does not pass",
+      !refusalShown({ ...refused, at: new Date(Date.parse(refusedAt) - 1).toISOString() }) && !refusalShown({ ...refused, runs: good + 1 }));
+    check("estate outage: the audit log tells it once, without the source's own words",
+      readOnce.missed === 0 && refused.missed === 1 && readAgain.missed === 1 && !refused.leaks && !readAgain.leaks);
+    const healedBy = (seen) => seen.status === "healthy" && seen.at >= openedAt && seen.runs > refused.runs && seen.runs <= seen.reads;
+    check(`estate outage: the next good read makes the connector healthy again and the answer live (${JSON.stringify(readAgain)}, got ${doorSaw.healed?.assist}/${doorSaw.healed?.basis})`,
+      healedBy(readAgain) && doorSaw.healed?.assist === "allow" && doorSaw.healed?.basis === "live");
+    check("estate outage: a look that comes one refresh late counts as healed too; one without a new read, or with more runs than reads, does not",
+      healedBy({ ...readAgain, runs: readAgain.runs + 1, reads: readAgain.reads + 1 }) && !healedBy({ ...readAgain, runs: readAgain.reads + 1 }) && !healedBy({ ...readAgain, runs: refused.runs }) && !healedBy({ ...readAgain, at: refused.at }));
     graphStubSaw.length = 0;
     graphStubAuth.length = 0;
 

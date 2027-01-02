@@ -32,9 +32,16 @@ final class SessionStateManager: ObservableObject, BadgeReaderProviderDelegate, 
     /// A badge tapped DURING an active session, held until the full teardown reaches
     /// .lockedIdle and then replayed as a fresh authentication (see handleBadgeTap).
     private var pendingReplayBadgeId: String?
+    /// When that badge was tapped: its sign-in counts from then, not from the end of the teardown.
+    private var pendingReplayTappedAt: TimeInterval?
+    private var attempt = SignInAttempt()
+    /// The sign-in that the badge screen shows; its delayed step passes this number.
+    private(set) var capturedSignIn = 0
+    private var isDroppingSignIn = false
     private var activityTimer: Timer?
     private var timeoutTimer: Timer?
-    /// The last touch, on a clock that goes on while the phone sleeps. Main thread only.
+    /// The badge tap, then the last touch, on a clock that goes on while the phone sleeps.
+    /// Main thread only.
     private var idle = IdleLimit()
     private let timeoutGracePeriod: TimeInterval = 5.0
     
@@ -92,9 +99,13 @@ final class SessionStateManager: ObservableObject, BadgeReaderProviderDelegate, 
     /// had already changed. Serializing transitions on the MAIN queue puts writers
     /// on the same serial executor as every reader: ordering is preserved (async
     /// enqueue, exactly as before), and cross-thread interleaving is gone.
-    func transition(to newState: SessionState, error: Error? = nil) {
+    ///
+    /// A step of a sign-in passes its number: it counts only while that sign-in is still the
+    /// running one, asked when the step is carried out, not when it is ordered.
+    func transition(to newState: SessionState, error: Error? = nil, of signIn: Int? = nil) {
         DispatchQueue.main.async { [weak self] in
             guard let self = self else { return }
+            if let signIn, !self.attempt.isRunning(signIn) { return }
             
             // Validate transition
             guard self.currentState.allowedTransitions.contains(newState) else {
@@ -106,6 +117,15 @@ final class SessionStateManager: ObservableObject, BadgeReaderProviderDelegate, 
                 return
             }
             
+            // The sign-in may have waited on a phone nobody held. Asked last, right before the
+            // session opens.
+            if newState == .activeSession, !self.idle.signedIn(
+                limit: UserDefaults.standard.object(forKey: "idle_timeout") as? TimeInterval ?? IdleLimit.standard,
+                now: IdleLimit.now()) {
+                self.dropSignIn()
+                return
+            }
+
             let previousState = self.currentState
             
             // Execute state-specific entry/exit actions
@@ -139,6 +159,11 @@ final class SessionStateManager: ObservableObject, BadgeReaderProviderDelegate, 
     
     private func exitState(_ state: SessionState) {
         switch state {
+        case .lockedIdle:
+            // The badge was tapped: the time limit counts from here, not from the open session.
+            idle.start(limit: IdleLimit.standard, now: pendingReplayTappedAt ?? IdleLimit.now())
+            pendingReplayTappedAt = nil
+            startTimeoutTimer()
         case .activeSession:
             stopActivityTimer()
             stopTimeoutTimer()
@@ -151,6 +176,14 @@ final class SessionStateManager: ObservableObject, BadgeReaderProviderDelegate, 
     private func enterState(_ state: SessionState) {
         switch state {
         case .lockedIdle:
+            attempt.drop()
+            isDroppingSignIn = false
+            idle.stop()
+            // A sign-out has taken the session already. One that is still here belongs to a
+            // sign-in that was dropped or failed: the server has to hear of it.
+            if let session = currentSession {
+                Task { try? await endRemotely(session, reason: .timeout) }
+            }
             cleanupCurrentSession()
             capturedBadgeId = nil
             // Kiosk-lock the idle shared device until someone authenticates.
@@ -170,12 +203,13 @@ final class SessionStateManager: ObservableObject, BadgeReaderProviderDelegate, 
 
         case .badgeCaptured:
             // Badge ID is already set before transition
-            break
+            capturedSignIn = attempt.begin()
             
         case .authenticating:
             // Begin OIDC authentication flow
+            let number = attempt.begin()
             Task {
-                await beginAuthentication()
+                await beginAuthentication(number)
             }
             
         case .enrolling:
@@ -187,14 +221,20 @@ final class SessionStateManager: ObservableObject, BadgeReaderProviderDelegate, 
             
         case .provisioning:
             // Configure session based on persona
+            let number = attempt.begin()
             Task {
-                await provisionSession()
+                await provisionSession(number)
             }
             
         case .activeSession:
+            // Here, because the time limit can still refuse the session until now. No user id:
+            // this log stays on a shared phone after the session. The server's own record says
+            // who held the session with this id.
+            AuditLogger.shared.log(event: .sessionStarted, metadata: [
+                "sessionId": currentSession?.sessionId ?? "unknown",
+                "persona": currentSession?.persona.roleName ?? "unknown"
+            ])
             startActivityTimer()
-            idle.start(limit: UserDefaults.standard.object(forKey: "idle_timeout") as? TimeInterval ?? 300.0,
-                       now: IdleLimit.now())
             startTimeoutTimer()
             // Authenticated → release the kiosk so the device is usable normally
             // (still constrained to admin-configured apps/policy via MDM).
@@ -286,9 +326,9 @@ final class SessionStateManager: ObservableObject, BadgeReaderProviderDelegate, 
 
     // MARK: - Authentication Flow
     
-    private func beginAuthentication() async {
+    private func beginAuthentication(_ number: Int) async {
         guard let badgeId = capturedBadgeId else {
-            transition(to: .lockedIdle, error: SessionError.missingBadgeId)
+            transition(to: .lockedIdle, error: SessionError.missingBadgeId, of: number)
             return
         }
         
@@ -305,9 +345,14 @@ final class SessionStateManager: ObservableObject, BadgeReaderProviderDelegate, 
                 deviceSerial: DeviceInfo.serialNumber ?? "unknown"
             )
             
+            guard await isRunning(number) else {
+                await endUnused(startSessionResponse.controlPlaneSessionId)
+                return
+            }
+
             // Check if badge is not enrolled - initiate enrollment flow
             if startSessionResponse.error?.code == "BADGE_NOT_ENROLLED" {
-                await handleUnenrolledBadge(badgeId: badgeId)
+                await handleUnenrolledBadge(badgeId: badgeId, number)
                 return
             }
             
@@ -332,21 +377,25 @@ final class SessionStateManager: ObservableObject, BadgeReaderProviderDelegate, 
             )
             
             let authResult: AuthenticationResult
-            if let provider = identityProvider {
-                authResult = try await provider.authenticate(credentials: credentials, persona: persona)
-            } else {
+            do {
                 // FLAGGED (get-it-building): OIDCAuthService returns OIDCTokenResult,
                 // which is NOT adapted to AuthenticationResult here — assigning it was a
                 // type error. Rather than guess the mapping, fail closed and require a
                 // configured identity provider. TODO: add an OIDCTokenResult ->
                 // AuthenticationResult adapter to restore this legacy fallback.
-                throw SessionError.authenticationFailed("No identity provider configured")
+                guard let provider = identityProvider else {
+                    throw SessionError.authenticationFailed("No identity provider configured")
+                }
+                authResult = try await provider.authenticate(credentials: credentials, persona: persona)
+            } catch {
+                await endUnused(startSessionResponse.controlPlaneSessionId)
+                throw error
             }
             
             // Create session data. The id is the CONTROL PLANE's session id when it
             // minted one: `sessions/{id}/end` and `/refresh` are keyed by it, and a
             // locally minted UUID answered 404 on both.
-            var session = SessionData(
+            let session = SessionData(
                 sessionId: startSessionResponse.controlPlaneSessionId ?? sessionToken,
                 userId: user.userId,
                 badgeId: badgeId,
@@ -357,34 +406,42 @@ final class SessionStateManager: ObservableObject, BadgeReaderProviderDelegate, 
                 expiry: authResult.expiry
             )
             
-            currentSession = session
-            AuditLogger.shared.currentSessionId = session.sessionId
+            // In one step on the main thread, so that the sign-in cannot be dropped in between.
+            let taken = try await MainActor.run { () throws -> Bool in
+                guard self.attempt.isRunning(number) else { return false }
+                self.currentSession = session
+                AuditLogger.shared.currentSessionId = session.sessionId
+                try self.identityProvider?.keep(authResult)
+                self.transition(to: .provisioning, of: number)
+                return true
+            }
+            if !taken {
+                try? await endRemotely(session, reason: .timeout)
+            }
 
-            // Transition to provisioning
-            transition(to: .provisioning)
-            
         } catch {
+            guard await isRunning(number) else { return }
             // Check if this might be an unenrolled badge error
             if isUnenrolledBadgeError(error) {
-                await handleUnenrolledBadge(badgeId: badgeId)
+                await handleUnenrolledBadge(badgeId: badgeId, number)
                 return
             }
             
             AuditLogger.shared.log(event: .authenticationFailed, metadata: [
                 "error": error.localizedDescription
             ])
-            transition(to: .lockedIdle, error: error)
+            transition(to: .lockedIdle, error: error, of: number)
         }
     }
     
     /// Handle the case where a badge is not enrolled
-    private func handleUnenrolledBadge(badgeId: String) async {
+    private func handleUnenrolledBadge(badgeId: String, _ number: Int) async {
         AuditLogger.shared.log(event: .badgeNotEnrolled, metadata: [
             "badgeId": maskBadgeId(badgeId)
         ])
         
         // Transition to enrolling state to show enrollment UI
-        transition(to: .enrolling)
+        transition(to: .enrolling, of: number)
         
         // Check enrollment status with backend
         do {
@@ -394,9 +451,10 @@ final class SessionStateManager: ObservableObject, BadgeReaderProviderDelegate, 
                 deviceSerial: DeviceInfo.serialNumber ?? "unknown"
             )
             
+            guard await isRunning(number) else { return }
             if enrollmentResponse.isEnrolled {
                 // Badge was enrolled, proceed to authentication
-                await beginAuthentication()
+                await beginAuthentication(number)
             } else if enrollmentResponse.needsProvisioning {
                 // Stay on the enrollment screen so the user can read the guidance and
                 // choose "Try Another Badge" or "Contact Administrator". Previously this
@@ -408,14 +466,15 @@ final class SessionStateManager: ObservableObject, BadgeReaderProviderDelegate, 
                 ])
             } else {
                 // Cannot enroll badge
-                transition(to: .lockedIdle, error: SessionError.enrollmentNotAvailable)
+                transition(to: .lockedIdle, error: SessionError.enrollmentNotAvailable, of: number)
             }
             
         } catch {
+            guard await isRunning(number) else { return }
             AuditLogger.shared.log(event: .badgeEnrollmentFailed, metadata: [
                 "error": error.localizedDescription
             ])
-            transition(to: .lockedIdle, error: error)
+            transition(to: .lockedIdle, error: error, of: number)
         }
     }
     
@@ -448,9 +507,9 @@ final class SessionStateManager: ObservableObject, BadgeReaderProviderDelegate, 
     
     // MARK: - Session Provisioning
     
-    private func provisionSession() async {
-        guard var session = currentSession else {
-            transition(to: .lockedIdle, error: SessionError.missingSession)
+    private func provisionSession(_ number: Int) async {
+        guard let session = currentSession else {
+            transition(to: .lockedIdle, error: SessionError.missingSession, of: number)
             return
         }
         
@@ -459,36 +518,32 @@ final class SessionStateManager: ObservableObject, BadgeReaderProviderDelegate, 
             applyPersonaConfiguration(session.persona)
             
             // Launch required apps
-            await launchRequiredApps(for: session.persona)
+            await launchRequiredApps(for: session.persona, number)
             
-            // Save session to secure storage. In an UNSIGNED simulator build the
-            // keychain has no entitlement and returns errSecMissingEntitlement (-34018);
-            // don't let that abort the demo lifecycle (real/signed builds persist normally).
-            #if targetEnvironment(simulator)
-            if DemoMode.isEnabled {
-                try? KeychainService.shared.saveSession(session)
-            } else {
+            // On the main thread with the last check, so that nothing is kept of a sign-in that was
+            // dropped while the apps opened. In an UNSIGNED simulator build the keychain has no
+            // entitlement and returns errSecMissingEntitlement (-34018); don't let that abort the
+            // demo lifecycle (real/signed builds persist normally).
+            try await MainActor.run {
+                guard self.attempt.isRunning(number) else { return }
+                #if targetEnvironment(simulator)
+                if DemoMode.isEnabled {
+                    try? KeychainService.shared.saveSession(session)
+                } else {
+                    try KeychainService.shared.saveSession(session)
+                }
+                #else
                 try KeychainService.shared.saveSession(session)
+                #endif
+                self.transition(to: .activeSession, of: number)
             }
-            #else
-            try KeychainService.shared.saveSession(session)
-            #endif
-            
-            // Transition to active session
-            transition(to: .activeSession)
-            
-            // No user id: this log stays on a shared phone after the session. The
-            // server's own record says who held the session with this id.
-            AuditLogger.shared.log(event: .sessionStarted, metadata: [
-                "sessionId": session.sessionId,
-                "persona": session.persona.roleName
-            ])
-            
+
         } catch {
+            guard await isRunning(number) else { return }
             AuditLogger.shared.log(event: .sessionProvisioningFailed, metadata: [
                 "error": error.localizedDescription
             ])
-            transition(to: .lockedIdle, error: error)
+            transition(to: .lockedIdle, error: error, of: number)
         }
     }
     
@@ -519,7 +574,7 @@ final class SessionStateManager: ObservableObject, BadgeReaderProviderDelegate, 
     
     // MARK: - App Launching
     
-    private func launchRequiredApps(for persona: Persona) async {
+    private func launchRequiredApps(for persona: Persona, _ number: Int) async {
         let launcher = AppLauncher.shared
         let config = persona.appLaunchConfig
         let autoIds = Set(config.autoLaunchApps)
@@ -529,6 +584,7 @@ final class SessionStateManager: ObservableObject, BadgeReaderProviderDelegate, 
         // app on provisioning, immediately switching away from the configured workspace.
         let toLaunch = (config.requiredApps + config.optionalApps).filter { autoIds.contains($0.appId) }
         for app in toLaunch {
+            guard await isRunning(number) else { return }
             do {
                 try await launcher.launchEnterpriseApp(app)
             } catch {
@@ -541,6 +597,30 @@ final class SessionStateManager: ObservableObject, BadgeReaderProviderDelegate, 
         }
     }
     
+    // MARK: - A sign-in that was left half done
+
+    private func isRunning(_ number: Int) async -> Bool {
+        await MainActor.run { self.attempt.isRunning(number) }
+    }
+
+    /// Too much time since the badge tap: back to the badge screen, and the server is told.
+    /// Main thread only.
+    private func dropSignIn() {
+        guard !isDroppingSignIn else { return }
+        isDroppingSignIn = true
+        // At once, not only at the badge screen: no answer may get in before it.
+        attempt.drop()
+        AuditLogger.shared.log(event: .sessionTimeout, metadata: ["stage": currentState.rawValue])
+        transition(to: .lockedIdle, error: SessionError.authenticationFailed(
+            "The sign-in took too long. Tap your badge again."))
+    }
+
+    /// The server opened a session for a sign-in that is over or was refused.
+    private func endUnused(_ sessionId: String?) async {
+        guard let sessionId else { return }
+        _ = try? await BackendService.shared.endSession(sessionId: sessionId, reason: .timeout)
+    }
+
     // MARK: - Session Termination
     
     private var isTerminating = false
@@ -578,24 +658,7 @@ final class SessionStateManager: ObservableObject, BadgeReaderProviderDelegate, 
         clearLocalSessionData()
 
         do {
-            // Step 1: Revoke identity provider tokens (from the captured copy)
-            if let accessToken = session.accessToken {
-                if let provider = identityProvider {
-                    try await provider.revokeAuthentication(token: accessToken)
-                } else {
-                    // Fallback to legacy OIDC
-                    try await OIDCAuthService.shared.revokeToken(accessToken)
-                }
-            }
-
-            // Step 2: Send audit logs to backend
-            try await sendSessionAudit(session: session, reason: reason)
-
-            // Step 3: Notify backend of session end
-            try await BackendService.shared.endSession(
-                sessionId: session.sessionId,
-                reason: reason
-            )
+            try await endRemotely(session, reason: reason)
 
             // Transition to locked idle (local data already cleared above)
             transition(to: .lockedIdle)
@@ -616,6 +679,27 @@ final class SessionStateManager: ObservableObject, BadgeReaderProviderDelegate, 
         }
     }
     
+    private func endRemotely(_ session: SessionData, reason: SessionEndReason) async throws {
+        // Step 1: Revoke identity provider tokens (from the captured copy)
+        if let accessToken = session.accessToken {
+            if let provider = identityProvider {
+                try await provider.revokeAuthentication(token: accessToken)
+            } else {
+                // Fallback to legacy OIDC
+                try await OIDCAuthService.shared.revokeToken(accessToken)
+            }
+        }
+
+        // Step 2: Send audit logs to backend
+        try await sendSessionAudit(session: session, reason: reason)
+
+        // Step 3: Notify backend of session end
+        try await BackendService.shared.endSession(
+            sessionId: session.sessionId,
+            reason: reason
+        )
+    }
+
     // MARK: - Data Cleanup
     
     private func cleanupCurrentSession() {
@@ -831,7 +915,7 @@ final class SessionStateManager: ObservableObject, BadgeReaderProviderDelegate, 
         // run-loop-less GCD worker never fires, which here means the idle timeout
         // silently never expires (review finding).
         DispatchQueue.main.async { [weak self] in
-            guard let self = self, self.currentState == .activeSession else { return }
+            guard let self = self, self.currentState != .lockedIdle, self.currentState != .terminating else { return }
             self.timeoutTimer?.invalidate()
             self.timeoutTimer = Timer.scheduledTimer(withTimeInterval: self.idle.remaining(now: IdleLimit.now()), repeats: false) { [weak self] _ in
                 guard let self = self, !self.endIfLeftTooLong() else { return }
@@ -847,11 +931,17 @@ final class SessionStateManager: ObservableObject, BadgeReaderProviderDelegate, 
         }
     }
     
-    /// Ends the session when nobody has touched the phone for too long, sleep included.
+    /// Ends the session when nobody has touched the phone for too long, sleep included. The same
+    /// for a sign-in, which counts from its badge tap.
     /// True when it is over: nothing of it may be shown any more. Call on the main thread.
     @discardableResult
     func endIfLeftTooLong() -> Bool {
-        guard currentState == .activeSession, idle.remaining(now: IdleLimit.now()) <= 0 else { return false }
+        guard currentState != .lockedIdle, currentState != .terminating,
+              idle.remaining(now: IdleLimit.now()) <= 0 else { return false }
+        guard currentState == .activeSession else {
+            dropSignIn()
+            return true
+        }
         if !isTerminating {
             AuditLogger.shared.log(event: .sessionTimeout, metadata: nil)
             endSession(userInitiated: false)
@@ -861,13 +951,15 @@ final class SessionStateManager: ObservableObject, BadgeReaderProviderDelegate, 
 
     /// Reset the inactivity timeout in response to genuine user interaction.
     /// The 60s activity heartbeat deliberately does NOT call this — otherwise the
-    /// session could never idle-out. Wired to real touches via SessionWindow.
+    /// session could never idle-out. Wired to real touches via SessionWindow and to typing via
+    /// TypingWatch.
     ///
     /// A touch after the limit ends the session instead: on a phone that just woke, it can
     /// arrive before any other check. False then, and the touch must not reach the old screen.
     @discardableResult
     func userDidInteract() -> Bool {
-        guard currentState == .activeSession else { return true }
+        // During a sign-in a touch renews nothing: it is not known whose it is.
+        guard currentState == .activeSession else { return !endIfLeftTooLong() }
         guard idle.touch(now: IdleLimit.now()) else {
             endIfLeftTooLong()
             return false
@@ -900,13 +992,17 @@ final class SessionStateManager: ObservableObject, BadgeReaderProviderDelegate, 
             // Token expires in less than 5 minutes: refresh through the CONFIGURED
             // identity provider (this used to call the legacy OIDCAuthService,
             // whose placeholder tenant endpoint could not even form a URL).
+            let refreshed = currentSession?.sessionId
             do {
                 _ = try await refreshActiveSession()
             } catch {
                 AuditLogger.shared.log(event: .tokenRefreshFailed, metadata: [
                     "error": error.localizedDescription
                 ])
-                endSession(userInitiated: false)
+                // The next person's session does not end because the last one's renewal failed.
+                if currentSession?.sessionId == refreshed {
+                    endSession(userInitiated: false)
+                }
             }
         }
     }
@@ -1053,6 +1149,7 @@ final class SessionStateManager: ObservableObject, BadgeReaderProviderDelegate, 
                 "stage": "deferred_until_teardown"
             ])
             pendingReplayBadgeId = badgeId
+            pendingReplayTappedAt = IdleLimit.now()
             endSession(userInitiated: true)
         } else {
             // No active session - start new authentication

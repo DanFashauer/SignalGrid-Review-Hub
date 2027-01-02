@@ -281,6 +281,40 @@ export, verify offline, byte-flip caught at two layers, truncation caught by the
 manifest, mid-file deletion localized — is pinned by `proof:audit-ledger`
 (`scripts/src/audit-ledger-proof.ts`), which drives the same code these commands run.
 
+## Export one customer's decisions
+
+The ledger export above covers every tenant and holds no decision records. To give one
+customer their own records, use the decision export
+([`decision-export.ts`](../scripts/src/decision-export.ts)). It reads the database and
+changes nothing in it. Run both commands from the repository root:
+
+```bash
+DATABASE_URL=... pnpm --filter @workspace/scripts exec tsx ./src/decision-export.ts export --tenant tenant_SLUG --out /full/path/decisions.ndjson
+pnpm --filter @workspace/scripts exec tsx ./src/decision-export.ts verify /full/path/decisions.ndjson   # needs no database
+```
+
+- **The tenant.** `SLUG` is the value of `SIGNALGRID_ESTATE_TENANT` on the server
+  ([`core.ts`](../artifacts/api-server/src/lib/core.ts), `estateSpecFromEnv`). While the
+  server runs, `GET /v1/context` shows the whole id under `tenant.id`.
+- **The path.** Use a full path, because the command runs inside `scripts/`. Do not put
+  `--` before `export`: the tool refuses it.
+- **What you get.** One line for each saved decision of that tenant, with its evidence,
+  and a manifest beside it (`decisions.ndjson.manifest.json`) with the record count, the
+  first and last times and the file's SHA-256. Only the account that ran the command can
+  read the two files. The tool never overwrites a file, and after a refusal it leaves no
+  new file behind. A tenant with no saved decisions is refused, so a mistyped id does not
+  give you an empty export.
+- **What is not in it.** The audit log, sessions, and anything held only in memory, such
+  as the answer to a `step_up`. While the server runs, `GET /v1/decisions/{id}` returns
+  that answer.
+- **Treat the file as personal data.** It holds references to people and devices, and
+  whatever the host app sent with a request.
+- **Write the SHA-256 down somewhere else.** The export prints it. The evidence digests do
+  not cover the outcomes, so after the export only this number protects them.
+
+`verify` checks the file against its manifest, and each decision against its evidence. It
+does not prove that the database itself was right, and it does not decide anything again.
+
 ## Two ledgers, honestly
 
 This repository carries **two audit chains**, and they are not the same thing:

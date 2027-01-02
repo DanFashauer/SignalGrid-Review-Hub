@@ -212,13 +212,16 @@ tells them about `requestContext`: send references, not identifiers.
 ## What this means for claims
 
 - No surface may state a retention **duration** as shipped. The honest
-  present-tense claims are narrow: session **expiry** exists, and ledger
-  **export** exists as the operator-side `db:export-ledger` CLI only — no
+  present-tense claims are narrow: session **expiry** exists, and **export**
+  exists as two operator-side commands only. `db:export-ledger` exports the
+  ledger and has **no tenant filter**. `scripts/src/decision-export.ts` exports
+  the saved decisions of **one tenant** with their evidence
+  ([how to run it](BACKUP_AND_RESTORE.md#export-one-customers-decisions)). No
   `/v1` export route exists in the published contract
-  (`lib/api-spec/v1-openapi.yaml` defines no export operation), and the CLI
-  has **no tenant filter**, so per-tenant customer self-serve export is not
-  available today. Any surface implying a customer can export their own data
-  overclaims.
+  (`lib/api-spec/v1-openapi.yaml` defines no export operation), so per-tenant
+  customer self-serve export is not available today: an operator has to run the
+  command. Any surface implying a customer can export their own data by
+  themselves overclaims.
 - "Configurable retention" is doubly false today: there is nothing to configure and
   no mechanism to apply a configuration to.
 - The DSAR position for assessors: SignalGrid holds pseudonymous refs; identity

@@ -4,7 +4,7 @@
 // HIDDEN: text a rendered page does not show as ordinary prose; isCompliant must say false.
 // VISIBLE: the same text genuinely shown; isCompliant must say true. Every hidden class has a
 // visible control, because a parser that rejects everything also "passes" the hidden cases.
-// Each case was measured against markdown-it@14.3.0 (html:true) as the renderer, and the token oracle
+// Each case was measured against markdown-it@14.3.3 (html:true) as the renderer, and the token oracle
 // in raise-hand-oracle.mjs re-checks every one on each run, with one stated
 // exception: markdown-it prints the text of an HTML block (<div>, <pre>) raw, so those hidden cases
 // are the backlog row's fail-closed choice, not a rendering fact.

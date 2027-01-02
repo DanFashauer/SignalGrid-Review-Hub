@@ -76,7 +76,7 @@ export function Intelligence() {
               <div key={s.situationId} className="flex items-center justify-between gap-3 text-xs font-mono">
                 <span className="inline-flex items-center gap-2 min-w-0">
                   <span className={`w-1.5 h-1.5 rounded-full ${Object.hasOwn(COV_DOT, s.status) ? COV_DOT[s.status] : "bg-muted"}`} />
-                  <span className="truncate">{s.label}</span>
+                  <span className="min-w-0">{s.label}</span>
                 </span>
                 <span className={`shrink-0 uppercase ${Object.hasOwn(COV_TEXT, s.status) ? COV_TEXT[s.status] : "text-muted-foreground"}`}>
                   {covRowText(s.status, cov?.coverage.basis)}{s.missingSignals.length > 0 ? ` · needs ${s.missingSignals.join(", ")}` : ""}
@@ -199,11 +199,11 @@ export function Intelligence() {
 function FlowAttentionRow({ row }: { row: FlowHealthRow }) {
   const r = row.resolution;
   return (
-    <div className="flex items-center justify-between gap-3 text-xs font-mono">
-      <span className="inline-flex items-center gap-2 min-w-0">
+    <div className="flex flex-wrap items-center justify-between gap-x-3 text-xs font-mono">
+      <span className="inline-flex flex-wrap items-center gap-x-2 min-w-0">
         <span className={`w-1.5 h-1.5 rounded-full ${STATUS_DOT[row.health.status]}`} />
-        <span className="truncate">{row.flow.name}</span>
-        {row.health.brokenSignals.length > 0 && <span className="text-muted-foreground truncate">· {row.health.brokenSignals.join(", ")}</span>}
+        <span className="min-w-0">{row.flow.name}</span>
+        {row.health.brokenSignals.length > 0 && <span className="min-w-0 text-muted-foreground">· {row.health.brokenSignals.join(", ")}</span>}
       </span>
       <span className="shrink-0">
         {r.kind === "self_heal" ? (

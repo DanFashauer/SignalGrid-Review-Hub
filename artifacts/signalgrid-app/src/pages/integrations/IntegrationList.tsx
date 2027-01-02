@@ -169,7 +169,7 @@ export function IntegrationList() {
                     <div className="flex justify-between items-start gap-2">
                       <div className="flex-1 min-w-0">
                         <CardTitle className="text-base leading-tight"><Link href={"/integrations/" + integration.id} onClick={(e) => e.stopPropagation()} className="hover:underline focus-visible:underline">{integration.vendor}</Link></CardTitle>
-                        <p className="text-xs text-muted-foreground mt-0.5 truncate">{integration.product}</p>
+                        <p className="text-xs text-muted-foreground mt-0.5">{integration.product}</p>
                       </div>
                       <IntegrationStatusBadge status={integration.status} />
                     </div>

@@ -12,6 +12,19 @@ Roles: program-manager, records-archivist, agent-ops-economics, mac-lane-steward
   Lessons from recent merges and failures go into [`docs/agent/LESSONS.md`](../agent/LESSONS.md).
 - Model order for every lane: the brain's local Bonsai first, then OmniRoute, then cloud models.
 
+## Brain changes and the exam
+
+The brain has a small exam that stays on the Mac (ticket #1577). Nothing starts it by itself: whoever installs a
+brain change runs it.
+
+- **Run it before and after** a change to the local model or its settings, to the prompt or rules of the local
+  coding worker, to the history or feedback that worker is shown, or to its step or time limits.
+- **Not needed** for other changes (finding, handing out or landing work, dashboards, cloud model prompts): the
+  exam does not measure them.
+- **Every note that reports an installed brain change has one line:** `Exam: better, same or worse (before, after)`,
+  or `Exam: does not apply, because <one sentence>`.
+- Limits: three tasks, one or two runs each, local model only. One run is weak evidence.
+
 ## Merge gate
 
 The status board and dashboard issues match what is live, and nothing stale is left claimed.

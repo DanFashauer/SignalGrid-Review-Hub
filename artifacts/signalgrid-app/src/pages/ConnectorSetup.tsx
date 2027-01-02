@@ -200,6 +200,7 @@ export function ConnectorSetup() {
               <span className="text-muted-foreground truncate max-w-[260px]" title={r.note}>{r.note}</span>
             </div>
           ))}
+          {(syncs.data ?? []).length > 8 && <div className="text-xs text-muted-foreground">Showing the newest 8 of {syncs.data?.length} sync runs</div>}
           {syncs.isError && (
             <div className="text-xs text-muted-foreground">Sync history could not be read.</div>
           )}

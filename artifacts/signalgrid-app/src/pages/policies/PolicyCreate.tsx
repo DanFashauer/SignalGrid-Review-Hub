@@ -126,7 +126,7 @@ export function PolicyCreate() {
                 )}
               />
 
-              <div className="flex items-center gap-8 pt-4">
+              <div className="flex flex-wrap items-center gap-x-8 gap-y-4 pt-4">
                 <FormField
                   control={form.control}
                   name="failMode"
@@ -185,7 +185,7 @@ export function PolicyCreate() {
               ) : (
                 <div className="space-y-4">
                   {fields.map((field, index) => (
-                    <div key={field.id} className="flex items-start gap-4 p-4 border border-border rounded bg-card/50">
+                    <div key={field.id} className="flex flex-col lg:flex-row lg:items-start gap-4 p-4 border border-border rounded bg-card/50">
                       <FormField
                         control={form.control}
                         name={`rules.${index}.signal`}
@@ -293,7 +293,7 @@ export function PolicyCreate() {
               policy, not a new one. This form builds a policy for preview but cannot
               save it — policy changes ride the repository.
             </div>
-            <div className="flex justify-end gap-4">
+            <div className="flex flex-wrap justify-end gap-4">
               <Button type="button" variant="outline" onClick={() => setLocation("/policies")}>Back to Policies</Button>
               <Button
                 type="button"

@@ -171,10 +171,33 @@ export class SignalGridCore {
   /**
    * The caller tried to read the estate's posture and could not, or the read is overdue. The
    * last good posture keeps deciding (it ages on its own), but `decisionBasis` stops saying
-   * "live" until a read lands. Nothing to do on a demo core, which never says "live".
+   * "live" and the connector reads `degraded` until a read lands. Its `lastSyncAt` stays the
+   * last real read, and no sync run is recorded: none happened. The audit chain gets one entry
+   * per outage, not one per attempt, and never the source's own error. Refuses on a demo core.
    */
   noteEstateReadMissed(): void {
+    if (this.demoMode || this.estateConnector === null) {
+      throw new CoreError(
+        "forbidden",
+        "A missed posture read is an estate-core event; this core holds no estate connector.",
+        403,
+      );
+    }
+    const already = this.estateReadMissed;
     this.estateReadMissed = true;
+    const { tenantId, id } = this.estateConnector;
+    const connector = this.store.getConnector(tenantId, id);
+    if (!connector || already) return;
+    this.store.putConnector({ ...connector, status: "degraded" });
+    appendAudit(this.store, {
+      tenantId,
+      type: "connector.synced",
+      actor: "estate-refresh",
+      subject: id,
+      summary: "Estate posture NOT refreshed: the source could not be read. The last good posture still decides.",
+      references: [id],
+      recordedAt: this.clock.now().toISOString(),
+    });
   }
 
   /**

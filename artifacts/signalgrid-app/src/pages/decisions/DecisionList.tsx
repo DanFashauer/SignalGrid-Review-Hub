@@ -50,7 +50,7 @@ export function DecisionList() {
         message={decisionsSummaryMessage(decisions, filtered)}
         alert={error ? "Decision ledger could not be read." : ""}
       />
-      <div className="flex items-center justify-between">
+      <div className="flex max-lg:flex-wrap items-center justify-between gap-4">
         <div>
           <h1 className="text-3xl font-bold tracking-tight">Decisions</h1>
           <p className="text-muted-foreground mt-1 font-mono text-sm">
@@ -58,11 +58,11 @@ export function DecisionList() {
           </p>
         </div>
 
-        <div className="flex max-lg:flex-wrap items-center gap-3">
+        <div className="flex max-xl:min-w-0 max-xl:flex-wrap items-center gap-3">
           <Input
             aria-label="Search person or device ID" placeholder="Search person or device ID"
             value={search} onChange={(e) => setSearch(e.target.value)}
-            className="w-[260px] font-mono text-sm bg-card border-border"
+            className="w-[260px] max-w-full font-mono text-sm bg-card border-border"
           />
           <Select value={outcomeFilter} onValueChange={(v: any) => setOutcomeFilter(v)}>
             <SelectTrigger aria-label="Filter by outcome" className="w-[180px] font-mono">
@@ -136,10 +136,10 @@ export function DecisionList() {
                   <TableCell className="font-mono text-xs whitespace-nowrap">
                     <span className="flex items-center gap-1">{d.id}<CopyDecisionNumber id={d.id} /></span>
                   </TableCell>
-                  <TableCell className="font-mono text-sm truncate max-w-[180px]" title={d.identityId}>{d.identityId}</TableCell>
-                  <TableCell className="font-mono text-sm truncate max-w-[180px]" title={d.deviceId}>{d.deviceId}</TableCell>
+                  <TableCell className="font-mono text-sm truncate max-w-[180px]" title={d.identityId}>{shortId(d.identityId, d.tenantId)}</TableCell>
+                  <TableCell className="font-mono text-sm truncate max-w-[180px]" title={d.deviceId}>{shortId(d.deviceId, d.tenantId)}</TableCell>
                   <TableCell>
-                    <Badge variant="secondary" className="font-mono">{d.workflowId}</Badge>
+                    <Badge variant="secondary" className="font-mono" title={d.workflowId}>{shortId(d.workflowId, d.tenantId)}</Badge>
                   </TableCell>
                   <TableCell className="font-mono text-xs truncate max-w-[220px]" title={d.reasonCodes.join(", ")}>
                     {d.reasonCodes[0] ?? "—"}
@@ -154,4 +154,14 @@ export function DecisionList() {
       </Card>
     </div>
   );
+}
+
+// Every ID starts with its kind and the tenant, so cut-off rows all looked the same.
+// An ID without exactly that start comes back whole.
+function shortId(id: string, tenantId: string): string {
+  for (const kind of ["id_", "dev_", "wf_"]) {
+    const start = `${kind}${tenantId}_`;
+    if (tenantId && id.startsWith(start) && id.length > start.length) return id.slice(start.length);
+  }
+  return id;
 }

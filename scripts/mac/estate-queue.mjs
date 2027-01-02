@@ -196,26 +196,31 @@ const listedFacts = (p) => ({
 });
 
 /** One PR, read from GitHub. The plan passes what it has just read or may still use for
- *  this head (`runs`, `files`, `unresolvedThreads`); without it everything is asked. */
+ *  this head (`runs`, `unresolvedThreads`, and `files` with their `mergeBase`); without it
+ *  everything is asked. The files of a PR are the difference from the merge base to the head,
+ *  so they count only while that base is the same: mainline can take in an earlier commit. */
 export function readPr(number, have = {}) {
   const p = tryGh([`repos/${REPO}/pulls/${number}`]);
   if (!p || p.state !== "open") return { number, state: p?.state ?? null };
   if (have.headSha !== p.head.sha) have = {};
   const cmp = tryGh([`repos/${REPO}/compare/${BASE}...${p.head.sha}`]);
-  const files = have.files ? null : tryGh([`repos/${REPO}/pulls/${number}/files?per_page=100`]);
+  const mergeBase = cmp?.merge_base_commit?.sha ?? null;
+  const keptFiles = have.files && mergeBase && have.mergeBase === mergeBase ? have.files : null;
+  const files = keptFiles ? null : tryGh([`repos/${REPO}/pulls/${number}/files?per_page=100`]);
   return {
     number,
     state: "open",
     ...listedFacts(p),
     mergeableState: p.mergeable_state ?? null,
     compareStatus: cmp?.status ?? null,
+    mergeBase,
     ...checksOf(have.runs ?? runsAt(p.head.sha)),
     unresolvedThreads: have.unresolvedThreads ?? unresolvedOf(number),
     ageDays: workAgeDays(cmp),
     // 100 files is the page; a PR with more is judged on the first page plus a sentinel
     // that classifyDiff treats as owner-gated, so a long diff can never read autonomous.
     // A rename is judged on BOTH paths: moving an owner-gated file away is touching it.
-    files: have.files ? have.files : Array.isArray(files)
+    files: keptFiles ? keptFiles : Array.isArray(files)
       ? [...files.flatMap((f) => [f.filename, f.previous_filename].filter(Boolean)), ...(files.length >= 100 ? ["docs/DECISION_RECORDS.md"] : [])]
       : null,
   };
@@ -247,8 +252,8 @@ export function recall(kept, listed, now) {
 
 /** One PR for the plan: its facts and what to keep of them. Two things change without any
  *  trace on the PR itself: mainline moves (then the comparison and mergeability are read
- *  again) and a check starts, ends or is started again (then mergeability, which GitHub
- *  derives from the checks too, is read again). */
+ *  again, and the files if the merge base differs), and a check starts, ends or is started
+ *  again (then mergeability, which GitHub derives from the checks too, is read again). */
 function plannedPr(listed, entry, tip) {
   const now = Date.now();
   const number = listed.number;
@@ -259,13 +264,13 @@ function plannedPr(listed, entry, tip) {
     && typeof kept.mergeableState === "string" && kept.mergeableState !== "unknown"
     && typeof kept.compareStatus === "string" && Number.isFinite(kept.workedAt);
   const pr = same
-    ? { number, state: "open", ...listedFacts(listed), mergeableState: kept.mergeableState, compareStatus: kept.compareStatus, ...checksOf(runs),
+    ? { number, state: "open", ...listedFacts(listed), mergeableState: kept.mergeableState, compareStatus: kept.compareStatus, mergeBase: kept.mergeBase, ...checksOf(runs),
       unresolvedThreads: kept.unresolvedThreads, ageDays: (now - kept.workedAt) / 86400000, files: kept.files }
-    : readPr(number, { headSha: listed.head?.sha, runs, files: kept?.files, unresolvedThreads: kept?.unresolvedThreads });
+    : readPr(number, { headSha: listed.head?.sha, runs, files: kept?.files, mergeBase: kept?.mergeBase, unresolvedThreads: kept?.unresolvedThreads });
   // The list, the tip and the checks were read first, so whatever changed since then no
   // longer matches them in the next pass.
   return { pr, keep: same ? entry : { updatedAt: listed.updated_at, headSha: pr.headSha, readAt: kept?.readAt ?? now, tip, checks,
-    mergeableState: pr.mergeableState, compareStatus: pr.compareStatus, workedAt: Number.isFinite(pr.ageDays) ? now - pr.ageDays * 86400000 : null,
+    mergeableState: pr.mergeableState, compareStatus: pr.compareStatus, mergeBase: pr.mergeBase, workedAt: Number.isFinite(pr.ageDays) ? now - pr.ageDays * 86400000 : null,
     unresolvedThreads: pr.unresolvedThreads, files: pr.files } };
 }
 

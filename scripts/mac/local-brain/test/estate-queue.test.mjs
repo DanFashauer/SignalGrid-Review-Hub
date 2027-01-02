@@ -34,9 +34,10 @@ let m;
 if (at.startsWith("pulls?")) say(prs.map(pull));
 if (at === "git/ref/heads/SignalGrid_Alpha" && tip) say({ object: { sha: tip } });
 if ((m = /^pulls\\/(\\d+)$/.exec(at))) say({ ...pull(byNumber(m[1])), mergeable_state: byNumber(m[1]).mergeable || "clean" });
-if (/^pulls\\/\\d+\\/files/.test(at)) say([{ filename: "docs/agent/NOTE.md" }]);
+if ((m = /^pulls\\/(\\d+)\\/files/.exec(at))) say((byNumber(m[1]).files || ["docs/agent/NOTE.md"]).map((filename) => ({ filename })));
 if ((m = /^pulls\\/(\\d+)\\/ccr\\/review_threads$/.exec(at)) && !byNumber(m[1]).threadsUnreadable) say([]);
 if ((m = /^compare\\/SignalGrid_Alpha\\.\\.\\.(.*)$/.exec(at))) say({ status: prs.find((x) => x.head === m[1]).compare || "ahead", total_commits: 1,
+  merge_base_commit: { sha: prs.find((x) => x.head === m[1]).mergeBase || "0".repeat(40) },
   commits: [{ parents: [{}], commit: { committer: { date: process.env.FAKE_WORK_DATE } } }] });
 if ((m = /^commits\\/([0-9a-f]{40})\\/check-runs/.exec(at))) {
   const p = prs.find((x) => x.head === m[1]);
@@ -139,6 +140,18 @@ describe("estate queue: what it remembers of a pull request", { concurrency: tru
       Object.assign(w.prs[0], change);
       assert.deepEqual((await m.samePass(w, action)).actions, [action, "land-ready"]);
     }
+  });
+
+  test("mainline takes in an earlier commit of a branch, and the branch now touches another file: seen in the next pass", async (t) => {
+    const m = machine(t);
+    await m.pass(world());
+    const w = world();
+    w.tip = head("2");
+    Object.assign(w.prs[0], { mergeBase: head("3"), files: ["docs/DECISION_RECORDS.md"] });
+    const next = await m.samePass(w, "other files");
+    assert.deepEqual(next.actions, ["owner", "land-ready"]);
+    assert.deepEqual(next.files, [7], "only where the common base differs");
+    assert.deepEqual((await m.pass(w)).calls, unchangedCalls(w), "and remembered from then on");
   });
 
   test("a finished check is started again, both ways: seen in the next pass", async (t) => {

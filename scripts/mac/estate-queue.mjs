@@ -2,7 +2,7 @@
 // estate-queue.mjs — the local brain's estate consumer: read every open PR, give each
 // ONE next action, and carry out only the two actions that cannot lose work.
 //
-//   node scripts/mac/estate-queue.mjs plan [--json]          # read-only; the queue
+//   node scripts/mac/estate-queue.mjs plan [--json]          # read-only on GitHub; the queue
 //   node scripts/mac/estate-queue.mjs execute [--max N] [--cursor-file F]
 //                                                            # act on at most N safe items (default 3),
 //                                                            # starting after the PR number kept in F
@@ -38,9 +38,14 @@
 //
 // Every executed action re-reads the PR first and acts only if the head sha and the
 // action are unchanged. Requires an authenticated `gh` (REST only, like gh-pr.mjs).
+//
+// THE MEMORY. One PR costs up to six calls, and GitHub's hourly limit is shared with every
+// landing. So the plan keeps what it read next to the attempt ledger (estate-memory.json)
+// and asks again only when it must; recall() holds the rule. Only the plan uses it: act()
+// always reads GitHub fresh. Deleting the file is safe: the next run asks for everything.
 
 import { spawnSync } from "node:child_process";
-import { readFileSync, writeFileSync, openSync, writeSync, fsyncSync, closeSync, mkdirSync, mkdtempSync, fstatSync, statSync, realpathSync, linkSync, symlinkSync } from "node:fs";
+import { readFileSync, writeFileSync, renameSync, rmSync, openSync, writeSync, fsyncSync, closeSync, mkdirSync, mkdtempSync, fstatSync, statSync, realpathSync, linkSync, symlinkSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { classifyDiff } from "../check-owner-gated-surfaces.mjs";
@@ -66,6 +71,10 @@ const NEVER_LAND = [
 /** A behind PR untouched this long is left alone: refreshing an abandoned branch every
  *  hour spends CI and never makes it landable. */
 const STALE_DAYS = 14;
+/** What was read for a PR is asked again after this long, whatever else is unchanged. */
+const MEMORY_MAX_AGE_MS = 6 * 3600 * 1000;
+/** The facts without which a PR is `unknown`. */
+const NEEDED = ["user", "headSha", "mergeableState", "compareStatus", "gating", "checksPending", "unresolvedThreads", "files"];
 
 /** One PR's facts → one action. Any missing fact is `unknown`, which never acts. */
 export function classify(pr) {
@@ -73,8 +82,7 @@ export function classify(pr) {
   if (KEEP_NUMBERS.has(pr.number) || (pr.labels ?? []).includes("standing")) {
     return { action: "keep", why: "standing PR" };
   }
-  const need = ["user", "headSha", "mergeableState", "compareStatus", "gating", "checksPending", "unresolvedThreads", "files"];
-  const missing = need.filter((k) => pr[k] === undefined || pr[k] === null);
+  const missing = NEEDED.filter((k) => pr[k] === undefined || pr[k] === null);
   if (missing.length) return { action: "unknown", why: `unread: ${missing.join(", ")}` };
   if (!/^[0-9a-f]{40}$/.test(pr.headSha)) return { action: "unknown", why: "head sha not a full sha" };
 
@@ -175,6 +183,18 @@ function workAgeDays(cmp) {
   return dates.length ? (Date.now() - Math.max(...dates)) / 86400000 : null;
 }
 
+/** The facts that the list of open PRs carries too, so they are never remembered. */
+const listedFacts = (p) => ({
+  title: p.title,
+  user: p.user?.login ?? null,
+  draft: p.draft === true,
+  // REST returns auto_merge as an object when armed and null when not; a missing key is unread.
+  autoMerge: "auto_merge" in p ? p.auto_merge !== null : null,
+  labels: (p.labels ?? []).map((l) => l.name),
+  headRef: p.head.ref,
+  headSha: p.head.sha,
+});
+
 export function readPr(number) {
   const p = tryGh([`repos/${REPO}/pulls/${number}`]);
   if (!p || p.state !== "open") return { number, state: p?.state ?? null };
@@ -183,14 +203,7 @@ export function readPr(number) {
   return {
     number,
     state: "open",
-    title: p.title,
-    user: p.user?.login ?? null,
-    draft: p.draft === true,
-    // REST returns auto_merge as an object when armed and null when not; a missing key is unread.
-    autoMerge: "auto_merge" in p ? p.auto_merge !== null : null,
-    labels: (p.labels ?? []).map((l) => l.name),
-    headRef: p.head.ref,
-    headSha: p.head.sha,
+    ...listedFacts(p),
     mergeableState: p.mergeable_state ?? null,
     compareStatus: cmp?.status ?? null,
     ...checksAt(p.head.sha),
@@ -205,13 +218,69 @@ export function readPr(number) {
   };
 }
 
+/** Every PR read before, by number. Missing, unreadable or foreign → nothing is remembered. */
+function readMemory(path) {
+  try {
+    const m = JSON.parse(readFileSync(path, "utf8"));
+    return m.memory === MEMORY_HEADER.memory && m.version === MEMORY_HEADER.version && m.repo === REPO && m.base === BASE && m.prs ? m.prs : {};
+  } catch { return {}; }
+}
+
+/** The facts kept for one listed PR, or null: ask GitHub again. Kept facts count only while
+ *  the PR's `updated_at` and head are the ones they were read under, for at most 6 hours.
+ *  A check that ends changes neither, so a running or missing check is always asked again,
+ *  and so is mergeability that GitHub was still computing and every fact that was not read. */
+export function recall(kept, listed, now) {
+  try {
+    const age = now - kept.readAt;
+    if (!Number.isSafeInteger(kept.readAt) || !(age >= 0 && age <= MEMORY_MAX_AGE_MS)) return null;
+    if (!kept.updatedAt || kept.updatedAt !== listed.updated_at) return null;
+    const f = kept.facts;
+    if (f.number !== listed.number || f.state !== "open" || f.headSha !== listed.head.sha) return null;
+    if (f.gating !== "success" && f.gating !== "failure") return null;
+    if (!Array.isArray(f.checksPending) || f.checksPending.length) return null;
+    if (f.mergeableState === "unknown") return null;
+    if (!Number.isSafeInteger(f.unresolvedThreads) || f.unresolvedThreads < 0) return null;
+    if (!Array.isArray(f.files) || !f.files.every((x) => typeof x === "string")) return null;
+    const pr = { ...f, ...listedFacts(listed), ageDays: Number.isFinite(f.ageDays) ? f.ageDays + age / 86400000 : null };
+    if (NEEDED.some((k) => pr[k] === undefined || pr[k] === null)) return null;
+    return classify(pr).action === "unknown" ? null : pr;
+  } catch { return null; }
+}
+
+/** Replaced in one step, so a broken-off run leaves the old file. A failure costs only calls. */
+function writeMemory(path, prs) {
+  const tmp = `${path}.${process.pid}.tmp`;
+  try {
+    mkdirSync(dirname(path), { recursive: true });
+    writeFileSync(tmp, JSON.stringify({ ...MEMORY_HEADER, prs }) + "\n", { mode: 0o600 });
+    renameSync(tmp, path);
+  } catch (e) {
+    rmSync(tmp, { force: true });
+    console.error(`WARN could not write ${path}: ${e.message}; the next run asks for every PR again`);
+  }
+}
+
 export function plan() {
   const open = gh([`repos/${REPO}/pulls?state=open&per_page=100&base=${BASE}`]);
   if (!Array.isArray(open) || open.length >= 100) throw new Error("open-PR list missing or at the 100 page cap; refusing a partial queue");
-  return open
-    .map((p) => p.number)
-    .sort((a, b) => a - b)
-    .map((n) => { const pr = readPr(n); return { ...pr, ...classify(pr) }; });
+  const before = readMemory(MEMORY_PATH);
+  const after = {};
+  const items = open
+    .sort((a, b) => a.number - b.number)
+    .map((listed) => {
+      const now = Date.now();
+      let pr = recall(before[listed.number], listed, now);
+      if (pr) after[listed.number] = before[listed.number];
+      else {
+        pr = readPr(listed.number);
+        // The list was read first, so a change made since then shows as a newer updated_at next time.
+        after[listed.number] = { updatedAt: listed.updated_at, readAt: now, facts: pr };
+      }
+      return { ...pr, ...classify(pr) };
+    });
+  writeMemory(MEMORY_PATH, after);
+  return items;
 }
 
 /** The forge, as the executor sees it. Injectable so the self-test can lose responses
@@ -248,6 +317,8 @@ export const ghForge = {
  */
 export const LEDGER_PATH = process.env.SIGNALGRID_ESTATE_LEDGER
   ?? join(process.env.SIGNALGRID_STATE_DIR ?? join(homedir(), ".local", "state", "signalgrid"), "estate-attempts.jsonl");
+const MEMORY_PATH = join(dirname(LEDGER_PATH), "estate-memory.json");
+const MEMORY_HEADER = { memory: "estate-queue-facts", version: 1, repo: REPO, base: BASE };
 const LEDGER_HEADER = { ledger: "estate-queue-attempts", version: 1, repo: REPO };
 
 /** The ledger's identity: ONE file reached by ONE name. A hard link would give the same

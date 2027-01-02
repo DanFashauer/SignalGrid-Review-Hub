@@ -182,6 +182,7 @@ struct TrustLabView: View {
                 .onChange(of: selectedIntegrationID) { _, _ in
                     model.lastAppEvaluation = nil
                 }
+                .onChange(of: model.isLive) { _, _ in selectedIntegrationID = DemoFixtures.integrations.first?.id ?? "" }
 
                 Button {
                     Task { await model.evaluateApp(integration: integration, scenario: scenario) }

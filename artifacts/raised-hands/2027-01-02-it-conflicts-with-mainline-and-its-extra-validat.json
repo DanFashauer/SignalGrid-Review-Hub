@@ -1,0 +1,16 @@
+{
+  "id": "2027-01-02-it-conflicts-with-mainline-and-its-extra-validat",
+  "raisedAt": "2027-01-02T03:11:20.883Z",
+  "origin": "cloud",
+  "doing": "Landing pull request #3196",
+  "blockedBy": "It conflicts with mainline, and its extra validation on a Mac waits for the decision of an attended session.",
+  "need": "An attended session decides: continue the change and repair its conflict, or close it",
+  "whoCanUnblock": "mac lane",
+  "domain": "",
+  "status": "open",
+  "routedTo": null,
+  "where": "PR #3196",
+  "covers": [
+    "pr-red:3196"
+  ]
+}

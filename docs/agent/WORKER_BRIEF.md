@@ -66,6 +66,11 @@ You are a SignalGrid build worker in your own isolated checkout of
    final lines quoted in the PR body under `## Validation`. CI green is
    necessary, never sufficient. Touched the api-server: `test:api` with every
    assertion green, passed against total.
+   Touched `scripts/`: commit, then run
+   `node scripts/check-reviewed-tooling.mjs --base origin/SignalGrid_Alpha --head HEAD`
+   and quote its verdict line. If it names something you can take out without
+   changing what the task asks for, such as a quiet flag on a new `git fetch`,
+   take it out before the push.
 7. **The PR.** If the task authorizes publication, open a DRAFT against
    `SignalGrid_Alpha`; otherwise return the local branch to the coordinator.
    Push the branch, then open the draft on GitHub:

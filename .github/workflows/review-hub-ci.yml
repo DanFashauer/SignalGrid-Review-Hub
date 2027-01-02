@@ -1962,6 +1962,22 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v7
 
+      - name: Require and prepare a disposable database admin password
+        shell: bash
+        run: |
+          if env -u POSTGRES_PASSWORD docker compose -f docker-compose.prod.yml --env-file /dev/null config --quiet >/dev/null 2>&1; then
+            echo "::error::Compose accepted an unset database admin password"
+            exit 1
+          fi
+          if POSTGRES_PASSWORD='' docker compose -f docker-compose.prod.yml --env-file /dev/null config --quiet >/dev/null 2>&1; then
+            echo "::error::Compose accepted an empty database admin password"
+            exit 1
+          fi
+          ci_db_admin_password="$(openssl rand -hex 32)"
+          echo "::add-mask::$ci_db_admin_password"
+          printf 'POSTGRES_PASSWORD=%s\n' "$ci_db_admin_password" >> "$GITHUB_ENV"
+          POSTGRES_PASSWORD="$ci_db_admin_password" docker compose -f docker-compose.prod.yml config --quiet
+
       # The web image, built for real — the gap that let two broken COPY lines ship.
       #
       # docker-compose.prod.yml declares only `db` and `api`, so the step below has
@@ -1991,6 +2007,26 @@ jobs:
         env:
           SIGNALGRID_PRODUCT_PROFILE: review-demo
         run: docker compose -f docker-compose.prod.yml up -d --build
+
+      - name: The runbook password check rejects a wrong admin password
+        # The image trusts in-container loopback. Use its network address so
+        # the positive and negative controls really exercise authentication.
+        run: |
+          docker compose -f docker-compose.prod.yml exec -T db sh -eu -c '
+            export PGCONNECT_TIMEOUT=5
+            export PGPASSWORD="$POSTGRES_PASSWORD"
+            psql -w -h db -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "SELECT 1" >/dev/null
+            export PGPASSWORD="${POSTGRES_PASSWORD}-wrong"
+            if auth_error="$(psql -w -h db -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "SELECT 1" 2>&1)"; then
+              echo "Wrong admin password was accepted" >&2
+              exit 1
+            fi
+            case "$auth_error" in
+              *"password authentication failed"*) ;;
+              *) echo "Wrong-password check failed for a reason other than authentication" >&2; exit 1 ;;
+            esac
+            echo "Database password checks: 2/2 passed"
+          '
 
       - name: Wait for the API to be healthy
         # --retry-all-errors (not just --retry-connrefused): Docker's port proxy
@@ -2049,12 +2085,12 @@ jobs:
         run: pnpm install --frozen-lockfile
 
       - name: "Runbook step 1: migrate with the admin credential"
-        run: DATABASE_URL=postgres://sg:sg@127.0.0.1:55432/signalgrid pnpm run db:migrate
+        run: DATABASE_URL="postgres://sg:${POSTGRES_PASSWORD}@127.0.0.1:55432/signalgrid" pnpm run db:migrate
 
       - name: "Runbook step 2: set the runtime password"
-        # ci-smoke is a throwaway for this runner's ephemeral Postgres, same
-        # standing as the compose file's sg:sg. Real deployments set it out of
-        # band via \password (see docs/DEPLOYMENT.md).
+        # ci-smoke is only the runtime role's throwaway for this runner's
+        # ephemeral Postgres. The admin password is generated above. Real
+        # deployments set passwords out of band via \password (see docs/DEPLOYMENT.md).
         run: docker compose -f docker-compose.prod.yml exec -T db psql -U sg -d signalgrid -c "ALTER ROLE signalgrid_runtime WITH LOGIN PASSWORD 'ci-smoke'"
 
       - name: "Runbook step 3: recreate the api as the runtime role on the production default profile"

@@ -2,6 +2,8 @@
 # persistence. This is the deploy profile that turns on the gated persistence
 # layer (audit ledger, decisions/evidence, sessions) via DATABASE_URL.
 #
+# Set POSTGRES_PASSWORD in the operator's environment first; see
+# docs/DEPLOYMENT.md for first setup and rotation on an existing volume.
 #   docker compose -f docker-compose.prod.yml up --build
 #
 # Fixture-safe by default: SIGNALGRID_TIER=prod sets the tier, but live vendor
@@ -13,7 +15,7 @@ services:
     restart: unless-stopped
     environment:
       POSTGRES_USER: sg
-      POSTGRES_PASSWORD: sg
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD to the database admin password}
       POSTGRES_DB: signalgrid
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U sg -d signalgrid"]
@@ -144,7 +146,7 @@ services:
       # Enabling durable persistence: with DATABASE_URL set, the audit ledger,
       # decision/evidence store, and session store persist to Postgres.
       #
-      # This demo stack connects as the database owner for a zero-step boot. A
+      # This stack defaults to the database owner using the operator's password. A
       # REAL deployment should run the API as the minimally-privileged
       # `signalgrid_runtime` role instead (migration v2 creates it; the ledger
       # is append-only by privilege): run `pnpm run db:migrate` with the admin
@@ -154,7 +156,7 @@ services:
       # exporting DATABASE_URL on the host actually takes effect — a hardcoded
       # URL here silently kept the API running as the database owner no matter
       # what the runbook's step 3 said.
-      DATABASE_URL: ${DATABASE_URL:-postgres://sg:sg@db:5432/signalgrid}
+      DATABASE_URL: ${DATABASE_URL:-postgres://sg:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD to the database admin password}@db:5432/signalgrid}
     ports:
       - "8080:8080"
     # `db` has a healthcheck and `api` waits for it — but nothing described whether

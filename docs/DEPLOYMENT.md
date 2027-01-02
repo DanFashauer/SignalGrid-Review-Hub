@@ -3,9 +3,31 @@
 How to run the SignalGrid API with **durable Postgres persistence** turned on.
 Public-safe: the stack makes no external vendor calls by default.
 
-## One command
+## Set the database admin password, then start
+
+For a **new database volume**, supply `POSTGRES_PASSWORD` from the deployment's
+secret manager. There is no built-in password: Compose refuses an unset or empty
+value, even when `DATABASE_URL` is supplied separately. One way to generate a new
+value without printing it or putting it in shell history is:
 
 ```bash
+export POSTGRES_PASSWORD="$(openssl rand -hex 32)"
+```
+
+Save this value in the deployment's secret manager and supply the same value on
+later runs. Do not run the generator again on each start. Do not commit it or log
+the environment. The default database URL requires a URL-safe password such as
+hex. For another format, supply your own `DATABASE_URL` and `ADMIN_DATABASE_URL`
+with the password percent-encoded.
+
+For an **existing volume**, supply its current password and follow
+[Change the admin password on an existing database](#change-the-admin-password-on-an-existing-database).
+Setting the environment variable alone does not change a stored password.
+
+Check the configuration without printing the resolved credentials, then start:
+
+```bash
+docker compose -f docker-compose.prod.yml config --quiet
 docker compose -f docker-compose.prod.yml up --build
 ```
 
@@ -16,8 +38,9 @@ This builds the API image (`Dockerfile.api`) and starts two services:
 
 The API is then at `http://localhost:8080` (health: `/api/healthz`, metrics: `/metrics`).
 
-**This one command is a liveness-only boot, deliberately.** It serves the
-gateway profile with the zero-step owner database URL and no IdP configured,
+**This is a liveness-only boot, deliberately.** It serves the
+gateway profile with the operator-supplied owner database credential and no IdP
+configured,
 so `/api/healthz` goes green but **`/api/readyz` answers 503 until the
 production posture is completed** — and that refusal is correct twice over:
 the owner credential holds DELETE on the ledger (a rewritable ledger fails
@@ -41,6 +64,7 @@ in-memory (the fixture-safe default used by the public build and CI).
 | --- | --- | --- |
 | `SIGNALGRID_PRODUCT_PROFILE` | **The profile fence.** `shared-device-gateway` for every real deployment; `review-demo` (the unset default) serves demo credentials via `/v1/keys`, the unauthenticated simulator, and accepts demo bearers — measured: a stack without this variable handed an anonymous caller nine bearer tokens, a tenant owner among them. | unset ⇒ `review-demo` |
 | `DATABASE_URL` | Postgres connection string, **as the `signalgrid_runtime` role** (see Schema below). Set ⇒ durable persistence on. | unset (in-memory) |
+| `POSTGRES_PASSWORD` | Admin password for the bundled Postgres service; also used by the compose owner's connection URL when `DATABASE_URL` is unset. On an existing volume, rotate the stored password as described below. | required, no default; unset or empty refuses Compose configuration |
 | `SIGNALGRID_TIER` | `dev` \| `alpha` \| `beta` \| `prod`. | `dev` |
 | `SIGNALGRID_LIVE_INTEGRATIONS` | `true` only permits live vendor calls, and only on `beta`/`prod`. **Pinned `false` in the compose stack**: that image has no live-integration wiring, so a `true` would only make `/healthz` and `/v1/context` claim live signals the fixture-backed routes cannot produce. | unset (off) |
 | `PORT` | API listen port. | `8080` |
@@ -329,7 +353,7 @@ see `docs/BACKUP_AND_RESTORE.md` § "The runtime role"). The sequence is:
 
    ```bash
    docker compose -f docker-compose.prod.yml -f docker-compose.migrate.yml up -d db
-   export ADMIN_DATABASE_URL=postgres://sg:sg@127.0.0.1:55432/signalgrid
+   export ADMIN_DATABASE_URL="postgres://sg:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD first}@127.0.0.1:55432/signalgrid"
    DATABASE_URL="$ADMIN_DATABASE_URL" pnpm run db:migrate
    ```
 
@@ -338,16 +362,23 @@ see `docs/BACKUP_AND_RESTORE.md` § "The runtime role"). The sequence is:
    both steps, `docker compose -f docker-compose.prod.yml up -d db`
    re-creates the db unpublished. (The CI deploy-stack job runs exactly
    this sequence.)
-2. **Set the runtime password out of band** —
-   `psql "$ADMIN_DATABASE_URL" -c '\password signalgrid_runtime'` (prompts;
-   never inline a password into a command).
+2. **Set the runtime password out of band** — for the bundled stack:
+
+   ```bash
+   psql -W -h 127.0.0.1 -p 55432 -U sg -d signalgrid -c '\password signalgrid_runtime'
+   ```
+
+   Enter the admin password at the authentication prompt, then the new runtime
+   password twice. For another database, substitute its host, port, admin user
+   and database name. Do not pass a password-bearing URL as a `psql` argument;
+   never inline a password into a command.
 3. **Boot the API as the runtime role** — export `DATABASE_URL` pointing at
    `signalgrid_runtime` before
    `docker compose -f docker-compose.prod.yml up -d` (name the file: a bare
    `docker compose up` selects `docker-compose.yml`, which passes neither
    the profile nor `DATABASE_URL` — the exported credential is discarded
    and the stack serves review-demo). The prod compose file interpolates it
-   (`${DATABASE_URL:-…}`), falling back to the zero-step owner URL only
+   (`${DATABASE_URL:-…}`), falling back to the operator-supplied owner URL only
    when unset. Store initialization is LAZY: the process starts and
    `/healthz` goes green before any database work happens, so a wrong runtime
    password or missing grant is not a boot failure. The stores verify their
@@ -363,6 +394,42 @@ see `docs/BACKUP_AND_RESTORE.md` § "The runtime role"). The sequence is:
 `pnpm run db:migrate` is also the repair command: on an already-current
 database it re-applies the idempotent role split, so a dropped grant is fixed
 by exactly the command the error messages name.
+
+## Change the admin password on an existing database
+
+The Postgres image reads `POSTGRES_PASSWORD` only when it initializes an empty
+volume. Changing it in the environment does **not** rotate the password in
+`sg_pgdata`. Keep that volume: do not remove it to change a credential.
+
+1. With the existing stack running and its current `POSTGRES_PASSWORD` supplied,
+   open the password prompt through the container's local database socket:
+
+   ```bash
+   docker compose -f docker-compose.prod.yml exec db psql -U sg -d signalgrid -c '\password sg'
+   ```
+
+   Enter the new password from the deployment's secret manager twice. The prompt
+   hides it; never put it in a SQL command, command argument, log or history.
+2. Update `POSTGRES_PASSWORD` in that secret manager and the environment used by
+   Compose to the same new value. Update any admin connection URLs, including
+   `ADMIN_DATABASE_URL`. A separately configured `signalgrid_runtime` password
+   and its `DATABASE_URL` do not change.
+3. Apply the new container environment without deleting the database volume:
+
+   ```bash
+   docker compose -f docker-compose.prod.yml up -d db api
+   ```
+
+4. Verify the new admin password over the container network (`db`), without
+   printing it. The image trusts both the local socket and loopback connections,
+   so neither checks the password:
+
+   ```bash
+   docker compose -f docker-compose.prod.yml exec -T db sh -c 'PGPASSWORD="$POSTGRES_PASSWORD" psql -w -h db -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "SELECT 1"'
+   ```
+
+   Then check `http://localhost:8080/api/readyz` with the configured runtime role
+   before taking traffic, as in the schema steps above.
 
 ## Upgrade and rollback
 

@@ -348,7 +348,10 @@ final class ActiveSessionModel: ObservableObject {
     /// computed property, verbatim. The session does not change while this screen is
     /// up, but the timer re-reads it every tick exactly as the source did.
     private var session: SessionData? {
-        SessionStateManager.shared.currentSession
+        #if SCREEN_LAYOUT_TESTS && targetEnvironment(simulator)
+        if ScreenLayoutTestHost.isEnabled { return nil }
+        #endif
+        return SessionStateManager.shared.currentSession
     }
 
     @Published var timerText: String = "--:--:--"
@@ -398,6 +401,9 @@ final class ActiveSessionModel: ObservableObject {
     // MARK: Lifecycle
 
     func onAppear() {
+        #if SCREEN_LAYOUT_TESTS && targetEnvironment(simulator)
+        if ScreenLayoutTestHost.isEnabled { return }
+        #endif
         updateSessionTimer()      // UIKit `viewWillAppear`
         startTimers()             // UIKit `viewDidLoad` -> `startTimers`
         runSimulatorDemoIfNeeded()// UIKit `viewDidAppear`

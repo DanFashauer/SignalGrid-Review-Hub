@@ -79,7 +79,7 @@ services:
       # false the estate core boots on the committed fixture dataset and its
       # connector records mode "fixture", so /healthz and /v1/context cannot
       # claim live signals the stack did not read. Opening it is a deliberate
-      # change to this line, with a real GRAPH_ACCESS_TOKEN, on the beta/prod tier.
+      # change to this line, with a real Graph credential, on the beta/prod tier.
       SIGNALGRID_LIVE_INTEGRATIONS: "false"
       SIGNALGRID_V1_RATE_LIMIT: ${SIGNALGRID_V1_RATE_LIMIT:-}
       SIGNALGRID_GLOBAL_RATE_LIMIT: ${SIGNALGRID_GLOBAL_RATE_LIMIT:-}
@@ -112,8 +112,8 @@ services:
       SIGNALGRID_ESTATE_OWNER_TOKEN:
       SIGNALGRID_ESTATE_OPERATOR_TOKEN:
       GRAPH_ACCESS_TOKEN:
-      # Reserved for future Graph client credentials; none of these settings is read yet.
-      # Passing them through does not activate that flow. Both secrets stay key-only.
+      # The server's own Microsoft sign-in, instead of GRAPH_ACCESS_TOKEN: set all three or none.
+      # Only some of them set ⇒ an estate core refuses to boot. Both secrets stay key-only.
       GRAPH_TENANT_ID: ${GRAPH_TENANT_ID:-}
       GRAPH_CLIENT_ID: ${GRAPH_CLIENT_ID:-}
       GRAPH_CLIENT_SECRET:

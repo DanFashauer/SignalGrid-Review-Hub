@@ -82,9 +82,9 @@ unconfigured secret that accepts anything and the proof catches it):**
   module's `REGISTRY` and reached through it. The proof scans
   `artifacts/api-server/src` and fails if any registered name is read off
   `process.env` directly, so "one place" is checked rather than asserted. The
-  five today: `METRICS_TOKEN`, `SIGNALGRID_ENROLLMENT_SECRET`,
+  six today: `METRICS_TOKEN`, `SIGNALGRID_ENROLLMENT_SECRET`,
   `SIGNALGRID_ESTATE_OWNER_TOKEN`, `SIGNALGRID_ESTATE_OPERATOR_TOKEN`,
-  `GRAPH_ACCESS_TOKEN`. An **unregistered** name is refused outright.
+  `GRAPH_ACCESS_TOKEN`, `GRAPH_CLIENT_SECRET`. An **unregistered** name is refused outright.
 - **A rotation WINDOW — rule 4's acceptance test, executed.** Every secret has a
   `NAME_NEXT` successor. While both are set, an inbound secret accepts **either**
   value; once the successor is promoted and deleted, the old credential stops

@@ -58,12 +58,15 @@ async function sha256File(path: string): Promise<string> {
 
 /**
  * Take the password out of a database address before it goes to `pg_dump` or
- * `pg_restore`: every account on the server can read a running program's arguments.
+ * `pg_restore`: by default every account on a Linux server can read a running
+ * program's arguments (https://man7.org/linux/man-pages/man5/proc_pid_cmdline.5.html,
+ * and `hidepid` in https://man7.org/linux/man-pages/man5/proc.5.html).
  * The client gets it as PGPASSWORD instead. An address this cannot take apart is
  * refused (without echoing it), never passed through.
  *
  * A password in the address together with a service is refused too: libpq ranks a
- * service file above PGPASSWORD, so the client could log in with a different one.
+ * service file above PGPASSWORD, so the client could log in with a different one
+ * (https://www.postgresql.org/docs/current/libpq-pgservice.html).
  */
 export function passwordOutOfUrl(url: string): { url: string; env: NodeJS.ProcessEnv } {
   const parts = /^(postgres(?:ql)?:\/\/)([^/?#]*)([^?#]*)(\?[^#]*)?$/i.exec(url);
@@ -90,7 +93,9 @@ export function passwordOutOfUrl(url: string): { url: string; env: NodeJS.Proces
       const [name, ...value] = param.split("=");
       if (decodeURIComponent(name) === "service") service = true;
       if (decodeURIComponent(name) !== "password") return param !== "";
-      password = value.join("="); // libpq lets the parameter override the userinfo
+      // libpq reads the userinfo first, then the parameters, so the parameter wins:
+      // https://github.com/postgres/postgres/blob/REL_16_4/src/interfaces/libpq/fe-connect.c#L6681
+      password = value.join("=");
       return false;
     });
   if (password && service) {

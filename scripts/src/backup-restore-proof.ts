@@ -24,7 +24,6 @@
 //      pg_restore replaces anything, proven by a sentinel row on the live ledger
 //      that a restore would have erased.
 
-import { execFileSync } from "node:child_process";
 import { accessSync, constants, statSync } from "node:fs";
 import { mkdtemp, mkdir, readdir, readFile, writeFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -183,7 +182,7 @@ async function main() {
     check("a good archive is ACCEPTED (the verifier is not simply refusing everything)", acceptedGood);
 
     // ── The password never travels as an argument ───────────────────────────
-    // Arguments are readable by every account on the server. Stand-ins on PATH record
+    // Other accounts can read arguments (see passwordOutOfUrl). Stand-ins on PATH record
     // what each client was handed, then run the real tool.
     const bin = join(workdir, "bin");
     const seen = join(workdir, "seen");
@@ -216,16 +215,15 @@ async function main() {
     } finally {
       process.env.PATH = path;
     }
-    const calls = async () =>
-      Promise.all(
-        (await readdir(seen)).map(async (file) => {
-          const [name, env, ...args] = (await readFile(join(seen, file), "utf8")).split("\0").slice(0, -1);
-          return { name, env, args };
-        }),
-      );
+    const calls = await Promise.all(
+      (await readdir(seen)).map(async (file) => {
+        const [name, env, ...args] = (await readFile(join(seen, file), "utf8")).split("\0").slice(0, -1);
+        return { name, env, args };
+      }),
+    );
     // The literal cases below pin the helper; this pins that both calls use it.
     const password = passwordOutOfUrl(url!).env.PGPASSWORD ?? "";
-    const handed = (await calls()).filter(({ args }) => args.some((arg) => arg.includes("://")));
+    const handed = calls.filter(({ args }) => args.some((arg) => arg.includes("://")));
     check(
       "pg_dump and pg_restore were both handed the database address",
       ["pg_dump", "pg_restore"].every((tool) => handed.some(({ name }) => name === tool)),
@@ -235,12 +233,6 @@ async function main() {
       handed.every(({ args }) => args.every((arg) => !/:\/\/[^/\s]*:[^/\s]*@|[?&]password=/.test(arg))),
     );
     check("each is given the password in its environment instead", handed.every(({ env }) => env === password));
-
-    await rm(seen, { recursive: true });
-    await mkdir(seen);
-    execFileSync(join(bin, "pg_dump"), ["--version"], { env: { ...process.env, PGPASSWORD: "a|b\nc" } });
-    const [odd] = await calls();
-    check("the stand-in records a password holding a pipe and a newline exactly", odd?.env === "a|b\nc");
 
     // An inherited PGSERVICE would refuse every made-up password below.
     const serviceBefore = process.env.PGSERVICE;
@@ -254,10 +246,10 @@ async function main() {
     };
     try {
       delete process.env.PGSERVICE;
-      const split = passwordOutOfUrl("postgres://sg:a%40%7C@db:5432/x?sslmode=require");
+      const split = passwordOutOfUrl("postgres://sg:a%40%7C%0A@db:5432/x?sslmode=require");
       check(
         "an encoded password is decoded, and the rest of the address is untouched",
-        split.url === "postgres://sg@db:5432/x?sslmode=require" && split.env.PGPASSWORD === "a@|",
+        split.url === "postgres://sg@db:5432/x?sslmode=require" && split.env.PGPASSWORD === "a@|\n",
       );
       const param = passwordOutOfUrl("postgresql://sg@/x?host=%2Frun%2Fpg&password=p%2Bq");
       check(

@@ -103,8 +103,9 @@ TO_DELETE=()
 TO_DELETE_SHAS=()
 for b in ${CANDIDATES+"${CANDIDATES[@]}"}; do
   tip=$(git rev-parse --verify --quiet "refs/remotes/$REMOTE/$b^{commit}") || continue
-  # Keep a branch whose tip is any merge-request head (it may be open).
-  if printf '%s\n' "$MR_SHAS" | grep -qx "$tip"; then
+  # Keep a branch whose tip is any merge-request head (it may be open). Not `grep -q`: it stops at the
+  # first match, printf then gets SIGPIPE on a long list, and pipefail reads that as "no match".
+  if printf '%s\n' "$MR_SHAS" | grep -x "$tip" >/dev/null; then
     echo "kept $b: a merge-request head points at its tip" >&2
     continue
   fi

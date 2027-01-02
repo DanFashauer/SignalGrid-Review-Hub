@@ -28,7 +28,7 @@ const sh = (cwd, args, env = {}) => scratchGitOk(cwd, args, { env: { HOME: cwd, 
  * (the forge default branch, which is NOT the base).
  * Returns { bare, old, next } — OLD is the branch tip, NEXT a later commit that exists in the bare repo.
  */
-function makeRemote(root, { flavor, mrHead = false, prHead = false, otherPr = false, extra = [], head = null }) {
+function makeRemote(root, { flavor, mrHead = false, prHead = false, otherPr = false, manyPr = false, extra = [], head = null }) {
   const work = join(root, "work"), bare = join(root, "remote.git");
   mkdirSync(work, { recursive: true });
   sh(root, ["init", "--quiet", "--bare", "--initial-branch=SignalGrid_Alpha", bare]);
@@ -47,6 +47,12 @@ function makeRemote(root, { flavor, mrHead = false, prHead = false, otherPr = fa
   if (prHead) sh(work, ["push", "--quiet", bare, `${old}:refs/pull/7/head`]);
   // A pull ref elsewhere: GitHub's listing is not empty, and BRANCH's tip is not on it.
   if (otherPr) sh(work, ["push", "--quiet", bare, `${next}:refs/pull/9/head`]);
+  // Thousands of request refs, with BRANCH's tip first in the listing: a reader that stops early breaks the pipe.
+  if (manyPr) {
+    const lines = [`create refs/pull/1/head ${old}`, ...Array.from({ length: 5000 }, (_, i) => `create refs/pull/${i + 2}0/head ${next}`)];
+    const r = spawnSync(REAL_GIT, ["--git-dir=" + bare, "update-ref", "--stdin"], { input: lines.join("\n") + "\n", encoding: "utf8" });
+    if (r.status !== 0) throw new Error("fixture update-ref failed: " + r.stderr);
+  }
   return { bare, work, old, next, alpha };
 }
 
@@ -200,6 +206,7 @@ function cleanupCases(script, root, prefix = "cleanup", only = null) {
   one("dry-run", { flavor: "contained" }, [], (r, ref, rm) => r.status === 0 && ref("refs/heads/" + BRANCH) === rm.old && /Dry run/.test(r.stdout));
   one("apply-deletes-contained", { flavor: "contained" }, ["--apply"], (r, ref) => r.status === 0 && ref("refs/heads/" + BRANCH) === null);
   one("mr-head-kept", { flavor: "contained", mrHead: true }, ["--apply"], (r, ref, rm) => r.status === 0 && ref("refs/heads/" + BRANCH) === rm.old);
+  one("long-pull-list-kept", { flavor: "contained", manyPr: true }, ["--apply"], (r, ref, rm) => r.status === 0 && ref("refs/heads/" + BRANCH) === rm.old);
   one("pull-head-kept", { flavor: "contained", prHead: true }, ["--apply"], (r, ref, rm) => r.status === 0 && ref("refs/heads/" + BRANCH) === rm.old);
   one("github-without-pull-refs-stops", { flavor: "contained", github: true }, ["--apply"],
     (r, ref, rm) => r.status !== 0 && ref("refs/heads/" + BRANCH) === rm.old && /listed no refs\/pull/.test(r.stderr));
@@ -309,6 +316,7 @@ function main() {
       ["name-only-delete", [['git push "--force-with-lease=refs/heads/$b:${TO_DELETE_SHAS[$i]}" "$REMOTE"', 'git push "$REMOTE"']], ["moved-refused-exits-nonzero"]],
       ["pull-refs-unread", [[" 'refs/pull/*/head'); then", "); then"]], ["pull-head-kept"]],
       ["no-github-empty-stop", [['listed no refs/pull heads; refusing to judge any branch." >&2\n  exit 1', 'listed no refs/pull heads" >&2']], ["github-without-pull-refs-stops"]],
+      ["early-exit-grep", [['grep -x "$tip" >/dev/null; then', 'grep -qx "$tip"; then']], ["long-pull-list-kept"]],
       ["no-protected-filter", [['    | grep -Ev "$PROTECTED" \\\n', ""]], ["protected-names-kept"]],
       ["no-bot-filter", [['    | grep -Ev "$BOT_PREFIX" \\\n', ""]], ["protected-names-kept"]],
       ["delete-failure-exits-zero", [['echo "error: $FAILED deletion(s) failed." >&2\n  exit 1', "exit 0"]], ["moved-refused-exits-nonzero"]],

@@ -1,0 +1,16 @@
+{
+  "id": "2027-01-02-pr-3520-waits-for-the-owner",
+  "raisedAt": "2027-01-02T12:53:15.046Z",
+  "origin": "cloud",
+  "doing": "Landing pull request #3520",
+  "blockedBy": "Sending the Mac's sign of life to its own branch waits for the owner's release.",
+  "need": "The owner's release of pull request #3520",
+  "whoCanUnblock": "owner",
+  "domain": "",
+  "status": "open",
+  "routedTo": null,
+  "where": "PR #3520",
+  "covers": [
+    "pr-idle:3520"
+  ]
+}

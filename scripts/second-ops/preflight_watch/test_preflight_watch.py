@@ -47,6 +47,146 @@ class Verdict(unittest.TestCase):
         self.assertEqual(step, 'exit 137, no step named (see the tail)')
 
 
+class FailureBlock(unittest.TestCase):
+    def test_collects_both_streams_and_metadata_in_diagnostic_order(self):
+        # Captures may place the verdict before excerpts; retain diagnostic order.
+        out = '\n'.join([
+            '▶ Gate … FAILED', 'Preflight FAILED at: Gate. Fix before pushing.',
+            'Failure artifacts: /tmp/gate', 'exit=1 signal=none spawn=none',
+            '', '─── Gate stdout excerpt ───', 'stdout diagnostic', '',
+            '─── Gate stderr excerpt ───', 'stderr diagnostic',
+        ])
+        block = pw.failure_block(out)
+        self.assertEqual(block.splitlines(), [
+            '▶ Gate … FAILED', '─── Gate stdout excerpt ───', 'stdout diagnostic',
+            '─── Gate stderr excerpt ───', 'stderr diagnostic',
+            'Failure artifacts: /tmp/gate', 'exit=1 signal=none spawn=none',
+            'Preflight FAILED at: Gate. Fix before pushing.',
+        ])
+        self.assertEqual(pw.failure_block(block), block)
+
+    def test_excerpt_budget_is_shared_and_metadata_survives(self):
+        out = '\n'.join([
+            'Failure artifacts: /tmp/x', 'exit=1 signal=none spawn=none',
+            '─── Gate stdout excerpt ───', *[f'out {n}' for n in range(35)], '',
+            '─── Gate stderr excerpt ───', *[f'err {n}' for n in range(100)], '',
+            'Preflight FAILED at: Gate. Fix before pushing.',
+        ])
+        block = pw.failure_block(out).splitlines()
+        self.assertEqual(len(block), 63)
+        self.assertIn('─── Gate stdout excerpt ───', block)
+        self.assertIn('─── Gate stderr excerpt ───', block)
+        self.assertIn('err 99', block)
+        self.assertTrue(any('excerpt lines omitted' in line for line in block))
+        self.assertEqual(block[-3:], ['Failure artifacts: /tmp/x', 'exit=1 signal=none spawn=none',
+                                    'Preflight FAILED at: Gate. Fix before pushing.'])
+
+    def test_verbose_stdout_cannot_hide_a_short_stderr_excerpt(self):
+        out = '\n'.join([
+            '─── Gate stdout excerpt ───', *[f'out {n}' for n in range(100)], '',
+            '─── Gate stderr excerpt ───', 'actual failure', 'Preflight FAILED at: Gate.',
+        ])
+        block = pw.failure_block(out).splitlines()
+        self.assertEqual(len(block), 61)
+        self.assertIn('out 99', block)
+        self.assertIn('─── Gate stderr excerpt ───', block)
+        self.assertIn('actual failure', block)
+
+    def test_internal_blanks_and_child_arrows_do_not_end_an_excerpt(self):
+        out = '\n'.join([
+            '▶ Gate … FAILED', '─── Gate stderr excerpt ───',
+            'AssertionError:', '', '▶ child subtest', '  expected true, got false',
+            'Preflight FAILED at: Gate.',
+        ])
+        self.assertEqual(pw.failure_block(out), out)
+
+    def test_no_excerpt_header_keeps_raw_crash_diagnostics(self):
+        out = '\n'.join(['▶ Gate … FAILED', 'Traceback:', 'RuntimeError: useful cause',
+                         'Failure artifacts: /tmp/x', 'Preflight FAILED at: Gate.'])
+        block = pw.failure_block(out)
+        self.assertIn('RuntimeError: useful cause', block)
+        self.assertIn('Failure artifacts: /tmp/x', block)
+        self.assertEqual(block.count('▶ Gate … FAILED'), 1)
+
+    def test_nested_markers_remain_opaque_child_diagnostics(self):
+        out = '\n'.join([
+            '▶ Gate … FAILED', 'Failure artifacts: /tmp/outer',
+            'exit=1 signal=none spawn=none', '─── Gate stderr excerpt ───',
+            '▶ nested … FAILED', 'Failure artifacts: /tmp/child',
+            'exit=2 signal=none spawn=none', 'Preflight FAILED at: nested.',
+            'assertion details after nested markers', 'Preflight FAILED at: Gate.',
+        ])
+        block = pw.failure_block(out).splitlines()
+        self.assertEqual(block[0], '▶ Gate … FAILED')
+        self.assertIn('assertion details after nested markers', block)
+        self.assertIn('Preflight FAILED at: nested.', block)
+        self.assertEqual(block[-3:], ['Failure artifacts: /tmp/outer',
+                                    'exit=1 signal=none spawn=none', 'Preflight FAILED at: Gate.'])
+
+    def test_outer_verdict_before_excerpts_is_not_replaced_by_child_verdict(self):
+        out = '\n'.join([
+            '▶ Gate … FAILED', 'Preflight FAILED at: Gate.',
+            'Failure artifacts: /tmp/outer', '─── Gate stderr excerpt ───',
+            'Preflight FAILED at: nested.', 'assertion details after nested verdict',
+        ])
+        block = pw.failure_block(out).splitlines()
+        self.assertIn('Preflight FAILED at: nested.', block)
+        self.assertIn('assertion details after nested verdict', block)
+        self.assertEqual(block[-1], 'Preflight FAILED at: Gate.')
+
+    def test_absent_outer_metadata_does_not_truncate_marker_looking_child_output(self):
+        out = '\n'.join([
+            '▶ Gate … FAILED', 'Failure-artifact retention unavailable: disk error',
+            '─── Gate stderr excerpt ───', 'Failure artifacts: /tmp/child',
+            'exit=2 signal=none spawn=none', 'assertion details after child markers',
+            'Preflight FAILED at: Gate.',
+        ])
+        block = pw.failure_block(out).splitlines()
+        self.assertIn('Failure-artifact retention unavailable: disk error', block)
+        self.assertIn('assertion details after child markers', block)
+        self.assertEqual(block[-2:], ['Failure-artifact retention unavailable: disk error',
+                                    'Preflight FAILED at: Gate.'])
+
+    def test_long_excerpts_keep_the_last_line_when_the_summary_follows(self):
+        for stdout_lines in (0, 45):
+            out = '\n'.join([
+                '▶ Gate … FAILED', 'Failure artifacts: /tmp/x', 'exit=1 signal=none spawn=none',
+                '─── Gate stdout excerpt ───', *[f'out {n}' for n in range(stdout_lines)], '',
+                '─── Gate stderr excerpt ───', *[f'err {n}' for n in range(45)], '',
+                '── preflight summary ──', *[f'  ✓ step {n}' for n in range(200)],
+                '  ✓ Hands (REPORTED — 1 open)', '        · REPORTED: a detail line of the summary', '',
+                'Preflight FAILED at: Gate. Fix before pushing.',
+            ])
+            block = pw.failure_block(out).splitlines()
+            self.assertIn('err 44', block)
+            self.assertFalse([line for line in block if '✓' in line])
+            self.assertEqual(block[-1], 'Preflight FAILED at: Gate. Fix before pushing.')
+            self.assertLessEqual(len(block), 64)
+
+    def test_nested_summary_with_details_after_it_stays_in_the_excerpt(self):
+        nested = ['─── Gate stderr excerpt ───', '── preflight summary ──', '  ✓ child step',
+                  'Preflight FAILED at: child gate.', 'AssertionError: the reason']
+        for tail in (['── preflight summary ──', '  ✓ step 1', '', 'Preflight FAILED at: Gate.'], []):
+            block = pw.failure_block('\n'.join(['▶ Gate … FAILED', *nested, *tail])).splitlines()
+            self.assertIn('  ✓ child step', block)
+            self.assertIn('AssertionError: the reason', block)
+            self.assertNotIn('  ✓ step 1', block)
+
+    def test_post_run_remeasure_failure_keeps_its_cause(self):
+        out = '\n'.join([
+            '─── Load gate (post-run re-measure) output (tail) ───', *[f'detail {n}' for n in range(24)], 'the cause', '',
+            '── preflight summary ──', *[f'  ✓ step {n}' for n in range(200)], '', 'Preflight FAILED at: Load gate.',
+        ])
+        block = pw.failure_block(out).splitlines()
+        self.assertIn('the cause', block)
+        self.assertFalse([line for line in block if '✓' in line])
+
+    def test_unrecognized_output_falls_back_to_last_thirty_lines(self):
+        lines = [f'crash diagnostic {n}' for n in range(100)]
+        self.assertEqual(pw.failure_block('\n'.join(lines)), '\n'.join(lines[-30:]))
+        self.assertEqual(pw.failure_block(''), '')
+
+
 class Decide(unittest.TestCase):
     def test_new_head_runs_after_the_gap(self):
         self.assertTrue(pw.decide(None, 'a', 0))
@@ -80,8 +220,10 @@ class HostFlake(unittest.TestCase):
 class Report(unittest.TestCase):
     def setUp(self):
         self.calls = []
+        self.payloads = []
         def api(method, path, data=None):
             self.calls.append((method, path))
+            self.payloads.append((method, path, data))
             return [] if method == 'GET' else {'iid': 141}
         pw.api = api
 
@@ -97,6 +239,77 @@ class Report(unittest.TestCase):
         pw.report({'ok': True}, self.cur(False, 's'))
         self.assertIn(('POST', '/issues'), self.calls)
         self.assertIn(('POST', '/issues/70/notes'), self.calls)
+
+    def test_red_tail_keeps_the_failing_steps_excerpt(self):
+        out = '\n'.join([
+            '▶ Sim-script self-check … FAILED',
+            '─── Sim-script self-check stderr excerpt ───',
+            '  x [rule c] scripts/mac/foo.sh',
+            'Failure artifacts: /tmp/x',
+            *[f'  ✓ step {n}' for n in range(200)],
+            'Preflight FAILED at: Sim-script self-check. Fix before pushing.',
+        ])
+        pw.report({'ok': True}, dict(self.cur(False, 'Sim-script self-check'), tail=pw.failure_block(out)))
+        body = next(data['description'] for method, path, data in self.payloads
+                    if method == 'POST' and path == '/issues')
+        self.assertIn('x [rule c] scripts/mac/foo.sh', body)
+        self.assertIn('Failure artifacts: /tmp/x', body)
+
+    def test_red_report_keeps_more_than_thirty_selected_diagnostic_lines(self):
+        out = '\n'.join(['─── Gate stderr excerpt ───', 'first diagnostic',
+                         *[f'detail {n}' for n in range(40)], '',
+                         'Failure artifacts: /tmp/x', 'Preflight FAILED at: Gate.'])
+        pw.report({'ok': True}, dict(self.cur(False, 'Gate'), tail=pw.failure_block(out)))
+        body = next(data['description'] for method, path, data in self.payloads
+                    if method == 'POST' and path == '/issues')
+        self.assertIn('first diagnostic', body)
+        self.assertIn('detail 39', body)
+
+    def test_red_report_keeps_preflights_explanation_for_a_silent_exit_zero(self):
+        reason = 'exited 0 but its output never matched the expected pass line self-test passed.'
+        out = '\n'.join([
+            '▶ Silent self-test … FAILED', *[f'  ✓ step {n}' for n in range(200)],
+            'Preflight FAILED at: Silent self-test. Fix before pushing.',
+            '─── Silent self-test ───', reason,
+            'A self-test that prints nothing has not run; exit 0 alone is not evidence.',
+            'Failure artifacts: /tmp/silent', 'exit=0 signal=none spawn=none',
+            '─── Silent self-test stdout excerpt ───', '',
+            '─── Silent self-test stderr excerpt ───', '',
+        ])
+        pw.report({'ok': True}, dict(self.cur(False, 'Silent self-test'), tail=pw.failure_block(out)))
+        body = next(data['description'] for method, path, data in self.payloads
+                    if method == 'POST' and path == '/issues')
+        self.assertIn(reason, body)
+        self.assertIn('exit 0 alone is not evidence.', body)
+        self.assertIn('Failure artifacts: /tmp/silent', body)
+
+    def test_preflight_explanation_shares_the_excerpt_budget(self):
+        out = '\n'.join([
+            '▶ Gate … FAILED', '─── Gate ───', 'missing expected pass line',
+            *[f'explanation {n}' for n in range(100)],
+            'Failure artifacts: /tmp/x', 'exit=0 signal=none spawn=none',
+            '─── Gate stdout excerpt ───', *[f'out {n}' for n in range(100)],
+            '─── Gate stderr excerpt ───', 'child diagnostic',
+            'Preflight FAILED at: Gate.',
+        ])
+        block = pw.failure_block(out).splitlines()
+        self.assertIn('missing expected pass line', block)
+        self.assertIn('explanation 99', block)
+        self.assertIn('child diagnostic', block)
+        self.assertLessEqual(len(block), 64)  # 60 diagnostic lines plus four outer markers.
+        for marker in ('Failure artifacts: /tmp/x', 'exit=0 signal=none spawn=none',
+                       'Preflight FAILED at: Gate.'):
+            self.assertEqual(block.count(marker), 1)
+
+    def test_red_report_preserves_the_stored_headerless_block(self):
+        out = '\n'.join(['▶ Gate … FAILED', 'Failure artifacts: /tmp/x',
+                         'exit=1 signal=none spawn=none',
+                         *[f'crash detail {n}' for n in range(30)], 'Preflight FAILED at: Gate.'])
+        block = pw.failure_block(out)
+        pw.report({'ok': True}, dict(self.cur(False, 'Gate'), tail=block))
+        body = next(data['description'] for method, path, data in self.payloads
+                    if method == 'POST' and path == '/issues')
+        self.assertIn(f'```\n{block}\n```', body)
 
     def test_timeout_is_never_reported(self):
         pw.report({'ok': True}, dict(self.cur(False, None), ok=None, exit=124))

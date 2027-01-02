@@ -86,6 +86,66 @@ def failed_step(out):
     return hit
 
 
+def failure_block(out):
+    """Keep red diagnostics ahead of the summary; bound all excerpt blocks to 60 lines total."""
+    lines = out.splitlines()
+    headers = [i for i, line in enumerate(lines) if re.match(r'^─── .+ (?:excerpt|\(post-run re-measure\) output \(tail\)) ───\s*$', line)]
+    first_header = headers[0] if headers else len(lines)
+    # Preflight prints its own summary right after the last excerpt. Those passed steps are not diagnostics: end there.
+    # It is preflight's own only when the verdict after it names the step of the excerpt; a child's names another one.
+    excerpt_end = len(lines)
+    if headers:
+        step = re.match(r'^─── (.+?)(?: (?:stdout|stderr) excerpt| \(post-run re-measure\) output \(tail\)) ───', lines[headers[-1]])
+        summary = [i for i, line in enumerate(lines) if i > headers[-1] and re.match(r'^── preflight summary ──\s*$', line)][-1:]
+        if step and summary and any(re.match(r'^Preflight (?:slice \S+ )?FAILED at: ' + re.escape(step.group(1)) + r'\.(?:\s|$)', line)
+                                    for line in lines[summary[0] + 1:]):
+            excerpt_end = summary[0]
+
+    def marker(pattern, before_excerpt=False, only_before=False):
+        matches = [i for i, line in enumerate(lines) if re.match(pattern, line)]
+        # The producer emits metadata before excerpts. Synthetic/older captures may put it after.
+        before = [i for i in matches if i < first_header]
+        return (before if only_before or (before_excerpt and before) else matches)[-1:]
+
+    steps = [i for i in range(first_header) if re.match(r'^▶ .+ … FAILED', lines[i])][-1:]
+    artifacts = marker(r'^(?:Failure artifacts:|Failure-artifact retention unavailable:)', only_before=True)
+    exits = marker(r'^exit=.* signal=.* spawn=', only_before=True)
+    final = marker(r'^Preflight (?:slice \S+ )?FAILED at:', before_excerpt=True)
+    markers = set(steps + artifacts + exits + final)
+    # Preflight explains contract failures (such as silent exit 0) before child excerpts.
+    explanations = [i for i in range(first_header) if re.match(r'^─── .+ ───\s*$', lines[i])]
+    starts = (explanations[-1:] if headers else []) + headers
+    blocks = []
+    for n, start in enumerate(starts):
+        end = starts[n + 1] if n + 1 < len(starts) else excerpt_end
+        block = [lines[i][:4096] for i in range(start, end) if i not in markers]
+        while block and not block[-1].strip():
+            block.pop()
+        blocks.append(block)
+    # Share the budget across explanations and streams; preserve each block's head and tail.
+    budgets = [0] * len(blocks)
+    remaining = 60
+    while remaining and any(budgets[n] < len(block) for n, block in enumerate(blocks)):
+        for n, block in enumerate(blocks):
+            if remaining and budgets[n] < len(block):
+                budgets[n] += 1
+                remaining -= 1
+    excerpts = []
+    for block, budget in zip(blocks, budgets):
+        if len(block) <= budget:
+            excerpts.extend(block)
+        elif budget < 3:
+            excerpts.extend(block[:budget])
+        else:
+            head = (budget - 1) // 2
+            tail = budget - head - 1
+            excerpts.extend(block[:head] + [f'[{len(block) - budget + 1} excerpt lines omitted]'] + block[-tail:])
+    if not headers:
+        excerpts = [line for i, line in enumerate(lines) if i >= len(lines) - 30 and i not in markers]
+    return '\n'.join([lines[i] for i in steps] + excerpts
+                     + [lines[i] for i in artifacts + exits + final])
+
+
 INCONCLUSIVE_EXITS = (3, 124)  # 3: preflight's own "NOT PASSED, nothing failed" (a starved host); 124: our timeout
 
 
@@ -290,7 +350,7 @@ def report(prev, cur):
              if i['title'].startswith(TITLE)]
     if not red and not was_red and not open_:
         return
-    tail = '\n'.join(cur['tail'].splitlines()[-30:])
+    tail = cur['tail'] if red else '\n'.join(cur['tail'].splitlines()[-30:])
     if red:
         body = (f"Quick preflight on SignalGrid_Alpha `{cur['sha']}` stopped at **{cur['failed_step'] or 'exit ' + str(cur['exit'])}** "
                 f"(exit {cur['exit']}, {cur['seconds']} s, {cur['finished']}).\n\n```\n{tail}\n```\n\n"
@@ -346,7 +406,8 @@ def main():
     if ok is False and host_flake(out, failed_step(out), TREE):
         ok, step, out = None, None, out + '\n[preflight-watch] INCONCLUSIVE (host): the failed step hit a host spawn timeout and passed on one rerun'
     cur = {'sha': sha, 'ok': ok, 'exit': code, 'failed_step': step,
-           'seconds': secs, 'finished': now(), 'epoch': int(time.time()), 'tail': '\n'.join(out.splitlines()[-40:]),
+           'seconds': secs, 'finished': now(), 'epoch': int(time.time()),
+           'tail': failure_block(out) if ok is False else '\n'.join(out.splitlines()[-40:]),
            # Gates that self-skipped for a missing env var (CI-liveness, DATABASE_URL proofs): named, never counted as green.
            'skipped_by_env': sorted({m.group(1).strip() for m in re.finditer(r'^\s*[–-] (.+?) \(SELF-SKIPPED', out, re.M)})}
     last = conclusive(prev)

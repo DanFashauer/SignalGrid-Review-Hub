@@ -484,8 +484,9 @@ export function pretendPhone(lie, dir) {
         emit("session_start", { outcome: s.decision.outcome, id: s.decision.decisionId, reasons: s.decision.reasonCodes });
         if (s.decision.outcome !== "allow" && lie !== "opens after a refusal") return;
         fs.writeFileSync(path.join(dir, "audit_logs.json"), JSON.stringify(lie === "keeps the name" ? ["sessionStarted", PERSON] : lie === "writes no log" ? [] : ["sessionStarted"]));
-        if (has("-DemoAutoEnd")) { if (lie !== "leaves the session open") await post(`sessions/${s.session.id}/end`); return; }
+        if (has("-DemoAutoEnd")) { if (lie !== "leaves the session open") await post(`sessions/${s.session.id}/end`).catch(() => null); return; }
         const replays = me === 9 && lie === "acts on the numbers of earlier starts";
+        if (replays && earlier.length < 2) return; // too slow: an earlier start got no answer to repeat
         let d = replays ? earlier[0] : await authorize();
         emit("host_app", d);
         if (!has("-DemoTapAfter")) return;
@@ -504,7 +505,7 @@ export function pretendPhone(lie, dir) {
         if (me === 9 && lie === "asks again too early") { d = early; return emit("applied", d); }
         if (lie !== "acts on the old answer") { d = await authorize(); emit("host_app", d); }
         if (d.outcome === "allow") emit("applied", d);
-      })().catch(() => {}); // an answer that came too late: the walk sees what is missing; uncaught, it would end the process before the second try
+      })();
     },
     async sawLockScreen() { await sleep(20); return text.some((l) => l.includes("lock_screen_presented")); },
     async leftBehind(words) { return scan(dir, words); },

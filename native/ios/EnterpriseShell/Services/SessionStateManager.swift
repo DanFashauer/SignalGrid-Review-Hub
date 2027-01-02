@@ -1,4 +1,5 @@
 import Foundation
+import os.log
 import UIKit
 
 /// Manages the session lifecycle state machine
@@ -253,6 +254,17 @@ final class SessionStateManager: ObservableObject, BadgeReaderProviderDelegate, 
     }
     
     // MARK: - Badge Handling
+
+    private static let badgeLog = OSLog(subsystem: "com.enterprise.shell", category: "badge")
+    private(set) var lastTapOutcome: String?
+
+    /// One line in the system log for every tap, so that a phone that did nothing can be told from
+    /// a tap that was not taken. Never the badge number.
+    private func noteTap(_ outcome: String) {
+        lastTapOutcome = outcome
+        os_log(.default, log: Self.badgeLog, "badge_tap outcome=%{public}@ state=%{public}@",
+               outcome, currentState.rawValue)
+    }
     
     /// Called when a badge is scanned (from BadgeReaderProviderDelegate)
     /// Format + rate-limit/lockout gates shared by EVERY badge entry point (the
@@ -284,6 +296,7 @@ final class SessionStateManager: ObservableObject, BadgeReaderProviderDelegate, 
 
     func onBadgeScanned(_ badgeId: String) {
         guard currentState == .lockedIdle else {
+            noteTap("ignored")
             AuditLogger.shared.log(event: .badgeScannedUnexpectedState, metadata: [
                 "badgeId": maskBadgeId(badgeId),
                 "currentState": currentState.rawValue
@@ -296,10 +309,12 @@ final class SessionStateManager: ObservableObject, BadgeReaderProviderDelegate, 
             // while lockedIdle, and lockedIdle → lockedIdle is not a legal
             // transition — so transition(to:error:) surfaced a generic
             // invalidStateTransition instead of the format/lockout error.
+            noteTap("refused")
             handleError(rejection)
             return
         }
 
+        noteTap("taken")
         capturedBadgeId = badgeId
         
         AuditLogger.shared.log(event: .badgeScanned, metadata: [
@@ -1121,6 +1136,7 @@ final class SessionStateManager: ObservableObject, BadgeReaderProviderDelegate, 
         // keyboard-wedge / webhook / legacy-accessory readers reach authentication
         // with malformed values and unlimited repeated scans.
         if let rejection = badgeRejection(badgeId) {
+            noteTap("refused")
             // A rejected scan never advances to authentication — and never disturbs
             // work in flight. An active session stays intact, and an in-progress
             // authentication/provisioning is NOT torn down (review finding: queueing
@@ -1157,11 +1173,14 @@ final class SessionStateManager: ObservableObject, BadgeReaderProviderDelegate, 
                 "newBadgeId": maskBadgeId(badgeId),
                 "stage": "deferred_until_teardown"
             ])
+            noteTap("held")
             pendingReplayBadgeId = badgeId
             pendingReplayTappedAt = IdleLimit.now()
             endSession(userInitiated: true)
         } else {
-            // No active session - start new authentication
+            // No active session - start new authentication. The step below is refused while a
+            // sign-in or a sign-out is still running; the log must not call that taken.
+            noteTap(currentState.allowedTransitions.contains(.authenticating) ? "taken" : "ignored")
             capturedBadgeId = badgeId
             transition(to: .authenticating)
         }
@@ -1176,6 +1195,25 @@ final class SessionStateManager: ObservableObject, BadgeReaderProviderDelegate, 
         }
     }
     
+    /// The readers check the format themselves, so a badge they cannot read never reaches
+    /// `handleBadgeTap`. It is a refused tap all the same. A reader that lost its connection is not.
+    private func readerFailed(_ error: Error) {
+        AuditLogger.shared.log(event: .badgeReaderError, metadata: [
+            "error": error.localizedDescription
+        ])
+        switch error {
+        case BadgeReaderProviderError.invalidBadgeLength, BadgeReaderError.invalidBadgeLength,
+             BadgeReaderError.invalidDataFormat:
+            DispatchQueue.main.async { [weak self] in
+                guard let self else { return }
+                self.noteTap("refused")
+                if self.currentState == .lockedIdle { self.handleError(SessionError.invalidBadgeFormat) }
+            }
+        default:
+            break
+        }
+    }
+
     // MARK: - BadgeReaderManagerDelegate
     
     func badgeReader(_ manager: BadgeReaderManager, didReadBadge badgeId: String) {
@@ -1186,9 +1224,7 @@ final class SessionStateManager: ObservableObject, BadgeReaderProviderDelegate, 
     }
     
     func badgeReader(_ manager: BadgeReaderManager, didFailWithError error: Error) {
-        AuditLogger.shared.log(event: .badgeReaderError, metadata: [
-            "error": error.localizedDescription
-        ])
+        readerFailed(error)
     }
     
     func badgeReaderDidDisconnect(_ manager: BadgeReaderManager) {
@@ -1204,9 +1240,7 @@ final class SessionStateManager: ObservableObject, BadgeReaderProviderDelegate, 
     }
 
     func badgeReader(_ provider: BadgeReaderProvider, didFailWithError error: Error) {
-        AuditLogger.shared.log(event: .badgeReaderError, metadata: [
-            "error": error.localizedDescription
-        ])
+        readerFailed(error)
     }
 
     func badgeReaderDidDisconnect(_ provider: BadgeReaderProvider) {

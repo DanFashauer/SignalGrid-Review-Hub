@@ -325,8 +325,10 @@ final class KeyboardWedgeBadgeReaderProvider: BadgeReaderProvider {
         let now = Date()
         
         // Check for timeout between keys
+        var lostCharacters = false
         if let lastTime = lastKeyTime, now.timeIntervalSince(lastTime) > keyTimeout {
             // Too much time passed, start new badge
+            lostCharacters = !dataBuffer.isEmpty
             dataBuffer = ""
         }
         
@@ -334,6 +336,12 @@ final class KeyboardWedgeBadgeReaderProvider: BadgeReaderProvider {
         
         // Check for Enter key (badge read complete)
         if keyCode == enterKey {
+            if lostCharacters {
+                // The Enter came too late for what was typed before it: a badge that is not
+                // taken, and the person in front of the screen has to hear of it.
+                delegate?.badgeReader(self, didFailWithError: BadgeReaderProviderError.invalidBadgeLength)
+                return
+            }
             processBadgeData(dataBuffer)
             dataBuffer = ""
         } else {
@@ -344,6 +352,9 @@ final class KeyboardWedgeBadgeReaderProvider: BadgeReaderProvider {
     
     private func processBadgeData(_ data: String) {
         let trimmedBadge = data.trimmingCharacters(in: .whitespacesAndNewlines)
+        
+        // An Enter with nothing before it is no badge, as in the other readers.
+        guard !trimmedBadge.isEmpty else { return }
         
         guard trimmedBadge.count >= 4 else {
             delegate?.badgeReader(self, didFailWithError: BadgeReaderProviderError.invalidBadgeLength)

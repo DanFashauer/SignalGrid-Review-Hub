@@ -105,6 +105,7 @@ native/ios/
     │   ├── SessionStateManager.swift
     │   ├── SignalContext.swift
     │   ├── SignInAttempt.swift
+    │   ├── TypingWatch.swift
     │   └── USBCBadgeReaderProvider.swift
     ├── Utilities/
     │   ├── DeviceInfo.swift
@@ -117,6 +118,7 @@ native/ios/
     │   ├── HostAppViewController.swift
     │   ├── LockedIdleView.swift
     │   ├── ManagedAppViewController.swift
+    │   ├── PrivacyCover.swift
     │   ├── ProvisioningView.swift
     │   └── TerminatingView.swift
     └── Resources/
@@ -468,8 +470,9 @@ LockedIdle → BadgeCaptured → Authenticating → Provisioning → ActiveSessi
 
 ### Session End Triggers
 - User taps "End Session" button
-- Idle timeout (configurable per persona), time asleep included. A sign-in has the same
-  limit, counted from the badge tap; until the persona is known it is five minutes
+- Idle timeout (configurable per persona), time asleep included. Touches and typing count
+  as activity. A sign-in has the same limit, counted from the badge tap; until the persona
+  is known it is five minutes
 - Security violation detected
 - App goes to background (if not allowed)
 - MDM-initiated lock
@@ -507,6 +510,16 @@ Example data format:
 - No data persistence between sessions
 - Automatic token revocation on end
 - Audit logging for all operations
+
+### Web Apps in the In-App Browser
+- A page reaches its own site and the persona's permitted hosts, nothing else
+- Holding a link down shows no preview of it
+- Pages run in WebKit's lockdown mode, the strictest one it offers to an app. A web
+  app has to work without what that mode takes away: among others peer connections
+  (video calls), WebTransport, IndexedDB, service workers, `FileReader`, WebGL, web
+  audio and WebKit's PDF viewer. Scripts also run slower. Try each web app in it
+  before a rollout
+- The mode exists from iOS 16. On iOS 15 the browser opens no page and says so
 
 ### Data Wipe
 On session end:

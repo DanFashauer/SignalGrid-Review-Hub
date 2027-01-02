@@ -300,8 +300,8 @@ export async function getAuditV1(): Promise<{ events: V1AuditEvent[]; chain: Cha
   const r = await v1<{ events: V1AuditEvent[]; chain: unknown }>(`/api/v1/audit`, { method: "GET" }, "auditor"); return { ...r, chain: normalizeChain(r.chain) };
 }
 
-export async function getContextV1(): Promise<{ assurance: V1Assurance }> {
-  return v1<{ assurance: V1Assurance }>(`/api/v1/context`, { method: "GET" }, "operator");
+export async function getContextV1(): Promise<{ assurance: V1Assurance; tenant?: { createdAt: string } }> {
+  return v1<{ assurance: V1Assurance; tenant?: { createdAt: string } }>(`/api/v1/context`, { method: "GET" }, "operator");
 }
 
 export interface V1Metrics {

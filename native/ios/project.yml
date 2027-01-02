@@ -101,6 +101,8 @@ targets:
       - path: EnterpriseShellTests
         excludes:
           - CompactBarLayoutTests.swift
+          - SessionScreenTests.swift
+          - WebPageTests.swift
           - "ScreenLayout/**"
     settings:
       base:
@@ -123,6 +125,23 @@ targets:
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.enterprise.shell.layout-tests
+        GENERATE_INFOPLIST_FILE: "YES"
+        SWIFT_VERSION: "5.9"
+        TARGETED_DEVICE_FAMILY: "1,2"
+
+  # Real web pages. WebKit can hold a page back for minutes when no app is running, so this bundle
+  # runs inside the app: the dependency makes XcodeGen set it as the test host.
+  EnterpriseShellPageTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources:
+      - path: EnterpriseShellTests/WebPageTests.swift
+      - path: EnterpriseShellTests/SessionScreenTests.swift
+    dependencies:
+      - target: EnterpriseShell
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.enterprise.shell.page-tests
         GENERATE_INFOPLIST_FILE: "YES"
         SWIFT_VERSION: "5.9"
         TARGETED_DEVICE_FAMILY: "1,2"
@@ -151,6 +170,7 @@ schemes:
         EnterpriseShell: all
         EnterpriseShellTests: [test]
         EnterpriseShellLayoutTests: [test]
+        EnterpriseShellPageTests: [test]
         EnterpriseShellScreenTests: [test]
     run:
       config: Debug
@@ -159,6 +179,7 @@ schemes:
       targets:
         - EnterpriseShellTests
         - EnterpriseShellLayoutTests
+        - EnterpriseShellPageTests
         - EnterpriseShellScreenTests
     profile:
       config: Release

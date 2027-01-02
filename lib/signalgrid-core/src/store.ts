@@ -483,6 +483,7 @@ export class MemoryStore {
   listDecisions(tenantId: string): Decision[] {
     return [...this.decisions.values()]
       .filter((row) => row.tenantId === tenantId)
+      .reverse() // newest first also where two share a time: the sort keeps this order
       .sort((a, b) => cmpCodepoint(b.createdAt, a.createdAt));
   }
 

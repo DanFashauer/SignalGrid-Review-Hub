@@ -96,15 +96,15 @@ export function PolicyDetail() {
             <CardContent className="space-y-2">
               {(current?.rules ?? []).map((r) => (
                 <div key={r.id} className="border border-border rounded p-3 bg-card/50">
-                  <div className="flex items-center justify-between gap-3">
+                  <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
                     <div className="flex items-center gap-2 min-w-0">
                       <OutcomeBadge outcome={r.outcome} />
-                      <span className="font-mono text-xs font-bold truncate">{r.reasonCode}</span>
+                      <span className="font-mono text-xs font-bold break-all">{r.reasonCode}</span>
                     </div>
-                    <span className="font-mono text-[10px] text-muted-foreground uppercase shrink-0">{r.id} · {r.severity}</span>
+                    <span className="font-mono text-[10px] text-muted-foreground uppercase break-words">{r.id} · {r.severity}</span>
                   </div>
                   <p className="text-xs text-muted-foreground mt-1">{r.description}</p>
-                  <div className="font-mono text-[10px] text-muted-foreground mt-1 truncate" title={JSON.stringify(r.match)}>
+                  <div className="font-mono text-[10px] text-muted-foreground mt-1 break-all" title={JSON.stringify(r.match)}>
                     match: {JSON.stringify(r.match)}
                   </div>
                 </div>
@@ -148,9 +148,9 @@ export function PolicyDetail() {
             </CardHeader>
             <CardContent className="space-y-1">
               {(tests.data?.results ?? []).map((t) => (
-                <div key={t.testId} className="flex items-center justify-between gap-3 font-mono text-xs border border-border rounded p-2 bg-card/50">
+                <div key={t.testId} className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 font-mono text-xs border border-border rounded p-2 bg-card/50">
                   <span className={t.passed ? "" : "text-destructive font-bold"}>{t.passed ? "ok" : "✗"}</span>
-                  <span className="flex-1 truncate" title={t.name}>{t.name}</span>
+                  <span className="flex-1 min-w-[12rem] break-words" title={t.name}>{t.name}</span>
                   <span className="text-muted-foreground shrink-0">
                     expected {t.expectedOutcome} → got {t.actualOutcome}
                   </span>

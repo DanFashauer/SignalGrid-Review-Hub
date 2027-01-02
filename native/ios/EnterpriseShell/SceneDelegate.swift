@@ -3,6 +3,8 @@ import UIKit
 class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     
     var window: UIWindow?
+    private var cover: PrivacyCover?
+    private let typing = TypingWatch { SessionStateManager.shared.userDidInteract() }
     
     func scene(
         _ scene: UIScene,
@@ -18,6 +20,9 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         window?.rootViewController = rootViewController
         window?.makeKeyAndVisible()
         
+        cover = PrivacyCover(UIWindow(windowScene: windowScene))
+        typing.watchFields()
+
         // Observe session state changes
         observeSessionStateChanges()
 
@@ -42,7 +47,7 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     }
     
     func sceneDidBecomeActive(_ scene: UIScene) {
-        coverSessionLeftTooLong()
+        if let cover { cover.takeOff { coverSessionLeftTooLong() } } else { coverSessionLeftTooLong() }
         // Re-assert the kiosk lock on activation ONLY while idle / pre-auth. During an
         // authenticated session the device stays unlocked for normal use.
         if SessionStateManager.shared.currentState == .lockedIdle {
@@ -55,6 +60,7 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     }
     
     func sceneWillResignActive(_ scene: UIScene) {
+        cover?.show()
         // Log before resigning active
         AuditLogger.shared.log(event: .sceneWillResignActive, metadata: nil)
     }

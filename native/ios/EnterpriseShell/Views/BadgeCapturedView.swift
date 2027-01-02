@@ -117,11 +117,12 @@ final class BadgeCapturedModel: ObservableObject {
     /// Advance from badge-captured to authentication. Previously nothing drove this
     /// transition, so the session dead-ended here showing "Authenticating…" without
     /// ever authenticating. Brief delay lets the user see the recognized badge
-    /// first; guarded so a Cancel tap can't race it. (UIKit `viewDidAppear`.)
+    /// first. It carries the number of its sign-in, so after Cancel or a dropped
+    /// sign-in it does nothing, also not for the next badge. (UIKit `viewDidAppear`.)
     func onAppear() {
+        let signIn = SessionStateManager.shared.capturedSignIn
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) {
-            guard SessionStateManager.shared.currentState == .badgeCaptured else { return }
-            SessionStateManager.shared.transition(to: .authenticating)
+            SessionStateManager.shared.transition(to: .authenticating, of: signIn)
         }
     }
 

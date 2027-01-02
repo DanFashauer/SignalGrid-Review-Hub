@@ -35,6 +35,8 @@ final class SessionStateManager: ObservableObject, BadgeReaderProviderDelegate, 
     /// When that badge was tapped: its sign-in counts from then, not from the end of the teardown.
     private var pendingReplayTappedAt: TimeInterval?
     private var attempt = SignInAttempt()
+    /// The sign-in that the badge screen shows; its delayed step passes this number.
+    private(set) var capturedSignIn = 0
     private var isDroppingSignIn = false
     private var activityTimer: Timer?
     private var timeoutTimer: Timer?
@@ -201,7 +203,7 @@ final class SessionStateManager: ObservableObject, BadgeReaderProviderDelegate, 
 
         case .badgeCaptured:
             // Badge ID is already set before transition
-            break
+            capturedSignIn = attempt.begin()
             
         case .authenticating:
             // Begin OIDC authentication flow
@@ -949,7 +951,8 @@ final class SessionStateManager: ObservableObject, BadgeReaderProviderDelegate, 
 
     /// Reset the inactivity timeout in response to genuine user interaction.
     /// The 60s activity heartbeat deliberately does NOT call this — otherwise the
-    /// session could never idle-out. Wired to real touches via SessionWindow.
+    /// session could never idle-out. Wired to real touches via SessionWindow and to typing via
+    /// TypingWatch.
     ///
     /// A touch after the limit ends the session instead: on a phone that just woke, it can
     /// arrive before any other check. False then, and the touch must not reach the old screen.

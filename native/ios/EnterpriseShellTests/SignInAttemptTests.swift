@@ -16,6 +16,19 @@ final class SignInAttemptTests: XCTestCase {
         XCTAssertTrue(attempt.isRunning(second))
     }
 
+    func testTheBadgeScreensDelayedStepCountsOnlyForItsOwnSignIn() {
+        var attempt = SignInAttempt()
+        let badge = attempt.begin()
+        XCTAssertTrue(attempt.isRunning(badge), "the badge screen is up")
+        let authenticating = attempt.begin()
+        XCTAssertFalse(attempt.isRunning(badge), "the sign-in has gone on")
+        XCTAssertTrue(attempt.isRunning(authenticating))
+        attempt.drop()
+        let next = attempt.begin()
+        XCTAssertFalse(attempt.isRunning(badge), "the next badge is up")
+        XCTAssertTrue(attempt.isRunning(next))
+    }
+
     func testAnOlderSignInDoesNotTouchTheKeptOne() {
         let hour = Date(timeIntervalSince1970: 3600), day = Date(timeIntervalSince1970: 86400)
         var kept = KeptSignIn()

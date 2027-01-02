@@ -35,6 +35,31 @@ page owes you is the shape:
 
 The docs sanity job verifies that required public-review docs exist and checks for narrow, direct unsafe claims such as production-ready, replacement, partner, MFi certification, or autonomous production-remediation claims. It is not intended to block explicit disclaimers, guardrail language, or validation-command examples that document the scanner itself.
 
+## Security scan — CodeQL
+
+`.github/workflows/codeql.yml` scans every language in the repository with the
+`security-extended` queries. The results go to the repository's Security tab.
+
+| Job | When it runs |
+| --- | --- |
+| `Analyze (javascript-typescript)`, `(python)`, `(actions)`, `(rust)`, `(java-kotlin)` | every pull request, every push to mainline, weekly |
+| `Analyze (swift)` | a pull request or a push to mainline whose Apple code mainline has no result for yet, weekly, and by hand, because it needs a Mac |
+
+GitHub compares a pull request with mainline language by language. When one language is
+missing, its `CodeQL` check stays neutral and does not fail for a new finding in any other
+language. So when a scan of mainline already read exactly the same Apple files,
+`Analyze (swift)` runs on Linux and hands that result in (`scripts/codeql-lanes.mjs --scope`
+and `--carry`). Otherwise it scans: right after a change of the Apple code, or when
+mainline's own scan failed, the newest result is about other code. When the result cannot
+be fetched or handed in, the job fails: run it again.
+
+After each scan, `scripts/codeql-lanes.mjs --read` compares the files that CodeQL read with
+the files that git tracks. It names each file that was not read, and it fails below 90%:
+a scan that read nothing also ends without a finding. The Swift job does this before it
+uploads, because GitHub drops the list of read files from a stored result: a Swift result on
+GitHub is one that passed. GitHub's own default setup must stay
+off, because it refuses the results of this workflow.
+
 ## Apple lane — iOS, iPadOS and macOS
 
 `.github/workflows/ios-ci.yml` runs for any change under `native/ios/**` or

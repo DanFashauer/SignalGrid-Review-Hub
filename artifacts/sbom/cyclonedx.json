@@ -10175,6 +10175,20 @@
     },
     {
       "type": "library",
+      "name": "@modelcontextprotocol/core",
+      "version": "2.6.0",
+      "bom-ref": "pkg:npm/%40modelcontextprotocol/core@2.6.0",
+      "purl": "pkg:npm/%40modelcontextprotocol/core@2.6.0",
+      "licenses": [
+        {
+          "license": {
+            "id": "Apache-2.0"
+          }
+        }
+      ]
+    },
+    {
+      "type": "library",
       "name": "@modelcontextprotocol/sdk",
       "version": "1.32.2",
       "bom-ref": "pkg:npm/%40modelcontextprotocol/sdk@1.32.2",
@@ -10183,6 +10197,34 @@
         {
           "license": {
             "id": "MIT"
+          }
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "@modelcontextprotocol/server",
+      "version": "2.6.0",
+      "bom-ref": "pkg:npm/%40modelcontextprotocol/server@2.6.0",
+      "purl": "pkg:npm/%40modelcontextprotocol/server@2.6.0",
+      "licenses": [
+        {
+          "license": {
+            "id": "Apache-2.0"
+          }
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "@opentelemetry/api",
+      "version": "1.9.1",
+      "bom-ref": "pkg:npm/%40opentelemetry/api@1.9.1",
+      "purl": "pkg:npm/%40opentelemetry/api@1.9.1",
+      "licenses": [
+        {
+          "license": {
+            "id": "Apache-2.0"
           }
         }
       ]

@@ -15,7 +15,6 @@ const CUTS: Record<string, number> = {
   "pages/Dashboard.tsx": 3,
   "pages/Fleet.tsx": 3,
   "pages/GridConfig.tsx": 3,
-  "pages/GridOverview.tsx": 1,
   "pages/Intelligence.tsx": 3,
   "pages/Provisioning.tsx": 3,
   "pages/decisions/DecisionDetail.tsx": 1,

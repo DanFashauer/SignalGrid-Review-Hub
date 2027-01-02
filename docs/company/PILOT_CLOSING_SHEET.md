@@ -78,8 +78,13 @@ passkeys, each person's passkey credential is recorded too.
 | Where are the records stored now? | `________` |
 | Which records are missing, or can't be shown to be complete? | `________` |
 
-We export the decision records to you on request. No tool exports the full records with their evidence yet, so
-we need to agree on what you get and when.
+We export the decision records to you on request:
+
+- **With a database,** you can get one file with every saved decision and its evidence. Session records, the audit log,
+  passkey credentials and the answer to a step-up are not in it. You can check the file without our systems: our
+  export tool is public, and its check needs no database. We also give you the file's checksum (SHA-256) separately.
+  Compare it with the file to see whether the file has changed since we made it.
+- **Without a database,** that file can't be made, so we need to agree on what is copied and when.
 
 **Deletion.** A way to delete stored records is not yet built, with one exception: while SignalGrid runs, we can remove
 passkey credentials one at a time, and a mark that each was removed stays in the same store. Records saved in a
@@ -112,7 +117,7 @@ the oldest audit entries are dropped too, and the rest are lost when SignalGrid 
 | --- | --- | --- |
 | 1 | Before anyone fills in Part A, confirm that `GET /api/readyz` answers 200. With a database, a 503 can mean that the server connects with more rights than it should have. The sentence in Part A, section 4 that the running service cannot change or remove audit entries then does not hold, even though decisions are still answered. Find the cause, but don't restart the server before step 3 is done, because a restart loses what is only in memory. If you can't get a 200 without a restart, take that sentence out of Part A. Without a database, a 200 says nothing about the records | `________` |
 | 2 | Check which records are already gone or missing from the API's answers (see below), and write them in Part A, section 4 | `________` |
-| 3 | Settle the rest of Part A, section 4. If the customer wants a copy, make it and check it before you stop anything. A stop loses everything that is only in memory (see the table below). With a database, the copy can't include the decisions made through the two app-workflow routes | `________` |
+| 3 | Settle the rest of Part A, section 4. If the customer wants a copy, make it and check it before you stop anything. A stop loses everything that is only in memory (see the table below). With a database, make the copy with the export tool, [`scripts/src/decision-export.ts`](../../scripts/src/decision-export.ts), and verify the file with the same tool before the server stops. Send the customer the SHA-256 that the export prints, separately from the file and its manifest | `________` |
 | 4 | Save the answer to `GET /v1/connectors` and the server log. The log is the record of when the source was last read | `________` |
 | 5 | Stop the server. Its refresh loop stops with it | `________` |
 | 6 | Remove the customer's credential from the settings: `GRAPH_ACCESS_TOKEN`, and `GRAPH_ACCESS_TOKEN_NEXT` if it is set. Do this wherever a copy is kept | `________` |
@@ -122,11 +127,10 @@ the oldest audit entries are dropped too, and the rest are lost when SignalGrid 
 
 | Record | With a database | Without a database |
 | --- | --- | --- |
-| Decisions and evidence from `POST /v1/decisions/evaluate`, `POST /v1/authorize` and `POST /v1/sessions/start` | Saved | Memory, oldest dropped at the limit |
-| Decisions and evidence from the two app-workflow routes, `POST /v1/app-workflows/evaluate` and `POST /v1/app-workflows/complete-step-up` | Memory, and the decision routes can't return them even while the server runs | Memory, oldest dropped at the limit |
+| Decisions and evidence from every route that decides: `POST /v1/decisions/evaluate`, `POST /v1/authorize`, `POST /v1/sessions/start`, `POST /v1/app-workflows/evaluate` and `POST /v1/app-workflows/complete-step-up` | Saved | Memory, oldest dropped at the limit |
 | The answer to a `step_up` | Memory, dropped with its decision | Memory, dropped with its decision |
 | Session records | Saved | Memory |
-| Audit log | Saved | Memory, oldest dropped at the limit |
+| Audit log | Saved, but `POST /v1/app-workflows/evaluate` writes no entry to it | Memory, oldest dropped at the limit |
 | Passkey credentials | In Redis if `REDIS_URL` is set, otherwise memory | In Redis if `REDIS_URL` is set, otherwise memory |
 
 **How to check what is already gone or missing.** A copy can look complete when it is not, because `total` in
@@ -140,12 +144,10 @@ the oldest audit entries are dropped too, and the rest are lost when SignalGrid 
 - **Did the server restart during the pilot?** A restart loses the same things as a stop, and it sets both of those
   values back, so no answer shows it. Check the server log for more than one start. If you can't rule out a restart,
   write that the record can't be shown to be complete.
-- **With a database: did any app use the two app-workflow routes?** Ask the app's owner. If one did, those decisions
-  are missing from the list and from `total`, and asking for one by its ID returns 404. The saved audit log has no entry
-  for a decision made through `POST /v1/app-workflows/evaluate` either, and no check above shows the gap. Write in
-  Part A, section 4 that the copy leaves them out.
-- **With a database: are there more than 100 decisions?** The list returns only the newest 100. Compare the number in
-  the copy with `total`.
+- **With a database: are there more than 100 decisions?** The list shows only the newest 100, with no way to ask for
+  more. The export has no such limit. Compare `recordCount` in its manifest with `total` in `GET /v1/decisions`, and do
+  it again just before you stop the server. If `total` is higher, decisions were made after the export: export again, to
+  a new file.
 
 **Removing the credential does not stop a server that is running.** It takes the credential once, when it starts.
 
@@ -167,12 +169,11 @@ mislead you:
 
 ### 2. Open points
 
-1. **The copy of the records.** [`PILOT_PACKAGE.md`](../PILOT_PACKAGE.md) promises one on request, and no tool makes it
-   yet. How is it made until one exists? By hand, each decision's evidence has its own route, but the copy has limits.
-   With a database, the decision list returns only the newest 100, with no way to ask for more, and the decision routes
-   do not return decisions made through the two app-workflow routes. The answer to a `step_up` is not saved in the
-   database, so copy each one from `GET /v1/decisions/{id}` while the server runs. Without a database, the server keeps
-   only a limited number of decisions and drops the oldest.
+1. **The copy of the records.** [`PILOT_PACKAGE.md`](../PILOT_PACKAGE.md) promises one on request. With a database, the
+   export tool makes it. Two things stay open. The answer to a `step_up` is not in the file, so copy each one from
+   `GET /v1/decisions/{id}` while the server runs. And without a database there is no file at all: by hand, each
+   decision's evidence has its own route, but the server keeps only a limited number of decisions and drops the oldest.
+   What do we offer then?
 2. **How long the records are kept.** No retention job runs. DR-003 and the code in `lifecycle.ts` each name a
    different period, and neither is applied. What do we tell a customer who asks?
 3. **A customer who insists on deletion.** Code exists that erases one person's decisions, and no route or operator
@@ -202,13 +203,14 @@ mislead you:
 | A4, B2 | A passkey credential can be removed one at a time, and a mark that it was revoked stays | [`v1.ts`](../../artifacts/api-server/src/routes/v1.ts), `POST /v1/step-up/enroll/revoke`; [`store.ts`](../../lib/webauthn/src/webauthn/store.ts), `removeCredential` and `REVOKED_PREFIX` |
 | A4, B1 | Session records are saved only with a database | [`session-store.ts`](../../lib/persistence/src/session-store.ts), `getSessionStore` |
 | A4 | Decision records are exported on request | [`PILOT_PACKAGE.md`](../PILOT_PACKAGE.md) "What we will never do during the pilot" |
-| A4, B2 | No tool exports the full records with their evidence | [`decisionsCsv.ts`](../../artifacts/signalgrid-app/src/lib/decisionsCsv.ts), `decisionsToCsv`, has no evidence column; [`lifecycle.ts`](../../lib/persistence/src/lifecycle.ts), `exportSubject`, covers one person's decisions and no command runs it; [`DATA_RETENTION_AND_PERSONAL_DATA.md`](../DATA_RETENTION_AND_PERSONAL_DATA.md) "What this means for claims" |
+| A4, B1, B2 | With a database, one tool exports every saved decision of one customer with its evidence; the file leaves out the audit log, sessions and anything held only in memory | [`decision-export.ts`](../../scripts/src/decision-export.ts), `exportDecisionTransaction` and `OMITTED` |
+| A4, B1 | The check of the file needs no database. It covers the file's SHA-256, the count, each evidence digest and the links between records. A SHA-256 kept apart from the file and its manifest is what protects the answers after the export | [`decision-export.ts`](../../scripts/src/decision-export.ts), `verifyDecisionExport` and `VERIFICATION` |
 | A4 | Deletion is "not yet built" | [`PILOT_PACKAGE.md`](../PILOT_PACKAGE.md) "What we will never do during the pilot" |
 | A4 | In a database, the audit log is append-only, and the running service cannot change or remove an entry | [`role-split.ts`](../../lib/persistence/src/role-split.ts), the note on `audit_ledger` |
 | B1 | `GET /api/readyz` answers 503 when the database account can change or remove audit entries; without a database it answers 200 without a check of any store | [`backend.ts`](../../lib/audit/src/backend.ts), `ping` and the check for forbidden privileges on `audit_ledger`; [`health.ts`](../../artifacts/api-server/src/routes/health.ts), `GET /readyz` |
 | A4, B1 | Without a database, the oldest audit entries are dropped and a stop loses the rest; `chain.truncated` and `chain.evictedCount` show the drop | [`store.ts`](../../lib/signalgrid-core/src/store.ts), `appendAudit` and `auditEviction`; [`v1.ts`](../../artifacts/api-server/src/routes/v1.ts), `GET /v1/audit` |
 | A4, B1 | Without a database, a stop loses the decisions | [`lifecycle.ts`](../../lib/persistence/src/lifecycle.ts), the note on the in-memory core's decisions; [`DEPLOYMENT.md`](../DEPLOYMENT.md), row `DATABASE_URL` |
-| B1, B2 | With a database, the answer to a `step_up` is still held only in memory | [`v1.ts`](../../artifacts/api-server/src/routes/v1.ts), the note in `GET /v1/decisions/:id` |
+| A4, B1, B2 | With a database, the answer to a `step_up` is still held only in memory | [`v1.ts`](../../artifacts/api-server/src/routes/v1.ts), the note in `GET /v1/decisions/:id` |
 | B1, B2 | The memory keeps a limited number of decisions and drops the oldest with their evidence and `step_up` answers; `capped` is then `true` | [`store.ts`](../../lib/signalgrid-core/src/store.ts), `maxDecisionsPerTenant` and `putDecision`; [`metrics.ts`](../../lib/signalgrid-core/src/metrics.ts), `window` |
 | B1 | Without a database, `total` counts only the decisions still in memory | [`v1.ts`](../../artifacts/api-server/src/routes/v1.ts), `GET /v1/decisions` |
 | B1 | A restart sets `capped` and `truncated` back to `false` | [`store.ts`](../../lib/signalgrid-core/src/store.ts), `decisionsEvicted` and `auditEvicted`, which are held in memory |
@@ -219,9 +221,10 @@ mislead you:
 | B1 | A live posture manual sync returns 503 and changes nothing; a fixture manual sync reapplies held records and moves `lastSyncAt` | [`engine.ts`](../../lib/signalgrid-core/src/engine.ts), `syncConnector`; [`connector.ts`](../../lib/signalgrid-core/src/connector.ts), `runFixtureSync` and `runPostureSync` |
 | B1 | Without the credential, the connector uses the sample data | [`index.ts`](../../lib/integrations/src/integrations/graph/index.ts), `resolveGraphPostureConnector` |
 | B1 | The server says whether its signals are `live` or `fixtures` | [`assurance.ts`](../../artifacts/api-server/src/lib/assurance.ts), `signalSource` |
-| B2 | Each decision's evidence has its own route; the list takes no page or limit | [`v1.ts`](../../artifacts/api-server/src/routes/v1.ts), `/v1/decisions/:id/evidence` and `/v1/decisions` |
-| B1, B2 | With a database, the list holds the newest 100 | [`decision-store.ts`](../../lib/persistence/src/decision-store.ts), `listDecisions` |
-| B1, B2 | The two app-workflow routes do not save to the database, and with one the decision routes read only from it; `POST /v1/app-workflows/evaluate` writes no entry to the saved audit log | [`v1.ts`](../../artifacts/api-server/src/routes/v1.ts): `saveDecision` is called in the evaluate, authorize and session-start routes only |
+| B1, B2 | Each decision's evidence has its own route; the list takes no page or limit | [`v1.ts`](../../artifacts/api-server/src/routes/v1.ts), `/v1/decisions/:id/evidence` and `/v1/decisions` |
+| B1 | With a database, the list holds the newest 100 | [`decision-store.ts`](../../lib/persistence/src/decision-store.ts), `listDecisions` |
+| B1 | With a database, every route that decides saves the decision and its evidence before it answers | [`v1.ts`](../../artifacts/api-server/src/routes/v1.ts): `saveDecision` is called in the evaluate, authorize, session-start, app-workflow evaluate and complete-step-up routes |
+| B1 | `POST /v1/app-workflows/evaluate` writes no entry to the saved audit log | [`v1.ts`](../../artifacts/api-server/src/routes/v1.ts): that route does not call `audit`, and the evaluate and authorize routes do |
 | B2 | No retention job runs; the two periods differ | [`DATA_RETENTION_AND_PERSONAL_DATA.md`](../DATA_RETENTION_AND_PERSONAL_DATA.md), 2026-09-18 section; [`DECISION_RECORDS.md`](../DECISION_RECORDS.md) DR-003; [`lifecycle.ts`](../../lib/persistence/src/lifecycle.ts), `DEFAULT_RETENTION` |
 | B2 | Erasure covers one person's decisions and evidence, no route or command runs it, and it adds a line to the audit log | [`lifecycle.ts`](../../lib/persistence/src/lifecycle.ts), `eraseSubject`; [`DATA_RETENTION_AND_PERSONAL_DATA.md`](../DATA_RETENTION_AND_PERSONAL_DATA.md), 2026-09-18 section |
 | B2 | The pilot is free and lasts 30 to 45 days | [`PILOT_PACKAGE.md`](../PILOT_PACKAGE.md), title and "What it costs you" |

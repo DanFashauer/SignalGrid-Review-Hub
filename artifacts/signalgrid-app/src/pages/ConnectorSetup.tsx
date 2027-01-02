@@ -197,7 +197,7 @@ export function ConnectorSetup() {
               <span>{formatDate(r.completedAt)}</span>
               <span className="uppercase">{r.status}</span>
               <span>{r.recordsProcessed} records · {r.signalsNormalized} signals</span>
-              <span className="text-muted-foreground truncate max-w-[260px]" title={r.note}>{r.note}</span>
+              <span className="text-muted-foreground min-w-0 max-w-[260px] break-words" title={r.note}>{r.note}</span>
             </div>
           ))}
           {(syncs.data ?? []).length > 8 && <div className="text-xs text-muted-foreground">Showing the newest 8 of {syncs.data?.length} sync runs</div>}

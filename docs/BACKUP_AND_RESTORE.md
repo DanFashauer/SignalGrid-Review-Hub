@@ -295,7 +295,8 @@ pnpm --filter @workspace/scripts exec tsx ./src/decision-export.ts verify /full/
 
 - **The tenant.** `SLUG` is the value of `SIGNALGRID_ESTATE_TENANT` on the server
   ([`core.ts`](../artifacts/api-server/src/lib/core.ts), `estateSpecFromEnv`). While the
-  server runs, `GET /v1/context` shows the whole id under `tenant.id`.
+  server runs, `GET /v1/context` shows the whole id under `tenant.id`
+  ([`v1.ts`](../artifacts/api-server/src/routes/v1.ts), `GET /v1/context`).
 - **The path.** Use a full path, because the command runs inside `scripts/`. Do not put
   `--` before `export`: the tool refuses it.
 - **What you get.** One line for each saved decision of that tenant, with its evidence,
@@ -306,11 +307,17 @@ pnpm --filter @workspace/scripts exec tsx ./src/decision-export.ts verify /full/
   give you an empty export.
 - **What is not in it.** The audit log, sessions, and anything held only in memory, such
   as the answer to a `step_up`. While the server runs, `GET /v1/decisions/{id}` returns
-  that answer.
+  that answer ([`v1.ts`](../artifacts/api-server/src/routes/v1.ts), the note in
+  `GET /v1/decisions/:id`). The memory holds a tenant's newest 5,000 decisions. An older
+  decision's answer is dropped and then reads as `null`, the same as one that was never
+  given ([`store.ts`](../lib/signalgrid-core/src/store.ts), `maxDecisionsPerTenant` and
+  `putDecision`).
 - **Treat the file as personal data.** It holds references to people and devices, and
   whatever the host app sent with a request.
 - **Write the SHA-256 down somewhere else.** The export prints it. The evidence digests do
-  not cover the outcomes, so after the export only this number protects them.
+  not cover the outcomes ([`evidence.ts`](../lib/signalgrid-core/src/evidence.ts),
+  `snapshotDigestBody`, lists what they cover), so after the export only this number
+  protects them ([`decision-export.ts`](../scripts/src/decision-export.ts), `VERIFICATION`).
 
 `verify` checks the file against its manifest, and each decision against its evidence. It
 does not prove that the database itself was right, and it does not decide anything again.

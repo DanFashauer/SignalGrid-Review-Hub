@@ -249,11 +249,11 @@ async function main(): Promise<void> {
       { tenantId: "tenant.example.test", clientId: "fixture-client", clientSecret: "fixture-secret" },
       (req) => graphTokenTransport({ ...req, url }), limit)().then((t) => t.accessToken, (e) => (e as { code?: string }).code);
     check("the real token request reaches the sign-in address as one form POST",
-      (await ask()) === "issued" && seen.join() === "POST /token client_credentials", seen.join());
+      (await ask()) === "issued" && seen.join() === "POST /token client_credentials", `${seen.length} requests`);
     answer = "redirect";
     seen.length = 0;
     check("a redirected token request fails, and the credential never travels on",
-      (await ask()) === "auth_failed" && seen.length === 1, seen.join());
+      (await ask()) === "auth_failed" && seen.length === 1, `${seen.length} requests`);
     answer = "hang";
     check("a token request without an answer fails at its time limit", (await ask(200)) === "auth_failed");
     check("and its connection is closed, not left open",

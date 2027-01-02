@@ -168,8 +168,8 @@ export function AppWorkflows() {
                   {plan.data?.plan.actions.map((a) => (
                     <div key={a.key} className="flex items-center justify-between gap-3 text-xs font-mono py-1.5 border-b border-border/30 last:border-0">
                       <div className="min-w-0">
-                        <div className="truncate">{a.label}{a.sensitive ? <span className="text-amber-400"> · sensitive</span> : null}</div>
-                        <div className="text-[0.66rem] text-muted-foreground truncate">{a.reason}</div>
+                        <div>{a.label}{a.sensitive ? <span className="text-amber-400"> · sensitive</span> : null}</div>
+                        <div className="text-[0.66rem] text-muted-foreground">{a.reason}</div>
                       </div>
                       <span className={`shrink-0 px-1.5 py-0.5 rounded border uppercase ${DISP_STYLE[a.disposition]}`}>{a.disposition.replace("_", "-")}</span>
                     </div>

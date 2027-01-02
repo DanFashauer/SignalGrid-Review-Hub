@@ -142,12 +142,12 @@ export function ConnectorSetup() {
             <div className="text-muted-foreground">{String(connectors.error instanceof Error ? connectors.error.message : connectors.error)}</div>
           ) : (
             (connectors.data ?? []).map((c) => (
-              <div key={c.id} className="flex items-center justify-between gap-3 border border-border rounded p-3 bg-card/50">
+              <div key={c.id} className="flex max-xl:flex-wrap items-center justify-between gap-3 border border-border rounded p-3 bg-card/50">
                 <div className="min-w-0">
                   <span className="font-bold">{c.kind}</span>
-                  <span className="text-xs text-muted-foreground block truncate" title={c.permissionScope}>{c.permissionScope}</span>
+                  <span className="text-xs text-muted-foreground block break-words" title={c.permissionScope}>{c.permissionScope}</span>
                 </div>
-                <div className="flex items-center gap-2 shrink-0">
+                <div className="flex max-sm:flex-wrap items-center gap-2 sm:shrink-0">
                   <Badge variant="outline" className="font-mono uppercase text-[10px] bg-signal-unknown border-transparent">{c.mode}</Badge>
                   <span className="text-xs text-muted-foreground">{c.lastSyncAt ? `synced ${formatDate(c.lastSyncAt)}` : "never synced"}</span>
                 </div>

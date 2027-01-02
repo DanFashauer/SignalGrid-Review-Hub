@@ -204,4 +204,16 @@ describe("estate queue: what it remembers of a pull request", { concurrency: tru
     assert.match(second.warnings, /WARN could not write .*estate-memory\.json/);
     assert.deepEqual(readdirSync(join(m.memory, "..")), ["estate-memory.json"], "no half-written file is left");
   });
+
+  test("a state folder that is a file is said, and the answer stands", async (t) => {
+    const m = machine(t);
+    const first = await m.pass(world());
+    const state = join(m.memory, "..");
+    rmSync(state, { recursive: true });
+    writeFileSync(state, "not a folder");
+    const second = await m.pass(world());
+    assert.deepEqual(second.asked, [7, 9]);
+    assert.deepEqual(second.answer, first.answer);
+    assert.match(second.warnings, /WARN could not write .*estate-memory\.json/);
+  });
 });

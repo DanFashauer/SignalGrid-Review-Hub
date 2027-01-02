@@ -256,7 +256,8 @@ function writeMemory(path, prs) {
     writeFileSync(tmp, JSON.stringify({ ...MEMORY_HEADER, prs }) + "\n", { mode: 0o600 });
     renameSync(tmp, path);
   } catch (e) {
-    rmSync(tmp, { force: true });
+    // `force` forgives only a missing file; no other cleanup error may cost the answer either.
+    try { rmSync(tmp, { force: true }); } catch {}
     console.error(`WARN could not write ${path}: ${e.message}; the next run asks for every PR again`);
   }
 }

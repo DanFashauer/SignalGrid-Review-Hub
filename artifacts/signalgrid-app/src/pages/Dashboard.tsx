@@ -130,7 +130,7 @@ export function Dashboard() {
         </CardContent>
       </Card>
 
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-8">
+      <div className="grid grid-cols-1 xl:grid-cols-2 gap-8">
         <Card className="border-border">
           <CardHeader className="flex flex-row items-center justify-between pb-2">
             <CardTitle className="text-sm font-mono uppercase tracking-wider text-muted-foreground">Recent decisions · /v1 core</CardTitle>
@@ -196,7 +196,7 @@ export function Dashboard() {
                   <div className="space-y-1.5 mt-2">
                     {topConnectedBySignals(integrationsData.integrations)
                       .map(i => (
-                        <div key={i.id} className="flex items-center justify-between p-2 rounded hover:bg-muted/30 transition-colors">
+                        <div key={i.id} className="flex flex-wrap items-center justify-between gap-x-3 p-2 rounded hover:bg-muted/30 transition-colors">
                           <div className="flex items-center gap-2">
                             <div className="w-1.5 h-1.5 rounded-full bg-green-400 shrink-0" />
                             <span className="font-mono text-xs font-medium truncate">{i.vendor}</span>

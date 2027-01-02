@@ -117,6 +117,10 @@ final class SessionStateManager: ObservableObject, BadgeReaderProviderDelegate, 
                 return
             }
             
+            // The badge screen stayed up too long, asleep or not: no sign-in may start from it.
+            // This step can run before anything else on a phone that just woke.
+            if newState == .authenticating, self.endIfLeftTooLong() { return }
+
             // The sign-in may have waited on a phone nobody held. Asked last, right before the
             // session opens.
             if newState == .activeSession, !self.idle.signedIn(
@@ -948,6 +952,11 @@ final class SessionStateManager: ObservableObject, BadgeReaderProviderDelegate, 
         }
         return true
     }
+
+    #if SCREEN_LAYOUT_TESTS && targetEnvironment(simulator)
+    /// For tests, which cannot wait out the limit: nobody has touched the phone for too long.
+    func leaveTooLong() { idle.stop() }
+    #endif
 
     /// Reset the inactivity timeout in response to genuine user interaction.
     /// The 60s activity heartbeat deliberately does NOT call this — otherwise the
